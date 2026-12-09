@@ -79,7 +79,7 @@ touching `apps/desktop` until cutover:
 
 | Crate | Responsibility |
 |---|---|
-| `veil-doc` | Document model on `yrs`, editing operations, undo, Markdown codec |
+| `veil-doc` | Document model on Loro, editing operations, undo, Markdown codec |
 | `veil-protocol` | Wire types, compatibility generations, invitations, signaling crypto (port of `packages/protocol`) |
 | `veil-net` | Server client, admission, signaling sockets, WebRTC peers, host star relay, awareness (port of `packages/collaboration` + `src-tauri/src/networking.rs`, `hosting.rs`, `session.rs`) |
 | `veil-editor` | GPUI rich-text and Markdown-source editor views over `veil-doc` |
@@ -91,12 +91,14 @@ and must not depend on GPUI.
 
 ### Document model (`veil-doc`)
 
-The document title stays a separate plain `yrs` `Text` named `title` (a leading H1 in
+The document title stays a separate plain Loro text named `title` (a leading H1 in
 Markdown files maps to it, as in 1.x).
 
 
-A single `yrs` `Text` named `document` per tab, using the Quill/Delta convention
-(as `y-quill` does):
+**CRDT engine: Loro** (switched from yrs on 2026-12-09 by user decision: well-defined
+concurrent formatting via Peritext-style marks with explicit expand rules, built-in
+version history for a future feature, fast position lookups). A single Loro text named
+`document` per tab, using a Quill/Delta-like convention:
 
 - Inline marks are text attributes: `bold`, `italic`, `strike`, `code`.
 - Each block ends with `\n`; block formatting lives on that newline's attributes:
@@ -105,7 +107,7 @@ A single `yrs` `Text` named `document` per tab, using the Quill/Delta convention
 - Horizontal rule is an embed; hard break is an embed inside a block.
 
 Why: splitting/merging blocks is inserting/deleting `\n`, which converges cleanly
-under concurrency, keeps one `UndoManager` per tab, and avoids a tree editor. Nested
+under concurrency, keeps one undo manager per tab, and avoids a tree editor. Nested
 lists become indent levels; quote+list combinations use both attributes.
 
 `veil-doc` exposes a pure editing API used by both views (insert text, delete range,
@@ -135,7 +137,8 @@ The overlay uses the same view with no toolbar and overlay appearance settings.
 - WebRTC via the `webrtc` crate (webrtc-rs): ordered data channels, STUN then per-link
   TURN fallback, DTLS fingerprint verification against signed identities, selected
   ICE candidate-pair stats for the connection path display.
-- Sync: y-sync framing over the data channel (`yrs::sync`), state-vector recovery on
+- Sync: Loro updates over the data channel (version-vector exchange, `export_since` /
+  `import`), version-vector recovery on
   reconnect, awareness for name/color/cursor/activity. Same bounds on message size,
   queues and retries as 1.x.
 - Runs on a tokio runtime owned by the app; GPUI entities receive events via channels.
@@ -208,7 +211,8 @@ format, and visual details beyond matching the current design tokens.
 
 ## Calls made by Claude (approved by user 2026-12-09)
 
-1. Delta-style single `Text` document model instead of a ProseMirror-like tree.
+1. Delta-style single text document model instead of a ProseMirror-like tree (engine:
+   Loro, see *Document model*).
 2. Server contract unchanged; only the peer protocol generation bumps.
 3. Legacy debug modes (`LegacyApp`, LAN/browser host, `apps/web`, `packages/host`
    loopback demo) are **dropped** at cutover, not ported. They are regression
@@ -219,6 +223,14 @@ format, and visual details beyond matching the current design tokens.
    (users re-pick them once).
 5. New crates land in `develop` incrementally beside the Tauri app; the Tauri app is
    deleted only in the final cutover PR.
+
+## Performance requirement (user, 2026-12-09)
+
+Typing and remote edits must not slow down with document size. Per-keystroke work is
+O(log n) in the model (line index kept incrementally from Loro change events), the
+editor re-lays out only changed paragraphs and draws only visible ones, and the
+Markdown view re-serializes / re-parses only the affected paragraph group. Budgets are
+enforced by release-mode tests on a 100 000-line document (see plan 1b Task 5).
 
 ## Known limitation (accepted)
 

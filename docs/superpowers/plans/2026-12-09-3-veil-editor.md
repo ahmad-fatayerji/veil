@@ -4,13 +4,15 @@
 
 **Goal:** A reusable GPUI view that edits a `VeilDoc` as true rich text (no visible Markdown syntax) or as Markdown source, with IME, selection, clipboard, undo, formatting commands, input shortcuts and named remote cursors.
 
-**Architecture:** `Editor` is a GPUI entity that holds an `Arc<VeilDoc>`, a local selection (stored as yrs sticky indexes so remote edits don't move it), a mode, a style and remote cursors. A custom `EditorElement` lays out `VeilDoc::snapshot()` blocks with GPUI's text system and paints text, decorations, selections and carets. Every edit goes through `veil-doc` operations; the editor never mutates text itself. Markdown mode edits a source string and pushes it through `veil_doc::apply_markdown`.
+**Architecture:** `Editor` is a GPUI entity that holds an `Arc<VeilDoc>`, a local selection (stored as veil-doc cursors — `cursor_at`/`resolve_cursor` — so remote edits don't move it), a mode, a style and remote cursors. A custom `EditorElement` lays out `VeilDoc::snapshot()` blocks with GPUI's text system and paints text, decorations, selections and carets. Every edit goes through `veil-doc` operations; the editor never mutates text itself. Markdown mode edits a source string and pushes it through `veil_doc::apply_markdown`.
 
 **Tech Stack:** `gpui` (use the exact gpui revision that the chosen `gpui-component` release depends on, so plan 4 can add `gpui-component` without a second gpui), `veil-doc`, `veil-net` (only for the `Activity` type), `similar`.
 
 **Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — *Editor*, *Known limitation*; delivery step 3. Behavioural reference for shortcuts and formatting: `packages/editor/src/index.tsx`, `packages/editor/src/markdown-format.ts`, `packages/editor/src/cursor.ts`, `packages/ui/src/styles/document.css`.
 
-**Depends on:** plan 1 (veil-doc), plan 2 (`veil_net::Activity` only).
+**Depends on:** plans 1 + 1b (veil-doc on Loro), plan 2 (`veil_net::Activity` only).
+
+**Performance (binding, from the spec's *Performance requirement*):** never call `VeilDoc::snapshot()` per frame or per keystroke. Keep a per-line layout cache filled from `VeilDoc::blocks(range)` and invalidated by `observe_changes` (`ChangedLines`); keep block heights in a sum tree (running totals) and lay out / paint only the blocks intersecting the viewport (+ one screen of overscan). The Markdown view keeps its source as per-block fragments with a block→source-range map; a local source edit re-parses only the affected paragraph group (the whole list / quote / fence containing it) and applies just that range; a remote change re-serializes only the changed groups. Add `crates/veil-editor/tests/perf.rs` (ignored by default, run in CI in release): on a 100 000-line doc, keystroke→painted frame ≤ 16 ms and scrolling a page ≤ 8 ms in both modes, and 10 000 vs 100 000 lines differ by < 3×.
 
 ## Global Constraints
 
@@ -63,7 +65,7 @@ crates/veil-editor/tests/            gpui::test based tests
     pub quote_bar: Hsla, pub heading_scale: [f32; 3], pub text_opacity: f32, pub padding: Edges<Pixels>,
 }
 impl EditorStyle { pub fn document(dark: bool, accent: Hsla) -> Self; pub fn overlay(font_size: Pixels, text_opacity: f32, accent: Hsla) -> Self; }
-pub struct RemoteCursor { pub client_id: u64, pub name: String, pub color: Hsla, pub anchor: Vec<u8>, pub head: Vec<u8> }
+pub struct RemoteCursor { pub peer_id: u64, pub name: String, pub color: Hsla, pub anchor: Vec<u8>, pub head: Vec<u8> }
 pub enum EditorEvent { Edited, SelectionChanged, Activity(veil_net::Activity), Focused, Blurred }
 pub struct Editor { /* … */ }
 impl EventEmitter<EditorEvent> for Editor {}
@@ -108,7 +110,7 @@ Rendering: paragraphs and headings (scaled font, bold), list markers with indent
 pub struct Selection { pub anchor: usize, pub head: usize }  impl Selection { pub fn range(&self) -> Range<usize>; pub fn is_caret(&self) -> bool; }
 impl Editor { pub fn selection(&self) -> Selection; pub fn select(&mut self, s: Selection, cx: &mut Context<Self>); }
 ```
-Selection is stored as yrs `StickyIndex` pairs (assoc: anchor After, head After) and resolved after every doc update. Motions: char (grapheme clusters via `unicode-segmentation`), word (Ctrl+arrows), line start/end (Home/End, visual line), up/down keeping goal x, document start/end (Ctrl+Home/End), PageUp/Down, with Shift extending. Mouse: click, drag, Shift+click, double-click word, triple-click block. Caret blinks; hidden while unfocused. Emits `SelectionChanged` and `Activity::Selecting` when a non-empty selection is made.
+Selection is stored as veil-doc cursor pairs (`cursor_at(_, true)`) and resolved after every doc update. Motions: char (grapheme clusters via `unicode-segmentation`), word (Ctrl+arrows), line start/end (Home/End, visual line), up/down keeping goal x, document start/end (Ctrl+Home/End), PageUp/Down, with Shift extending. Mouse: click, drag, Shift+click, double-click word, triple-click block. Caret blinks; hidden while unfocused. Emits `SelectionChanged` and `Activity::Selecting` when a non-empty selection is made.
 - [ ] **Step 1:** Tests: `arrows_move_by_grapheme` (text `"e\u{301}👍🏽x"`), `ctrl_arrow_moves_by_word`, `shift_extends`, `up_down_keeps_goal_column`, `remote_insert_before_caret_keeps_position` (second doc inserts "abc" at 0 and syncs; caret still after the same character), `double_click_selects_word`.
 - [ ] **Steps 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5:** Commit `feat(editor): selection and navigation`.
