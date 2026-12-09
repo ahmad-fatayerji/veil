@@ -1,0 +1,10 @@
+[package]
+name = "veil-doc"
+version = "0.1.0"
+edition = "2021"
+description = "GUI-free collaborative rich-text document model for Veil, built on yrs"
+
+[dependencies]
+yrs = "=0.28.0"
+thiserror = "2"
+similar = "2"
