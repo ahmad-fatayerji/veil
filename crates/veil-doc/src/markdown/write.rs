@@ -134,12 +134,15 @@ fn write_list(items: &[&Block], out: &mut Vec<String>) {
     let mut widths = [0usize; LEVELS];
     let mut prev_level: Option<usize> = None;
     let mut root_family: Option<Family> = None;
+    // The previous item wrote paragraph text.
+    let mut prev_text = false;
 
     for block in items {
         let level = match prev_level {
             None => 0,
             Some(p) => usize::from(block.attrs.indent).min(p + 1),
         };
+        let deeper = prev_level.is_some_and(|p| level > p);
         prev_level = Some(level);
         let family = match block.attrs.kind {
             BlockKind::Ordered => Family::Ordered,
@@ -174,10 +177,19 @@ fn write_list(items: &[&Block], out: &mut Vec<String>) {
         let pad: usize = widths[..level].iter().sum();
 
         let lines = inline(&block.spans, Mode::Body);
+        let empty = lines.iter().all(String::is_empty);
+        let task = matches!(block.attrs.kind, BlockKind::Task { .. });
+        if empty && !task && deeper && prev_text {
+            // An empty item cannot interrupt a paragraph: right below the
+            // parent's text it would be read as a setext underline or as
+            // more text. A blank line ends the paragraph first.
+            out.push(String::new());
+        }
+        prev_text = !empty;
         for (n, text) in lines.iter().enumerate() {
             if n > 0 {
                 out.push(format!("{}{text}", " ".repeat(pad + width)));
-            } else if text.is_empty() && !matches!(block.attrs.kind, BlockKind::Task { .. }) {
+            } else if text.is_empty() && !task {
                 out.push(format!("{}{}", " ".repeat(pad), marker.trim_end()));
             } else {
                 out.push(format!("{}{marker}{text}", " ".repeat(pad)));
@@ -681,7 +693,8 @@ impl Writer {
         }
         for (i, c) in text.char_indices() {
             let escape = line_start == Some(i)
-                || matches!(c, '\\' | '*' | '_' | '`' | '~' | '[' | ']' | '<' | '>')
+                // `|` too: lines joined by hard breaks could form a table.
+                || matches!(c, '\\' | '*' | '_' | '`' | '~' | '[' | ']' | '<' | '>' | '|')
                 || (c == '#' && self.mode == Mode::Heading)
                 || (c == '&' && looks_like_entity(&text[i + 1..]));
             if escape {

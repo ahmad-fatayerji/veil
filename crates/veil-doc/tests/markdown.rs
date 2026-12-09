@@ -592,3 +592,35 @@ fn equals_at_line_start_is_not_a_setext_underline() {
     assert_eq!(shape(&out), "[P]a<br>===[/]");
     assert_eq!(shape(&md(vec![line("a\u{2028}---")])), "[P]a<br>---[/]");
 }
+
+#[test]
+fn empty_nested_item_below_text_stays_an_item() {
+    // Right below the parent's text, `-` would be a setext underline and
+    // `1.` more paragraph text: a blank line ends the paragraph first.
+    let out = md(vec![bullet("a"), bullet("").indent(1)]);
+    assert_eq!(out, "- a\n\n  -\n");
+    assert_eq!(shape(&out), "[L][I][P]a[/][L][I][/][/][/][/]");
+    let out = md(vec![bullet("a"), ordered("").indent(1)]);
+    assert_eq!(out, "- a\n\n  1.\n");
+    assert_eq!(shape(&out), "[L][I][P]a[/][L][I][/][/][/][/]");
+    // Other empty items need no blank line.
+    assert_eq!(
+        md(vec![
+            bullet(""),
+            bullet("").indent(1),
+            line("").kind(BlockKind::Task { checked: false }).indent(2),
+            bullet("b"),
+            bullet(""),
+        ]),
+        "-\n  -\n    - [ ] \n- b\n-\n"
+    );
+}
+
+#[test]
+fn pipes_in_text_never_form_a_table() {
+    let out = md(vec![line("|a|\u{2028}|-|")]);
+    assert_eq!(shape(&out), "[P]|a|<br>|-|[/]");
+    let out = md(vec![line("x\u{2028}| a | b |\u{2028}|---|---|")]);
+    assert_eq!(shape(&out), "[P]x<br>| a | b |<br>|---|---|[/]");
+    assert_eq!(md(vec![line("a | b")]), "a \\| b\n");
+}
