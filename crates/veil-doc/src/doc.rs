@@ -1,87 +1,90 @@
-//! The collaborative document: a yrs `Doc` with a body text and a title text.
+//! The collaborative document's Loro storage and editing operations.
 
+use loro::{
+    cursor::{Cursor, PosType, Side},
+    CommitOptions, ExpandType, ExportMode, LoroDoc, LoroText, LoroValue as Any, StyleConfig,
+    StyleConfigMap, TextDelta, UndoManager, VersionVector,
+};
 use similar::{ChangeTag, TextDiff};
+use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod apply;
 mod blocks;
+mod line_index;
+mod source_cache;
 
-use yrs::types::text::Diff;
-use yrs::types::Attrs;
-use yrs::types::Delta;
-use yrs::undo::{Options as UndoOptions, UndoManager};
-use yrs::updates::decoder::Decode;
-use yrs::updates::encoder::Encode;
-use yrs::{
-    Any, Doc, GetString, In, OffsetKind, Options, Origin, Out, ReadTxn, StateVector, Text, TextRef,
-    Transact, TransactionMut, Update,
-};
+use line_index::LineIndex;
+use loro::{event::Diff, ContainerTrait};
+use source_cache::SourceCache;
 
 use crate::model::{
-    Block, BlockAttrs, DocError, Mark, Marks, Span, BLOCK_KEYS, DOCUMENT_TEXT, TITLE_TEXT,
+    Attrs, Block, BlockAttrs, DocError, Mark, Marks, Span, BLOCK_KEYS, DOCUMENT_TEXT, TITLE_TEXT,
 };
 
-/// Origin tag for every local write, so an undo manager can track only the
-/// local user's edits.
-pub(crate) const LOCAL_ORIGIN: &str = "veil-local";
-/// Origin of updates received from peers; never captured by undo.
-const REMOTE_ORIGIN: &str = "veil-remote";
-/// Origin of the transaction that materializes the trailing `'\n'` of an
-/// empty body. Untracked, so undoing the first edit never removes the line
-/// ending that a collaborator may have typed in front of.
-const MATERIALIZE_ORIGIN: &str = "veil-materialize";
-/// Origin of the transaction that loads a file into a fresh document.
-/// Untracked, so loading is never an undo step.
+const LOCAL_ORIGIN: &str = "veil-local";
 const LOAD_ORIGIN: &str = "veil-load";
-/// Local edits closer together than this form one undo step.
-const CAPTURE_TIMEOUT_MILLIS: u64 = 500;
 
-/// The undo manager behind its mutex.
-///
-/// yrs runs the manager's after-transaction hook on every committed write
-/// transaction, mutating the manager through a raw pointer. So every write
-/// transaction on the doc (local, materializing, remote, (un)subscribing) is
-/// opened and committed while this mutex is held, the same lock `undo`,
-/// `redo` and `stop_capturing` take. Lock order: this mutex, then the yrs
-/// transaction.
-type SharedUndo = Arc<Mutex<UndoManager<()>>>;
-
-/// Proof that the undo mutex is held; see [`SharedUndo`].
-pub(crate) type UndoLock<'a> = MutexGuard<'a, UndoManager<()>>;
-
-fn lock_undo(undo: &Mutex<UndoManager<()>>) -> UndoLock<'_> {
-    undo.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChangedLines {
+    pub start: usize,
+    pub old_count: usize,
+    pub new_count: usize,
 }
 
-#[cfg(test)]
-type EditGapHook = Box<dyn Fn(&VeilDoc) + Send>;
+type ChangeCallback = Arc<dyn Fn(&[ChangedLines]) + Send + Sync>;
+type ChangeObservers = Arc<Mutex<BTreeMap<u64, ChangeCallback>>>;
 
 pub struct VeilDoc {
-    doc: Doc,
-    body: TextRef,
-    title: TextRef,
-    undo: SharedUndo,
-    /// Test hook run between validating an edit and opening its transaction.
-    #[cfg(test)]
-    edit_gap: Mutex<Option<EditGapHook>>,
+    doc: LoroDoc,
+    body: LoroText,
+    title: LoroText,
+    undo: Mutex<UndoManager>,
+    start_undo_step: AtomicBool,
+    index: Arc<Mutex<LineIndex>>,
+    observers: ChangeObservers,
+    _index_subscription: loro::Subscription,
+    source_cache: Mutex<Option<SourceCache>>,
 }
 
-/// Keeps an [`VeilDoc::observe_updates`] callback registered; dropping it
-/// unsubscribes.
+/// Dropping this handle unregisters the observer.
 #[must_use = "dropping the subscription unsubscribes immediately"]
 pub struct UpdateSubscription {
-    doc: Doc,
-    undo: SharedUndo,
-    key: Origin,
+    _subscription: Option<loro::Subscription>,
+    observer: Option<(ChangeObservers, u64)>,
 }
 
 impl Drop for UpdateSubscription {
     fn drop(&mut self) {
-        let _lock = lock_undo(&self.undo);
-        let txn = self.doc.transact_mut();
-        txn.unobserve_update_v1(self.key.clone());
+        if let Some((observers, key)) = &self.observer {
+            observers
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(key);
+        }
+    }
+}
+
+struct Edit<'a> {
+    owner: &'a VeilDoc,
+    lock: MutexGuard<'a, UndoManager>,
+}
+
+impl Drop for Edit<'_> {
+    fn drop(&mut self) {
+        let separate = self.owner.doc.get_pending_txn_len() != 0
+            && self.owner.start_undo_step.swap(false, Ordering::Relaxed);
+        if separate {
+            let _ = self.lock.group_start();
+        }
+        self.owner
+            .doc
+            .commit_with(CommitOptions::new().origin(LOCAL_ORIGIN));
+        if separate {
+            self.lock.group_end();
+        }
     }
 }
 
@@ -92,186 +95,280 @@ impl Default for VeilDoc {
 }
 
 impl VeilDoc {
-    /// A new document with an empty body. Nothing is written, so a guest's
-    /// fresh doc never duplicates the host's line ending when synced; the
-    /// snapshot of an empty body is one empty paragraph.
     pub fn new() -> Self {
-        Self::with_options(Options {
-            offset_kind: OffsetKind::Bytes,
-            ..Default::default()
-        })
+        Self::from_doc(LoroDoc::new())
     }
 
-    /// A new document with a fixed yrs client id, so tests can reproduce a
-    /// particular merge order. Real peers must use [`Self::new`].
     #[doc(hidden)]
-    pub fn with_client_id(client_id: u64) -> Self {
-        Self::with_options(Options {
-            offset_kind: OffsetKind::Bytes,
-            client_id: yrs::ClientID::new(client_id),
-            ..Default::default()
-        })
+    pub fn with_peer_id(peer: u64) -> Self {
+        let doc = LoroDoc::new();
+        doc.set_peer_id(peer).expect("valid Loro peer ID");
+        Self::from_doc(doc)
     }
 
-    fn with_options(options: Options) -> Self {
-        let doc = Doc::with_options(options);
-        let body = doc.get_or_insert_text(DOCUMENT_TEXT);
-        let title = doc.get_or_insert_text(TITLE_TEXT);
-        let mut undo = UndoManager::with_options(UndoOptions {
-            capture_timeout_millis: CAPTURE_TIMEOUT_MILLIS,
-            tracked_origins: [Origin::from(LOCAL_ORIGIN)].into(),
-            ..UndoOptions::default()
-        });
-        undo.expand_scope(&doc, &body);
-        undo.expand_scope(&doc, &title);
-        VeilDoc {
-            doc,
+    fn from_doc(doc: LoroDoc) -> Self {
+        let mut styles = StyleConfigMap::new();
+        for key in ["bold", "italic", "strike"] {
+            styles.insert(key.into(), StyleConfig::new().expand(ExpandType::After));
+        }
+        for key in BLOCK_KEYS.into_iter().chain(["code"]) {
+            styles.insert(key.into(), StyleConfig::new().expand(ExpandType::None));
+        }
+        doc.config_text_style(styles);
+        let mut undo = UndoManager::new(&doc);
+        undo.set_merge_interval(500);
+        undo.add_exclude_origin_prefix(LOAD_ORIGIN);
+        let body = doc.get_text(DOCUMENT_TEXT);
+        let index = Arc::new(Mutex::new(LineIndex::default()));
+        let observers = ChangeObservers::default();
+        let event_index = Arc::clone(&index);
+        let event_observers = Arc::clone(&observers);
+        let subscription = doc.subscribe(
+            &body.id(),
+            Arc::new(move |event| {
+                let mut changes = Vec::new();
+                for item in event.events {
+                    if let Diff::Text(delta) = item.diff {
+                        changes.extend(
+                            event_index
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .apply(&delta),
+                        );
+                    }
+                }
+                if !changes.is_empty() {
+                    let callbacks: Vec<_> = event_observers
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .values()
+                        .cloned()
+                        .collect();
+                    for callback in callbacks {
+                        callback(&changes);
+                    }
+                }
+            }),
+        );
+        Self {
             body,
-            title,
-            undo: Arc::new(Mutex::new(undo)),
-            #[cfg(test)]
-            edit_gap: Mutex::new(None),
+            index,
+            observers,
+            _index_subscription: subscription,
+            source_cache: Mutex::new(None),
+            title: doc.get_text(TITLE_TEXT),
+            doc,
+            undo: Mutex::new(undo),
+            start_undo_step: AtomicBool::new(false),
         }
     }
 
-    /// Takes the undo mutex; hold it across any write transaction.
-    pub(crate) fn lock(&self) -> UndoLock<'_> {
-        lock_undo(&self.undo)
+    fn lock(&self) -> MutexGuard<'_, UndoManager> {
+        self.undo
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Reverts the latest local undo step (edits by peers are never undone).
-    /// Returns whether anything changed.
     pub fn undo(&self) -> bool {
-        self.lock().undo_blocking()
+        self.lock().undo().unwrap_or(false)
     }
 
-    /// Re-applies the latest undone step. Returns whether anything changed.
     pub fn redo(&self) -> bool {
-        self.lock().redo_blocking()
+        self.lock().redo().unwrap_or(false)
     }
 
-    /// Ends the current undo step: the next local edit starts a new one even
-    /// within the capture timeout (e.g. at word boundaries).
     pub fn stop_capturing(&self) {
-        self.lock().reset();
+        let mut undo = self.lock();
+        let _ = undo.record_new_checkpoint();
+        self.start_undo_step.store(true, Ordering::Relaxed);
     }
 
-    /// The encoded (v1) state vector, to send to a peer.
-    pub fn state_vector(&self) -> Vec<u8> {
-        self.doc.transact().state_vector().encode_v1()
+    pub fn peer_id(&self) -> u64 {
+        self.doc.peer_id()
     }
 
-    /// Everything this doc has that a peer with `remote_state_vector`
-    /// lacks, as a v1 update.
-    pub fn encode_diff(&self, remote_state_vector: &[u8]) -> Result<Vec<u8>, DocError> {
-        let sv = StateVector::decode_v1(remote_state_vector).map_err(|_| DocError::Update)?;
-        Ok(self.doc.transact().encode_diff_v1(&sv))
-    }
-
-    /// Applies a v1 update from a peer. It is tagged with a remote origin, so
-    /// it is never captured by undo.
-    pub fn apply_update(&self, update: &[u8]) -> Result<(), DocError> {
-        let update = Update::decode_v1(update).map_err(|_| DocError::Update)?;
+    pub fn version(&self) -> Vec<u8> {
         let _lock = self.lock();
-        let mut txn = self.doc.transact_mut_with(REMOTE_ORIGIN);
-        txn.apply_update(update).map_err(|_| DocError::Update)
+        self.doc.oplog_vv().encode()
     }
 
-    /// Calls `f` with the v1 update of every committed transaction, local or
-    /// remote, until the returned subscription is dropped.
-    ///
-    /// `f` runs while the doc is locked for writing: it must not call back
-    /// into this `VeilDoc` (or drop its subscription), which would deadlock.
-    /// Forward the bytes to a channel instead.
-    pub fn observe_updates(&self, f: impl Fn(&[u8]) + Send + Sync + 'static) -> UpdateSubscription {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let key = Origin::from(format!(
-            "veil-updates-{}",
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        {
-            let _lock = self.lock();
-            let mut txn = self.doc.transact_mut();
-            txn.observe_update_v1(key.clone(), move |_, event| f(&event.update));
-        }
+    pub fn export_since(&self, remote_version: &[u8]) -> Result<Vec<u8>, DocError> {
+        let version = VersionVector::decode(remote_version).map_err(|_| DocError::Update)?;
+        let _lock = self.lock();
+        self.doc
+            .export(ExportMode::updates(&version))
+            .map_err(|_| DocError::Update)
+    }
+
+    pub fn export_snapshot(&self) -> Vec<u8> {
+        let _lock = self.lock();
+        self.doc
+            .export(ExportMode::Snapshot)
+            .expect("export local Loro snapshot")
+    }
+
+    pub fn import(&self, bytes: &[u8]) -> Result<(), DocError> {
+        let _lock = self.lock();
+        self.doc
+            .import(bytes)
+            .map(|_| ())
+            .map_err(|_| DocError::Update)
+    }
+
+    /// The callback runs under the edit lock. Forward the bytes to a channel.
+    pub fn observe_local_updates(
+        &self,
+        f: impl Fn(&[u8]) + Send + Sync + 'static,
+    ) -> UpdateSubscription {
+        let _lock = self.lock();
         UpdateSubscription {
-            doc: self.doc.clone(),
-            undo: self.undo.clone(),
-            key,
+            observer: None,
+            _subscription: Some(self.doc.subscribe_local_update(Box::new(move |bytes| {
+                f(bytes);
+                true
+            }))),
         }
     }
 
-    /// This replica's yrs client id. The raw yrs document stays private
-    /// (every write transaction must hold the undo lock), so sync goes through
-    /// [`Self::state_vector`], [`Self::encode_diff`] and
-    /// [`Self::apply_update`]; awareness lives on a separate `yrs::Doc`
-    /// created with this same client id.
-    pub fn client_id(&self) -> u64 {
-        self.doc.client_id().get()
-    }
-
-    /// Opens a write transaction tagged with the local origin. Every local
-    /// write goes through here; the transaction borrows `_lock`, so it always
-    /// commits before the undo mutex is released.
-    pub(crate) fn local_txn<'a>(&'a self, _lock: &'a UndoLock<'_>) -> TransactionMut<'a> {
-        self.doc.transact_mut_with(LOCAL_ORIGIN)
-    }
-
-    /// Opens a write transaction tagged with the untracked load origin, under
-    /// `_lock` like [`Self::local_txn`]. Undo never captures it.
-    fn load_txn<'a>(&'a self, _lock: &'a UndoLock<'_>) -> TransactionMut<'a> {
-        self.doc.transact_mut_with(LOAD_ORIGIN)
-    }
-
-    /// Writes `title` and `blocks` into a fresh document in one transaction
-    /// that undo does not track. Every span and line ending carries its full
-    /// attribute map. `start`/`end` of the blocks are ignored. If the body or
-    /// the title already holds anything (checked inside the transaction),
-    /// nothing is written and `false` is returned; likewise for a body too
-    /// long for yrs offsets.
-    pub(crate) fn load_blocks(&self, title: &str, blocks: &[Block]) -> bool {
-        let total: usize = blocks
-            .iter()
-            .map(|b| 1 + b.spans.iter().map(|s| s.text.len()).sum::<usize>())
-            .sum();
-        if to_u32(total).is_err() {
-            return false;
+    pub fn cursor_at(&self, at: usize, sticks_after: bool) -> Vec<u8> {
+        let _lock = self.lock();
+        if !self.index().is_char_boundary(at) {
+            return Vec::new();
         }
-        let lock = self.lock();
-        let mut txn = self.load_txn(&lock);
-        if self.body.len(&txn) != 0 || self.title.len(&txn) != 0 {
-            return false;
-        }
-        // Each piece carries its full attribute map: every inline and every
-        // line key, absent ones `Null`, so nothing inherits formatting.
-        // Neighbouring pieces with equal maps are written as one chunk, and
-        // the chunks as one delta with a moving cursor. Inserting piece by
-        // piece at absolute offsets is quadratic: each insert seeks from the
-        // start, and yrs squashes the many adjacent unformatted items on
-        // commit by copying the growing string.
-        let mut chunks: Vec<(String, Attrs)> = Vec::new();
-        let mut push = |text: &str, attrs: Attrs| match chunks.last_mut() {
-            Some((last, last_attrs)) if *last_attrs == attrs => last.push_str(text),
-            _ => chunks.push((text.to_owned(), attrs)),
+        let Some(pos) = self.body.convert_pos(at, PosType::Bytes, PosType::Unicode) else {
+            return Vec::new();
         };
-        let plain_line = BlockAttrs::default().to_attrs();
-        let plain_text = Marks::default().to_attrs();
-        for block in blocks {
-            for span in block.spans.iter().filter(|s| !s.text.is_empty()) {
-                let mut attrs = span.marks.to_attrs();
-                attrs.extend(plain_line.clone());
-                push(&span.text, attrs);
-            }
-            let mut attrs = block.attrs.to_attrs();
-            attrs.extend(plain_text.clone());
-            push("\n", attrs);
+        let cursor = if sticks_after {
+            self.body.get_cursor(pos, Side::Left)
+        } else if pos > 0 {
+            self.body.get_cursor(pos - 1, Side::Right)
+        } else {
+            self.body.get_cursor(0, Side::Left).map(|mut cursor| {
+                cursor.id = None;
+                cursor
+            })
+        };
+        cursor.map_or_else(Vec::new, |cursor| cursor.encode())
+    }
+
+    pub fn resolve_cursor(&self, cursor: &[u8]) -> Option<usize> {
+        let _lock = self.lock();
+        let cursor = Cursor::decode(cursor).ok()?;
+        if cursor.container != self.body.id() {
+            return None;
         }
-        let delta = chunks
+        let resolved = self.doc.get_cursor_pos(&cursor).ok()?;
+        let anchor = resolved.update.as_ref().unwrap_or(&cursor);
+        let adjustment = usize::from(anchor.id.is_some() && resolved.current.side == Side::Right);
+        let pos = resolved.current.pos.checked_add(adjustment)?;
+        self.body.convert_pos(pos, PosType::Unicode, PosType::Bytes)
+    }
+
+    fn index(&self) -> MutexGuard<'_, LineIndex> {
+        self.index.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn line_count(&self) -> usize {
+        let _lock = self.lock();
+        self.index().line_count()
+    }
+
+    pub fn line_of(&self, at: usize) -> usize {
+        let _lock = self.lock();
+        self.index().line_of(at)
+    }
+
+    pub fn blocks(&self, lines: Range<usize>) -> Vec<Block> {
+        let _lock = self.lock();
+        let index = self.index();
+        self.read_blocks(&index, lines)
+    }
+
+    /// The callback runs under the edit lock. Forward the changes to a channel.
+    pub fn observe_changes(
+        &self,
+        f: impl Fn(&[ChangedLines]) + Send + Sync + 'static,
+    ) -> UpdateSubscription {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.observers
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(id, Arc::new(f));
+        UpdateSubscription {
+            _subscription: None,
+            observer: Some((Arc::clone(&self.observers), id)),
+        }
+    }
+
+    fn read_blocks(&self, index: &LineIndex, lines: Range<usize>) -> Vec<Block> {
+        let end = lines.end.min(index.line_count());
+        if lines.start >= end {
+            return Vec::new();
+        }
+        let start = index.line_range(lines.start).start;
+        let last = index.line_range(end - 1).end;
+        let mut blocks = index.blocks(lines.start..end);
+        let mut line = 0;
+        for delta in self
+            .body
+            .slice_delta(start, last, PosType::Bytes)
+            .unwrap_or_default()
+        {
+            if let TextDelta::Insert { insert, attributes } = delta {
+                let marks = attributes
+                    .as_ref()
+                    .map(Marks::from_attrs)
+                    .unwrap_or_default();
+                for (offset, part) in insert.split('\n').enumerate() {
+                    line += usize::from(offset != 0);
+                    if !part.is_empty() {
+                        push_span(&mut blocks[line].spans, part, marks);
+                    }
+                }
+            }
+        }
+        blocks
+    }
+
+    pub(crate) fn load_blocks(
+        &self,
+        title: &str,
+        blocks: &[Block],
+        source: Option<(&str, Option<&str>)>,
+    ) -> bool {
+        let _lock = self.lock();
+        if self.body.len_utf8() != 0 || self.title.len_utf8() != 0 {
+            return false;
+        }
+        let mut chunks: Vec<(String, Attrs)> = Vec::new();
+        let mut push = |text: &str, mut attrs: Attrs| {
+            attrs.retain(|_, value| *value != Any::Null);
+            match chunks.last_mut() {
+                Some((last, last_attrs)) if *last_attrs == attrs => last.push_str(text),
+                _ => chunks.push((text.to_owned(), attrs)),
+            }
+        };
+        for block in blocks {
+            for span in block.spans.iter().filter(|span| !span.text.is_empty()) {
+                push(&span.text, span.marks.to_attrs());
+            }
+            push("\n", block.attrs.to_attrs());
+        }
+        let delta: Vec<_> = chunks
             .into_iter()
-            .map(|(text, attrs)| Delta::Inserted(In::Any(Any::from(text)), Some(Box::new(attrs))));
-        self.body.apply_delta(&mut txn, delta);
-        if !title.is_empty() {
-            self.title.insert(&mut txn, 0, title);
+            .map(|(insert, attributes)| TextDelta::Insert {
+                insert,
+                attributes: Some(attributes),
+            })
+            .collect();
+        if self.body.apply_delta(&delta).is_err() || self.title.insert_utf8(0, title).is_err() {
+            return false;
+        }
+        self.doc
+            .commit_with(CommitOptions::new().origin(LOAD_ORIGIN));
+        if let Some((source, source_title)) = source {
+            self.remember_source(source, source_title, blocks.len());
         }
         true
     }
@@ -281,10 +378,10 @@ impl VeilDoc {
     /// history and offsets are ignored. An empty body and a body holding only
     /// its line ending are equal. Comparable only within one build.
     pub fn fingerprint(&self) -> String {
-        let txn = self.doc.transact();
-        let title = self.title.get_string(&txn);
+        let _lock = self.lock();
+        let title = self.title.to_string();
         let content: Vec<(BlockAttrs, Vec<Span>)> = self
-            .blocks_in(&txn)
+            .blocks_in()
             .into_iter()
             .map(|b| (b.attrs, b.spans))
             .collect();
@@ -293,20 +390,14 @@ impl VeilDoc {
 
     /// Raw body plain text (`""` for a new document).
     pub fn text(&self) -> String {
-        self.body.get_string(&self.doc.transact())
-    }
-
-    /// Materializes the missing trailing `'\n'` of an empty body. Every
-    /// editing op does this first, through [`Self::begin_edit`].
-    pub(crate) fn ensure_trailing_newline(&self, txn: &mut TransactionMut) {
-        if self.body.len(txn) == 0 {
-            self.body.insert(txn, 0, "\n");
-        }
+        let _lock = self.lock();
+        self.index().text()
     }
 
     /// Body length in UTF-8 bytes.
     pub fn len(&self) -> usize {
-        self.body.len(&self.doc.transact()) as usize
+        let _lock = self.lock();
+        self.index().len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -318,12 +409,13 @@ impl VeilDoc {
     /// only from a remote peer) yields a final paragraph block; an empty body
     /// yields one empty paragraph.
     pub fn snapshot(&self) -> Vec<Block> {
-        self.blocks_in(&self.doc.transact())
+        let _lock = self.lock();
+        self.blocks_in()
     }
 
-    /// [`Self::snapshot`] inside an already open transaction.
-    fn blocks_in<T: ReadTxn>(&self, txn: &T) -> Vec<Block> {
-        let diffs: Vec<Diff<()>> = self.body.diff(txn, |_| ());
+    /// [`Self::snapshot`] while holding the document lock.
+    fn blocks_in(&self) -> Vec<Block> {
+        let diffs = self.body.to_delta();
 
         let mut blocks = Vec::new();
         let mut spans: Vec<Span> = Vec::new();
@@ -332,10 +424,14 @@ impl VeilDoc {
         let mut dangling = false;
 
         for diff in diffs {
-            let Out::Any(Any::String(chunk)) = diff.insert else {
+            let TextDelta::Insert {
+                insert: chunk,
+                attributes,
+            } = diff
+            else {
                 continue;
             };
-            let attrs = diff.attributes.as_deref();
+            let attrs = attributes.as_ref();
             let marks = attrs.map(Marks::from_attrs).unwrap_or_default();
             for (i, part) in chunk.split('\n').enumerate() {
                 if i > 0 {
@@ -376,16 +472,14 @@ impl VeilDoc {
         if text.contains('\n') {
             return Err(DocError::Newline);
         }
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
-        let at = at.min(edit_limit(&s));
+        let _edit = self.begin_edit(|index| check_offset(index, at))?;
+        let at = at.min(self.index().edit_limit());
         if text.is_empty() {
             return Ok(());
         }
         // Explicit full attribute map: a plain insert would inherit the
         // formatting of the preceding item.
-        self.body
-            .insert_with_attributes(&mut txn, to_u32(at)?, text, marks.to_attrs());
+        self.insert_formatted(at, text, &marks.to_attrs())?;
         Ok(())
     }
 
@@ -394,76 +488,108 @@ impl VeilDoc {
     /// first line touched, unless that line's content was entirely deleted, in
     /// which case it keeps the last line's attributes.
     pub fn delete(&self, range: Range<usize>) -> Result<(), DocError> {
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_range(s, &range))?;
-        let end = range.end.min(edit_limit(&s));
-        self.delete_joining(&mut txn, &s, range.start, end)
+        let _edit = self.begin_edit(|index| check_range(index, &range))?;
+        let end = range.end.min(self.index().edit_limit());
+        self.delete_joining(range.start, end)
     }
 
-    /// Removes `start..end` of `s` (the current body, already validated and
+    /// Removes `start..end` (already validated and
     /// clamped) and applies the join rule to the line that survives when line
     /// breaks were removed.
-    pub(crate) fn delete_joining(
-        &self,
-        txn: &mut TransactionMut,
-        s: &str,
-        start: usize,
-        end: usize,
-    ) -> Result<(), DocError> {
+    fn delete_joining(&self, start: usize, end: usize) -> Result<(), DocError> {
         if start >= end {
             return Ok(());
         }
-        let first_line_attrs = if s[start..end].contains('\n') {
-            let line_start = s[..start].rfind('\n').map_or(0, |i| i + 1);
-            // Only when the first line keeps some content does it win.
-            (start > line_start).then(|| {
-                let first_break = start + s[start..].find('\n').unwrap_or(0);
-                self.block_attrs_at(txn, first_break)
-            })
-        } else {
-            None
-        };
-        self.body
-            .remove_range(txn, to_u32(start)?, to_u32(end - start)?);
-        if let Some(attrs) = first_line_attrs {
-            // The line break that survives the deletion, if the body has one.
-            if let Some(rel) = s[end..].find('\n') {
-                self.body.format(txn, to_u32(start + rel)?, 1, attrs);
+        let protected = self.marked_foreign_ranges(start..end)?;
+        if !protected.is_empty() {
+            let mut limit = end;
+            for range in protected.into_iter().rev() {
+                if range.end < limit {
+                    self.body
+                        .delete_utf8(range.end, limit - range.end)
+                        .map_err(|_| DocError::Range)?;
+                }
+                limit = range.start;
             }
+            if start < limit {
+                self.body
+                    .delete_utf8(start, limit - start)
+                    .map_err(|_| DocError::Range)?;
+            }
+            return Ok(());
+        }
+        let index = self.index();
+        let first = index.line_of(start);
+        let last = index.line_of(end);
+        let first_range = index.line_range(first);
+        let last_end = index.line_range(last).end;
+        let attrs = (first != last && first_range.start < start && last_end < index.len())
+            .then(|| self.block_attrs_at(first_range.end));
+        drop(index);
+        self.body
+            .delete_utf8(start, end - start)
+            .map_err(|_| DocError::Range)?;
+        if let Some(attrs) = attrs {
+            let at = last_end - (end - start);
+            self.write_attrs(at..at + 1, &attrs)?;
         }
         Ok(())
+    }
+
+    fn marked_foreign_ranges(&self, range: Range<usize>) -> Result<Vec<Range<usize>>, DocError> {
+        let mut at = range.start;
+        let delta = self
+            .body
+            .slice_delta(range.start, range.end, PosType::Bytes)
+            .map_err(|_| DocError::Boundary)?;
+        Ok(delta
+            .into_iter()
+            .filter_map(|change| {
+                let TextDelta::Insert { insert, attributes } = change else {
+                    return None;
+                };
+                let start = at;
+                at += insert.len();
+                attributes
+                    .as_ref()
+                    .is_some_and(has_unknown_marks)
+                    .then_some(start..at)
+            })
+            .collect())
     }
 
     /// Toggles `mark` over `range`: on when any character lacks it, off when
     /// every one has it. Line breaks are skipped.
     pub fn toggle_mark(&self, range: Range<usize>, mark: Mark) -> Result<(), DocError> {
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_range(s, &range))?;
-
+        let _edit = self.begin_edit(|index| check_range(index, &range))?;
+        let index = self.index();
         let mut segments = Vec::new();
-        let mut pos = range.start;
-        for piece in s[range.start..range.end].split('\n') {
-            if !piece.is_empty() {
-                segments.push((pos, pos + piece.len()));
+        let first = index.line_of(range.start);
+        let last = index.line_of(range.end);
+        for line in first..=last {
+            let line = index.line_range(line);
+            let start = line.start.max(range.start);
+            let end = line.end.min(range.end);
+            if start < end {
+                segments.push((start, end));
             }
-            pos += piece.len() + 1;
         }
+        drop(index);
         if segments.is_empty() {
             return Ok(());
         }
 
         let key = Marks::key(mark);
-        let runs = self.mark_runs(&txn, key);
+        let runs = self.mark_runs(key, range.clone());
         let lacking = segments.iter().any(|&(a, b)| {
             runs.iter()
                 .any(|&(run_start, run_end, has)| !has && run_start < b && run_end > a)
         });
         let value = if lacking { Any::Bool(true) } else { Any::Null };
         for (a, b) in segments {
-            let mut attrs = Attrs::new();
+            let mut attrs = Attrs::default();
             attrs.insert(key.into(), value.clone());
-            self.body
-                .format(&mut txn, to_u32(a)?, to_u32(b - a)?, attrs);
+            self.write_attrs(a..b, &attrs)?;
         }
         Ok(())
     }
@@ -472,71 +598,103 @@ impl VeilDoc {
     /// character after it. Offsets that are out of range or not on a char
     /// boundary, and empty lines, yield no marks.
     pub fn marks_at(&self, at: usize) -> Marks {
-        let txn = self.doc.transact();
-        let s = self.body.get_string(&txn);
-        if at > s.len() || !s.is_char_boundary(at) {
+        let _lock = self.lock();
+        let index = self.index();
+        if !index.is_char_boundary(at) {
             return Marks::default();
         }
-        let target = match s[..at].chars().next_back() {
+        let target = match index.before(at) {
             Some(c) if c != '\n' => at - c.len_utf8(),
-            _ => match s[at..].chars().next() {
+            _ => match index.at(at) {
                 Some(c) if c != '\n' => at,
                 _ => return Marks::default(),
             },
         };
-        self.attrs_at(&txn, target)
+        self.attrs_at(target)
             .map(|attrs| Marks::from_attrs(&attrs))
             .unwrap_or_default()
     }
 
-    /// Starts a local edit under `lock`: validates the current body with
-    /// `check`, then, if the body is empty, materializes its trailing `'\n'`
-    /// (see [`Self::ensure_trailing_newline`]) in a separate transaction that
-    /// undo does not track, and finally opens the local transaction and
-    /// validates again against the body it sees, so offsets are always
-    /// checked against the exact text the edit slices. Returns the
-    /// transaction with that text. On an error nothing is edited (an
-    /// already materialized `'\n'` stays).
-    pub(crate) fn begin_edit<'a>(
-        &'a self,
-        lock: &'a UndoLock<'_>,
-        check: impl Fn(&str) -> Result<(), DocError>,
-    ) -> Result<(TransactionMut<'a>, String), DocError> {
-        let before = self.text();
-        check(&before)?;
-        if before.is_empty() {
-            let mut txn = self.doc.transact_mut_with(MATERIALIZE_ORIGIN);
-            self.ensure_trailing_newline(&mut txn);
+    fn begin_edit(
+        &self,
+        check: impl Fn(&LineIndex) -> Result<(), DocError>,
+    ) -> Result<Edit<'_>, DocError> {
+        let lock = self.lock();
+        let index = self.index();
+        check(&index)?;
+        let len = index.len();
+        let needs_newline = len == index.edit_limit();
+        drop(index);
+        if needs_newline {
+            self.insert_formatted(len, "\n", &Marks::default().to_attrs())?;
+            self.doc
+                .commit_with(CommitOptions::new().origin(LOAD_ORIGIN));
         }
-        #[cfg(test)]
-        if let Some(hook) = self.edit_gap.lock().unwrap().as_ref() {
-            hook(self);
-        }
-        let txn = self.local_txn(lock);
-        let s = self.body.get_string(&txn);
-        check(&s)?;
-        Ok((txn, s))
+        Ok(Edit { owner: self, lock })
     }
 
-    /// Attributes of the text chunk containing byte `pos`.
-    fn attrs_at<T: ReadTxn>(&self, txn: &T, pos: usize) -> Option<Attrs> {
-        let mut offset = 0usize;
-        for diff in self.body.diff(txn, |_| ()) {
-            let Out::Any(Any::String(chunk)) = &diff.insert else {
-                continue;
-            };
-            if pos < offset + chunk.len() {
-                return diff.attributes.as_deref().cloned();
-            }
-            offset += chunk.len();
+    fn attrs_at(&self, pos: usize) -> Option<Attrs> {
+        let end = self
+            .body
+            .convert_pos(pos, PosType::Bytes, PosType::Unicode)?
+            + 1;
+        let delta = self.body.slice_delta(end - 1, end, PosType::Unicode).ok()?;
+        match delta.into_iter().next()? {
+            TextDelta::Insert { attributes, .. } => attributes,
+            _ => None,
         }
-        None
+    }
+
+    fn write_attrs(&self, range: Range<usize>, attrs: &Attrs) -> Result<(), DocError> {
+        let start = self
+            .body
+            .convert_pos(range.start, PosType::Bytes, PosType::Unicode)
+            .ok_or(DocError::Boundary)?;
+        let end = self
+            .body
+            .convert_pos(range.end, PosType::Bytes, PosType::Unicode)
+            .ok_or(DocError::Boundary)?;
+        let current = self
+            .body
+            .slice_delta(range.start, range.end, PosType::Bytes)
+            .map_err(|_| DocError::Boundary)?;
+        for (key, value) in attrs {
+            let different = current.iter().any(|change| match change {
+                TextDelta::Insert { attributes, .. } => {
+                    let actual = attributes
+                        .as_ref()
+                        .and_then(|attributes| attributes.get(key));
+                    actual.unwrap_or(&Any::Null) != value
+                }
+                _ => false,
+            });
+            if !different {
+                continue;
+            }
+            if *value == Any::Null {
+                self.body.unmark(start..end, key)
+            } else {
+                self.body.mark_utf8(range.clone(), key, value.clone())
+            }
+            .map_err(|_| DocError::Range)?;
+        }
+        Ok(())
+    }
+
+    fn insert_formatted(&self, at: usize, text: &str, attrs: &Attrs) -> Result<(), DocError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.body
+            .insert_utf8(at, text)
+            .map_err(|_| DocError::Range)?;
+        self.write_attrs(at..at + text.len(), attrs)
     }
 
     /// Every line-attribute key of the `'\n'` at `pos`, absent ones as `Null`,
     /// ready to be written back with `format`.
-    fn block_attrs_at<T: ReadTxn>(&self, txn: &T, pos: usize) -> Attrs {
-        let found = self.attrs_at(txn, pos);
+    fn block_attrs_at(&self, pos: usize) -> Attrs {
+        let found = self.attrs_at(pos);
         BLOCK_KEYS
             .iter()
             .map(|&key| {
@@ -551,56 +709,58 @@ impl VeilDoc {
 
     /// `(start, end, has)` for each uniformly formatted run of the body: does
     /// the run carry inline `key`?
-    fn mark_runs<T: ReadTxn>(&self, txn: &T, key: &str) -> Vec<(usize, usize, bool)> {
-        let mut runs = Vec::new();
-        let mut offset = 0usize;
-        for diff in self.body.diff(txn, |_| ()) {
-            let Out::Any(Any::String(chunk)) = &diff.insert else {
-                continue;
-            };
-            let has = diff
-                .attributes
-                .as_deref()
-                .is_some_and(|attrs| matches!(attrs.get(key), Some(Any::Bool(true))));
-            runs.push((offset, offset + chunk.len(), has));
-            offset += chunk.len();
-        }
-        runs
+    fn mark_runs(&self, key: &str, range: Range<usize>) -> Vec<(usize, usize, bool)> {
+        let mut offset = range.start;
+        self.body
+            .slice_delta(range.start, range.end, PosType::Bytes)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|delta| {
+                let TextDelta::Insert { insert, attributes } = delta else {
+                    return None;
+                };
+                let start = offset;
+                offset += insert.len();
+                let has = attributes.as_ref().and_then(|a| a.get(key)) == Some(&Any::Bool(true));
+                Some((start, offset, has))
+            })
+            .collect()
     }
 
     pub fn title(&self) -> String {
-        self.title.get_string(&self.doc.transact())
+        let _lock = self.lock();
+        self.title.to_string()
     }
 
     /// Replaces the title, writing only the minimal character diff.
     pub fn set_title(&self, title: &str) {
-        let lock = self.lock();
-        if self.title() == title {
-            return;
-        }
-        let mut txn = self.local_txn(&lock);
-        self.write_title(&mut txn, title);
+        let _edit = Edit {
+            owner: self,
+            lock: self.lock(),
+        };
+        self.write_title(title);
     }
 
-    /// Makes the title `title` inside `txn`, writing only the minimal
-    /// character diff (nothing when it is already equal).
-    pub(crate) fn write_title(&self, txn: &mut TransactionMut, title: &str) {
-        let old = self.title.get_string(txn);
+    fn write_title(&self, title: &str) {
+        let old = self.title.to_string();
         if old == title {
             return;
         }
         let diff = TextDiff::from_chars(old.as_str(), title);
-        let mut pos = 0u32;
-        // Coalesce runs of the same tag so each run is one yrs operation.
+        let mut pos = 0usize;
+        // Coalesce runs of the same tag so each run is one Loro operation.
         let mut run = String::new();
         let mut run_tag = ChangeTag::Equal;
-        let mut flush = |txn: &mut TransactionMut, tag: ChangeTag, run: &mut String| {
-            let bytes = run.len() as u32;
+        let mut flush = |tag: ChangeTag, run: &mut String| {
+            let bytes = run.len();
             match tag {
                 ChangeTag::Equal => pos += bytes,
-                ChangeTag::Delete => self.title.remove_range(txn, pos, bytes),
+                ChangeTag::Delete => self
+                    .title
+                    .delete_utf8(pos, bytes)
+                    .expect("valid title diff"),
                 ChangeTag::Insert => {
-                    self.title.insert(txn, pos, run);
+                    self.title.insert_utf8(pos, run).expect("valid title diff");
                     pos += bytes;
                 }
             }
@@ -608,17 +768,17 @@ impl VeilDoc {
         };
         for change in diff.iter_all_changes() {
             if change.tag() != run_tag {
-                flush(txn, run_tag, &mut run);
+                flush(run_tag, &mut run);
                 run_tag = change.tag();
             }
             run.push_str(change.value());
         }
-        flush(txn, run_tag, &mut run);
+        flush(run_tag, &mut run);
     }
 }
 
 /// `at` must lie within `s` and on a char boundary.
-fn check_offset(s: &str, at: usize) -> Result<(), DocError> {
+fn check_offset(s: &LineIndex, at: usize) -> Result<(), DocError> {
     if at > s.len() {
         Err(DocError::Range)
     } else if !s.is_char_boundary(at) {
@@ -628,7 +788,7 @@ fn check_offset(s: &str, at: usize) -> Result<(), DocError> {
     }
 }
 
-fn check_range(s: &str, range: &Range<usize>) -> Result<(), DocError> {
+fn check_range(s: &LineIndex, range: &Range<usize>) -> Result<(), DocError> {
     if range.start > range.end {
         return Err(DocError::Range);
     }
@@ -636,17 +796,11 @@ fn check_range(s: &str, range: &Range<usize>) -> Result<(), DocError> {
     check_offset(s, range.end)
 }
 
-/// Largest offset local edits may reach: just before the final `'\n'`.
-fn edit_limit(s: &str) -> usize {
-    if s.ends_with('\n') {
-        s.len() - 1
-    } else {
-        s.len()
-    }
-}
-
-fn to_u32(n: usize) -> Result<u32, DocError> {
-    u32::try_from(n).map_err(|_| DocError::Range)
+fn has_unknown_marks(attrs: &Attrs) -> bool {
+    attrs.keys().any(|key| {
+        !BLOCK_KEYS.contains(&key.as_str())
+            && !["bold", "italic", "strike", "code"].contains(&key.as_str())
+    })
 }
 
 fn push_span(spans: &mut Vec<Span>, text: &str, marks: Marks) {
@@ -663,8 +817,6 @@ fn push_span(spans: &mut Vec<Span>, text: &str, marks: Marks) {
 mod tests {
     use super::*;
     use crate::model::BlockKind;
-    use yrs::types::Attrs;
-    use yrs::ReadTxn;
 
     fn bold() -> Marks {
         Marks {
@@ -677,29 +829,31 @@ mod tests {
     fn snapshot_splits_lines_marks_and_attrs() {
         let d = VeilDoc::new();
         {
-            let lock = d.lock();
-            let mut txn = d.local_txn(&lock);
-            d.body.insert(&mut txn, 0, "Hi");
-            d.body.format(&mut txn, 0, 1, bold().to_attrs());
-            d.body.insert_with_attributes(
-                &mut txn,
+            let _edit = Edit {
+                owner: &d,
+                lock: d.lock(),
+            };
+            d.body.insert_utf8(0, "Hi").unwrap();
+            d.write_attrs(0..1, &bold().to_attrs()).unwrap();
+            d.insert_formatted(
                 2,
                 "\n",
-                BlockAttrs {
+                &BlockAttrs {
                     kind: BlockKind::Heading(2),
                     ..Default::default()
                 }
                 .to_attrs(),
-            );
+            )
+            .unwrap();
             // Explicit attrs: a plain insert would inherit the heading just written.
-            d.body
-                .insert_with_attributes(&mut txn, 3, "é\u{2028}x", Marks::default().to_attrs());
-            d.body.insert_with_attributes(
-                &mut txn,
-                3 + "é\u{2028}x".len() as u32,
+            d.insert_formatted(3, "é\u{2028}x", &Marks::default().to_attrs())
+                .unwrap();
+            d.insert_formatted(
+                3 + "é\u{2028}x".len(),
                 "\n",
-                BlockAttrs::default().to_attrs(),
-            );
+                &BlockAttrs::default().to_attrs(),
+            )
+            .unwrap();
         }
         let blocks = d.snapshot();
         assert_eq!(d.text(), "Hi\né\u{2028}x\n");
@@ -738,10 +892,13 @@ mod tests {
         let d = VeilDoc::new();
         assert_eq!(d.text(), "");
         {
-            let lock = d.lock();
-            let mut txn = d.local_txn(&lock);
-            d.ensure_trailing_newline(&mut txn);
-            d.ensure_trailing_newline(&mut txn);
+            let _edit = Edit {
+                owner: &d,
+                lock: d.lock(),
+            };
+            drop(_edit);
+            drop(d.begin_edit(|_| Ok(())).unwrap());
+            drop(d.begin_edit(|_| Ok(())).unwrap());
         }
         assert_eq!(d.text(), "\n");
         assert_eq!(d.snapshot().len(), 1);
@@ -751,16 +908,52 @@ mod tests {
     fn missing_trailing_newline_is_a_paragraph() {
         let d = VeilDoc::new();
         {
-            let lock = d.lock();
-            let mut txn = d.local_txn(&lock);
-            let len = d.body.len(&txn);
-            d.body.remove_range(&mut txn, 0, len);
-            d.body.insert(&mut txn, 0, "ab");
+            let _edit = Edit {
+                owner: &d,
+                lock: d.lock(),
+            };
+            d.body.insert_utf8(0, "ab").unwrap();
         }
         let blocks = d.snapshot();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].spans[0].text, "ab");
         assert_eq!((blocks[0].start, blocks[0].end), (0, 2));
+    }
+
+    #[test]
+    fn line_index_matches_text_after_every_op() {
+        let doc = VeilDoc::new();
+        let mut state = 0x7665_696c_u32;
+        for _ in 0..1_000 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let text = doc.text();
+            let boundaries: Vec<_> = text
+                .char_indices()
+                .map(|(at, _)| at)
+                .chain([text.len()])
+                .collect();
+            let at = boundaries[(state >> 8) as usize % boundaries.len()];
+            match state % 8 {
+                0 => doc.insert(at, "\u{00e9}X", bold()).unwrap(),
+                1 => {
+                    doc.split_block(at).unwrap();
+                }
+                2 => {
+                    doc.join_backward(at).unwrap();
+                }
+                3 => doc.toggle_quote(at..at).unwrap(),
+                4 => doc.delete(0..at).unwrap(),
+                5 => doc.set_block_kind(at..at, BlockKind::Heading(2)).unwrap(),
+                6 => {
+                    doc.undo();
+                }
+                _ => {
+                    doc.redo();
+                }
+            }
+            assert_eq!(doc.index().text(), doc.body.to_string());
+            assert_eq!(doc.blocks(0..doc.line_count()), doc.snapshot());
+        }
     }
 
     #[test]
@@ -775,7 +968,7 @@ mod tests {
 
     #[test]
     fn from_attrs_clamps_and_ignores_unknown() {
-        let mut a = Attrs::new();
+        let mut a = Attrs::default();
         a.insert("header".into(), Any::from(9i64));
         a.insert("indent".into(), Any::from(99i64));
         a.insert("mystery".into(), Any::from(true));
@@ -788,15 +981,16 @@ mod tests {
     fn doc_with_lines(lines: &[(&str, BlockAttrs)]) -> VeilDoc {
         let d = VeilDoc::new();
         {
-            let lock = d.lock();
-            let mut txn = d.local_txn(&lock);
-            let mut pos = 0u32;
+            let _edit = Edit {
+                owner: &d,
+                lock: d.lock(),
+            };
+            let mut pos = 0usize;
             for (text, attrs) in lines {
-                d.body
-                    .insert_with_attributes(&mut txn, pos, text, Marks::default().to_attrs());
-                pos += text.len() as u32;
-                d.body
-                    .insert_with_attributes(&mut txn, pos, "\n", attrs.to_attrs());
+                d.insert_formatted(pos, text, &Marks::default().to_attrs())
+                    .unwrap();
+                pos += text.len();
+                d.insert_formatted(pos, "\n", &attrs.to_attrs()).unwrap();
                 pos += 1;
             }
         }
@@ -958,28 +1152,27 @@ mod tests {
             ),
         ];
         let loaded = VeilDoc::new();
-        assert!(loaded.load_blocks("T", &blocks));
+        assert!(loaded.load_blocks("T", &blocks, None));
         let piecewise = VeilDoc::new();
         {
-            let lock = piecewise.lock();
-            let mut txn = piecewise.local_txn(&lock);
-            let mut pos = 0u32;
+            let _edit = Edit {
+                owner: &piecewise,
+                lock: piecewise.lock(),
+            };
+            let mut pos = 0usize;
             for b in &blocks {
                 for s in &b.spans {
-                    piecewise.body.insert_with_attributes(
-                        &mut txn,
-                        pos,
-                        &s.text,
-                        s.marks.to_attrs(),
-                    );
-                    pos += s.text.len() as u32;
+                    piecewise
+                        .insert_formatted(pos, &s.text, &s.marks.to_attrs())
+                        .unwrap();
+                    pos += s.text.len();
                 }
                 piecewise
-                    .body
-                    .insert_with_attributes(&mut txn, pos, "\n", b.attrs.to_attrs());
+                    .insert_formatted(pos, "\n", &b.attrs.to_attrs())
+                    .unwrap();
                 pos += 1;
             }
-            piecewise.title.insert(&mut txn, 0, "T");
+            piecewise.title.insert_utf8(0, "T").unwrap();
         }
         assert_eq!(loaded.text(), piecewise.text());
         assert_eq!(loaded.snapshot(), piecewise.snapshot());
@@ -991,12 +1184,8 @@ mod tests {
 
     /// Full-state update exchange from `from` to `to`.
     fn sync(from: &VeilDoc, to: &VeilDoc) {
-        use yrs::updates::decoder::Decode;
-        use yrs::Update;
-        let sv = to.doc.transact().state_vector();
-        let update = from.doc.transact().encode_state_as_update_v1(&sv);
-        let update = Update::decode_v1(&update).unwrap();
-        to.doc.transact_mut().apply_update(update).unwrap();
+        to.import(&from.export_since(&to.version()).unwrap())
+            .unwrap();
     }
 
     #[test]
@@ -1037,27 +1226,26 @@ mod tests {
     fn title_edit_writes_only_the_changed_run() {
         let a = VeilDoc::new();
         a.set_title("é日x");
-        let before = a.doc.transact().state_vector();
+        let before = a.doc.oplog_vv();
         a.set_title("é日yx");
         // Only one char ("y", one block of length 1) was inserted: the
         // clock advanced by exactly 1 and nothing was deleted.
-        let after = a.doc.transact().state_vector();
-        let client = a.doc.client_id();
-        assert_eq!(after.get(&client) - before.get(&client), 1);
-        assert!(a.doc.transact().snapshot().delete_set.is_empty());
+        let after = a.doc.oplog_vv();
+        let client = a.peer_id();
+        assert_eq!(
+            after.get(&client).unwrap() - before.get(&client).unwrap(),
+            1
+        );
     }
 
     /// Installs a gap hook that, once, replaces the body with `text` + the
     /// final `'\n'` through a remote-origin transaction.
     fn replace_body_in_gap(d: &VeilDoc, text: &'static str) {
-        *d.edit_gap.lock().unwrap() = Some(Box::new(move |d: &VeilDoc| {
-            let mut txn = d.doc.transact_mut_with(REMOTE_ORIGIN);
-            let current = d.body.get_string(&txn);
-            if current != format!("{text}\n") {
-                d.body.remove_range(&mut txn, 0, current.len() as u32 - 1);
-                d.body.insert(&mut txn, 0, text);
-            }
-        }));
+        let peer = VeilDoc::new();
+        sync(d, &peer);
+        peer.delete(0..peer.len() - 1).unwrap();
+        peer.insert(0, text, Marks::default()).unwrap();
+        sync(&peer, d);
     }
 
     /// A remote change that commits between an op's first validation and

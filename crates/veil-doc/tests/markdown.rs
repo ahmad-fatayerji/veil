@@ -1189,8 +1189,8 @@ use veil_doc::apply_markdown;
 
 /// Full-state exchange from `from` to `to` through the public sync API.
 fn sync_into(from: &VeilDoc, to: &VeilDoc) {
-    let update = from.encode_diff(&to.state_vector()).unwrap();
-    to.apply_update(&update).unwrap();
+    let update = from.export_since(&to.version()).unwrap();
+    to.import(&update).unwrap();
 }
 
 #[test]
@@ -1266,9 +1266,9 @@ fn apply_never_merges_with_adjacent_typing() {
 fn applying_unchanged_source_changes_nothing() {
     let source = "# Plan\n\nFirst **bold**\n\n- item\n";
     let d = loaded(source);
-    let sv = d.state_vector();
+    let sv = d.version();
     apply_markdown(&d, source);
-    assert_eq!(d.state_vector(), sv, "nothing was written");
+    assert_eq!(d.version(), sv, "nothing was written");
     assert!(!d.undo());
 }
 
@@ -1355,4 +1355,78 @@ fn applying_a_small_edit_to_a_large_document_is_fast() {
         .unwrap_or_default();
     println!("one-char apply on a 2 000-line document: {best:?}");
     assert!(best < Duration::from_millis(200), "{best:?}");
+}
+
+#[test]
+fn no_op_apply_emits_nothing_and_keeps_undo_group() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let doc = VeilDoc::new();
+    doc.insert(0, "one", Marks::default()).unwrap();
+    let updates = Arc::new(AtomicUsize::new(0));
+    let observed = updates.clone();
+    let _subscription = doc.observe_local_updates(move |_| {
+        observed.fetch_add(1, Ordering::Relaxed);
+    });
+    apply_markdown(&doc, "one");
+    assert_eq!(updates.load(Ordering::Relaxed), 0);
+    doc.insert(3, " two", Marks::default()).unwrap();
+    assert!(doc.undo());
+    assert_eq!(doc.text(), "\n");
+}
+
+#[test]
+fn scattered_edit_stays_minimal() {
+    let source: String = (0..3_000)
+        .map(|line| {
+            format!(
+                "{line:04} old {} keep tail\n\n",
+                "remaining words ".repeat(20)
+            )
+        })
+        .collect();
+    let edited = source.replace(" old ", " new ");
+    let doc = VeilDoc::new();
+    load_markdown(&doc, &source, "scatter.md");
+    let peer = VeilDoc::new();
+    peer.import(&doc.export_snapshot()).unwrap();
+    let version = doc.version();
+    let line = peer.blocks(1_500..1_501).pop().unwrap();
+    let word = peer.text()[line.start..line.end].find("keep ").unwrap() + line.start;
+    peer.delete(word..word + "keep ".len()).unwrap();
+    apply_markdown(&doc, &edited);
+    let update = doc.export_since(&version).unwrap();
+    assert!(
+        update.len() < source.len() / 10,
+        "edit update was {} bytes",
+        update.len()
+    );
+    peer.import(&update).unwrap();
+    doc.import(&peer.export_since(&doc.version()).unwrap())
+        .unwrap();
+    assert_eq!(doc.snapshot(), peer.snapshot());
+    let line = doc.blocks(1_500..1_501).pop().unwrap();
+    let text = doc.text();
+    assert!(!text[line.start..line.end].contains("keep "));
+    assert!(text[line.start..line.end].contains(" new "));
+}
+
+#[test]
+fn isolated_source_edits_follow_cached_offsets_and_undo_separately() {
+    let source = "# Title\n\n## **First** line\n\nA second line\n\nA third line\n";
+    let doc = VeilDoc::new();
+    load_markdown(&doc, source, "cache.md");
+    let one = source.replace("First", "Beginning");
+    apply_markdown(&doc, &one);
+    let two = one.replace("third", "last");
+    apply_markdown(&doc, &two);
+    assert_eq!(doc.snapshot()[0].spans[0].text, "Beginning");
+    assert!(doc.snapshot()[0].spans[0].marks.bold);
+    assert!(doc.text().contains("A last line"));
+    assert!(doc.undo());
+    assert!(doc.text().contains("A third line"));
+    assert!(doc.text().contains("Beginning"));
+    assert!(doc.undo());
+    assert!(doc.text().contains("First"));
 }

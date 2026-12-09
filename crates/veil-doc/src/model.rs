@@ -1,8 +1,9 @@
 //! Plain data types describing the document, plus their mapping to and from
-//! yrs text attributes.
+//! Loro text attributes.
 
-use yrs::types::Attrs;
-use yrs::Any;
+use loro::LoroValue as Any;
+
+pub(crate) type Attrs = rustc_hash::FxHashMap<String, Any>;
 
 /// Name of the shared text holding the document body.
 pub const DOCUMENT_TEXT: &str = "document";
@@ -67,7 +68,7 @@ impl Marks {
     /// Writes every inline key; absent marks are `Null` so they clear any
     /// formatting already present.
     pub fn to_attrs(&self) -> Attrs {
-        let mut attrs = Attrs::new();
+        let mut attrs = Attrs::default();
         for (mark, on) in [
             (Mark::Bold, self.bold),
             (Mark::Italic, self.italic),
@@ -133,7 +134,7 @@ impl BlockAttrs {
             BlockKind::Rule => rule = Any::Bool(true),
         }
         let indent = self.indent.min(MAX_INDENT);
-        let mut attrs = Attrs::new();
+        let mut attrs = Attrs::default();
         attrs.insert("header".into(), header);
         attrs.insert("list".into(), list);
         attrs.insert(
@@ -164,7 +165,7 @@ impl BlockAttrs {
             BlockKind::Heading(level.clamp(1, 3) as u8)
         } else {
             match attrs.get("list") {
-                Some(Any::String(list)) => match &**list {
+                Some(Any::String(list)) => match list.as_str() {
                     "bullet" => BlockKind::Bullet,
                     "ordered" => BlockKind::Ordered,
                     "checked" => BlockKind::Task { checked: true },
@@ -214,10 +215,8 @@ fn flag(on: bool) -> Any {
 /// Integer value of a numeric attribute (peers may send whole floats).
 fn as_int(value: &Any) -> Option<i64> {
     match value {
-        Any::Number(n) => n
-            .as_f64()
-            .filter(|f| f.is_finite())
-            .map(|f| f.clamp(i64::MIN as f64, i64::MAX as f64) as i64),
+        Any::I64(n) => Some(*n),
+        Any::Double(n) if n.is_finite() => Some(*n as i64),
         _ => None,
     }
 }

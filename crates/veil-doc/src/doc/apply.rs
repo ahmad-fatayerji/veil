@@ -1,12 +1,6 @@
 //! Applying a whole new block list to a live document as a minimal edit.
 
-use std::time::Duration;
-
 use super::*;
-
-/// Upper bound on the character diff. Past it `similar` settles for a
-/// coarser (still correct) diff, so a wholesale rewrite never stalls.
-const DIFF_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Target formatting of a run of the new body.
 #[derive(Clone, PartialEq)]
@@ -77,59 +71,47 @@ impl<'a, T> Runs<'a, T> {
     }
 }
 
-/// Builds the delta, merging neighbouring operations of the same shape.
+enum Operation {
+    Retain(usize, Option<Attrs>),
+    Delete(usize),
+    Insert(String, Attrs),
+}
+
 #[derive(Default)]
 struct DeltaBuilder {
-    ops: Vec<Delta<In>>,
-    /// Pending text and attributes of an insert not yet pushed.
-    insert: Option<(String, Attrs)>,
+    ops: Vec<Operation>,
 }
 
 impl DeltaBuilder {
     fn retain(&mut self, len: usize, attrs: Option<Attrs>) {
-        self.flush_insert();
-        if let Some(Delta::Retain(last, last_attrs)) = self.ops.last_mut() {
-            if last_attrs.as_deref() == attrs.as_ref() {
-                *last += len as u32;
+        if let Some(Operation::Retain(last, last_attrs)) = self.ops.last_mut() {
+            if *last_attrs == attrs {
+                *last += len;
                 return;
             }
         }
-        self.ops
-            .push(Delta::Retain(len as u32, attrs.map(Box::new)));
+        self.ops.push(Operation::Retain(len, attrs));
     }
 
     fn delete(&mut self, len: usize) {
-        self.flush_insert();
-        if let Some(Delta::Deleted(last)) = self.ops.last_mut() {
-            *last += len as u32;
+        if let Some(Operation::Delete(last)) = self.ops.last_mut() {
+            *last += len;
         } else {
-            self.ops.push(Delta::Deleted(len as u32));
+            self.ops.push(Operation::Delete(len));
         }
     }
 
     fn insert(&mut self, text: &str, attrs: Attrs) {
-        match &mut self.insert {
-            Some((pending, pending_attrs)) if *pending_attrs == attrs => pending.push_str(text),
-            _ => {
-                self.flush_insert();
-                self.insert = Some((text.to_owned(), attrs));
+        match self.ops.last_mut() {
+            Some(Operation::Insert(pending, previous)) if *previous == attrs => {
+                pending.push_str(text)
             }
+            _ => self.ops.push(Operation::Insert(text.to_owned(), attrs)),
         }
     }
 
-    fn flush_insert(&mut self) {
-        if let Some((text, attrs)) = self.insert.take() {
-            self.ops.push(Delta::Inserted(
-                In::Any(Any::from(text)),
-                Some(Box::new(attrs)),
-            ));
-        }
-    }
-
-    /// The operations, without a trailing plain retain (it changes nothing).
-    fn finish(mut self) -> Vec<Delta<In>> {
-        self.flush_insert();
-        if let Some(Delta::Retain(_, None)) = self.ops.last() {
+    fn finish(mut self) -> Vec<Operation> {
+        if matches!(self.ops.last(), Some(Operation::Retain(_, None))) {
             self.ops.pop();
         }
         self.ops
@@ -137,74 +119,54 @@ impl DeltaBuilder {
 }
 
 impl VeilDoc {
-    /// Makes the body equal to `blocks` (their `start`/`end` ignored; none
-    /// means one empty paragraph) and the title equal to `title`, in one
-    /// local transaction that is its own undo step.
-    ///
-    /// Only the character diff is written, so concurrent remote edits
-    /// elsewhere survive, then only the runs whose marks and the line breaks
-    /// whose attributes differ from the target are reformatted. Inserted text
-    /// carries full attribute maps. The final `'\n'` is never deleted or
-    /// inserted after. Everything goes through one yrs delta with a moving
-    /// cursor, so the cost is linear in the document size plus the diff.
-    pub(crate) fn apply_blocks(&self, title: &str, blocks: &[Block]) {
+    /// Applies source edits and formatting together as a single undo step.
+    pub(crate) fn apply_blocks(&self, title: Option<&str>, blocks: &[Block], source: &str) {
         let (target, target_runs) = flatten(blocks);
-        if to_u32(target.len()).is_err() {
+        let mut lock = self.lock();
+        let mut current = String::new();
+        let mut runs = Vec::new();
+        for change in self.body.to_delta() {
+            if let TextDelta::Insert { insert, attributes } = change {
+                runs.push((insert.len(), attributes.unwrap_or_default()));
+                current.push_str(&insert);
+            }
+        }
+        let can_cache = !runs.iter().any(|(_, attrs)| has_unknown_marks(attrs));
+        let operations = body_delta(&current, &runs, &target, &target_runs);
+        let requested_title = title.unwrap_or("");
+        if operations.is_empty() && requested_title == self.title.to_string() {
+            if can_cache {
+                self.remember_source(source, title, blocks.len());
+            }
             return;
         }
-        let mut lock = self.lock();
-        // A separate undo step from any typing just before.
-        lock.reset();
-        {
-            let Ok((mut txn, _)) = self.begin_edit(&lock, |_| Ok(())) else {
-                return;
-            };
-            // The current body as attributed chunks, straight from yrs, so
-            // offsets match what the delta walks. Embeds (never written by
-            // Veil, invisible in its model) would throw those offsets off,
-            // so any a peer sent are removed first.
-            let (current, current_runs) = loop {
-                let (current, runs, embeds) = self.attributed_body(&txn);
-                if embeds.is_empty() {
-                    break (current, runs);
+        self.begin_source_undo(&mut lock);
+        let mut offset = 0;
+        for operation in operations {
+            match operation {
+                Operation::Retain(len, attrs) => {
+                    if let Some(attrs) = attrs {
+                        self.write_attrs(offset..offset + len, &attrs)
+                            .expect("validated Markdown range");
+                    }
+                    offset += len;
                 }
-                for at in embeds.into_iter().rev() {
-                    self.body.remove_range(&mut txn, at, 1);
+                Operation::Delete(len) => self
+                    .body
+                    .delete_utf8(offset, len)
+                    .expect("validated Markdown deletion"),
+                Operation::Insert(text, attrs) => {
+                    self.insert_formatted(offset, &text, &attrs)
+                        .expect("validated Markdown insertion");
+                    offset += text.len();
                 }
-            };
-            let delta = body_delta(&current, &current_runs, &target, &target_runs);
-            if !delta.is_empty() {
-                self.body.apply_delta(&mut txn, delta);
-            }
-            self.write_title(&mut txn, title);
-        }
-        // And from any typing just after.
-        lock.reset();
-    }
-}
-
-impl VeilDoc {
-    /// The body's text and `(byte length, attributes)` runs, plus the yrs
-    /// offset of every non-text chunk (embed), which the text leaves out.
-    fn attributed_body<T: ReadTxn>(&self, txn: &T) -> (String, Vec<(usize, Attrs)>, Vec<u32>) {
-        let mut text = String::new();
-        let mut runs = Vec::new();
-        let mut embeds = Vec::new();
-        let mut offset = 0u32;
-        for diff in self.body.diff(txn, |_| ()) {
-            if let Out::Any(Any::String(chunk)) = &diff.insert {
-                text.push_str(chunk);
-                runs.push((
-                    chunk.len(),
-                    diff.attributes.as_deref().cloned().unwrap_or_default(),
-                ));
-                offset += chunk.len() as u32;
-            } else {
-                embeds.push(offset);
-                offset += 1;
             }
         }
-        (text, runs, embeds)
+        self.write_title(requested_title);
+        self.finish_source_undo(&mut lock);
+        if can_cache {
+            self.remember_source(source, title, blocks.len());
+        }
     }
 }
 
@@ -245,7 +207,7 @@ fn body_delta(
     current_runs: &[(usize, Attrs)],
     target: &str,
     target_runs: &[(usize, Fmt)],
-) -> Vec<Delta<In>> {
+) -> Vec<Operation> {
     // The final '\n' stays put: diff everything before it.
     let has_final = current.ends_with('\n');
     let old = if has_final {
@@ -260,34 +222,73 @@ fn body_delta(
     let mut tgt = Runs::new(target_runs);
     let mut t_pos = 0usize;
 
-    let diff = TextDiff::configure()
-        .timeout(DIFF_TIMEOUT)
-        .diff_chars(old, new);
-    let mut tag = ChangeTag::Equal;
-    let mut len = 0usize;
-    let mut step = |tag: ChangeTag, len: usize, out: &mut DeltaBuilder| match tag {
-        ChangeTag::Equal => {
-            retain_equal(len, &mut cur, &mut tgt, out);
-            t_pos += len;
+    let diff = TextDiff::from_lines(old, new);
+    let mut step = |tag: ChangeTag, len: usize, out: &mut DeltaBuilder| {
+        if len == 0 {
+            return;
         }
-        ChangeTag::Delete => {
-            cur.advance(len);
-            out.delete(len);
-        }
-        ChangeTag::Insert => {
-            insert_target(&target[t_pos..t_pos + len], &mut tgt, out);
-            t_pos += len;
+        match tag {
+            ChangeTag::Equal => {
+                retain_equal(len, &mut cur, &mut tgt, out);
+                t_pos += len;
+            }
+            ChangeTag::Delete => {
+                let mut remaining = len;
+                while remaining != 0 {
+                    let (attrs, available) = cur.peek().expect("deletion lies inside source");
+                    let count = remaining.min(available);
+                    if has_unknown_marks(attrs) {
+                        out.retain(count, None);
+                    } else {
+                        out.delete(count);
+                    }
+                    cur.advance(count);
+                    remaining -= count;
+                }
+            }
+            ChangeTag::Insert => {
+                insert_target(&target[t_pos..t_pos + len], &mut tgt, out);
+                t_pos += len;
+            }
         }
     };
-    for change in diff.iter_all_changes() {
-        if change.tag() != tag {
-            step(tag, len, &mut out);
-            tag = change.tag();
-            len = 0;
+    for op in diff.ops() {
+        let old_lines = &diff.old_slices()[op.old_range()];
+        let new_lines = &diff.new_slices()[op.new_range()];
+        if op.tag() == similar::DiffTag::Equal {
+            step(
+                ChangeTag::Equal,
+                old_lines.iter().map(|line| line.len()).sum(),
+                &mut out,
+            );
+            continue;
         }
-        len += change.value().len();
+        let paired = old_lines.len().min(new_lines.len());
+        for (old_line, new_line) in old_lines.iter().zip(new_lines) {
+            let chars = TextDiff::from_chars(*old_line, *new_line);
+            let mut tag = ChangeTag::Equal;
+            let mut len = 0;
+            for change in chars.iter_all_changes() {
+                if change.tag() != tag {
+                    step(tag, len, &mut out);
+                    tag = change.tag();
+                    len = 0;
+                }
+                len += change.value().len();
+            }
+            step(tag, len, &mut out);
+        }
+        step(
+            ChangeTag::Delete,
+            old_lines[paired..].iter().map(|line| line.len()).sum(),
+            &mut out,
+        );
+        step(
+            ChangeTag::Insert,
+            new_lines[paired..].iter().map(|line| line.len()).sum(),
+            &mut out,
+        );
     }
-    step(tag, len, &mut out);
     // The final line ending: reformat the kept one, or add the missing one.
     if has_final {
         step(ChangeTag::Equal, 1, &mut out);
@@ -336,33 +337,27 @@ fn insert_target(mut text: &str, tgt: &mut Runs<Fmt>, out: &mut DeltaBuilder) {
 mod tests {
     use super::*;
 
-    /// A peer's embed (Veil never writes one) does not shift the offsets
-    /// the apply delta walks; it is removed with the rest of the edit.
     #[test]
-    fn apply_removes_foreign_embeds_and_keeps_offsets() {
-        let d = VeilDoc::new();
-        d.insert(0, "abcdef", Marks::default()).unwrap();
-        {
-            let _lock = d.lock();
-            let mut txn = d.doc.transact_mut_with(REMOTE_ORIGIN);
-            d.body.insert_embed(&mut txn, 2, Any::Bool(true));
-        }
-        let span = |text: &str, bold| Span {
-            text: text.into(),
-            marks: Marks {
-                bold,
-                ..Default::default()
-            },
-        };
-        let block = Block {
-            attrs: BlockAttrs::default(),
-            spans: vec![span("ab", false), span("cd", true), span("eXf", false)],
-            start: 0,
-            end: 0,
-        };
-        d.apply_blocks("", std::slice::from_ref(&block));
-        assert_eq!(d.text(), "abcdeXf\n");
-        assert_eq!(d.len(), 8, "no embed left");
-        assert_eq!(d.snapshot()[0].spans, block.spans);
+    fn apply_keeps_foreign_content() {
+        let raw = LoroDoc::new();
+        let mut styles = StyleConfigMap::new();
+        styles.insert(
+            "comment".into(),
+            StyleConfig::new().expand(ExpandType::None),
+        );
+        raw.config_text_style(styles);
+        let body = raw.get_text(DOCUMENT_TEXT);
+        body.insert_utf8(0, "aXb\n").unwrap();
+        body.mark_utf8(1..2, "comment", "foreign").unwrap();
+        let doc = VeilDoc::new();
+        doc.import(&raw.export(ExportMode::Snapshot).unwrap())
+            .unwrap();
+
+        crate::apply_markdown(&doc, "ab");
+        assert_eq!(doc.text(), "aXb\n");
+        assert_eq!(
+            doc.attrs_at(1).unwrap().get("comment"),
+            Some(&Any::from("foreign"))
+        );
     }
 }

@@ -38,9 +38,14 @@ impl VeilDoc {
     /// The line containing byte offset `at` (the line break belongs to the
     /// line it ends; offsets past the end give the last line) and its index.
     pub fn block_at(&self, at: usize) -> (usize, Block) {
-        let mut blocks = self.snapshot();
-        let index = line_index(&blocks, at);
-        (index, blocks.swap_remove(index))
+        let _lock = self.lock();
+        let index = self.index();
+        let line = index.line_of(at);
+        let block = self
+            .read_blocks(&index, line..line + 1)
+            .pop()
+            .expect("index always has one line");
+        (line, block)
     }
 
     /// Sets `kind` on every line touched by `range`. When every touched line
@@ -128,12 +133,11 @@ impl VeilDoc {
     /// empty list line turns it into a paragraph, and on an empty quoted line
     /// removes the quote, without inserting anything.
     pub fn split_block(&self, at: usize) -> Result<usize, DocError> {
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
-        let at = at.min(edit_limit(&s));
-        let (_, line) = self.line_at(&txn, at);
+        let _edit = self.begin_edit(|index| check_offset(index, at))?;
+        let at = at.min(self.index().edit_limit());
+        let (_, line) = self.line_at(at);
         let cur = line.attrs.clone();
-        let has_break = line.end < s.len();
+        let has_break = line.end < self.index().len();
 
         if line.start == line.end && has_break && (is_list(&cur.kind) || cur.quote) {
             let mut a = cur;
@@ -143,7 +147,7 @@ impl VeilDoc {
             } else {
                 a.quote = false;
             }
-            self.write_line_attrs(&mut txn, line.end, &a)?;
+            self.write_line_attrs(line.end, &a)?;
             return Ok(at);
         }
 
@@ -157,12 +161,12 @@ impl VeilDoc {
                 indent: 0,
                 quote: cur.quote,
             };
-            self.insert_break(&mut txn, at, &upper)?;
+            self.insert_break(at, &upper)?;
         } else {
             let lower = next_line_attrs(&cur);
-            self.insert_break(&mut txn, at, &cur)?;
+            self.insert_break(at, &cur)?;
             if has_break && lower != cur {
-                self.write_line_attrs(&mut txn, line.end + 1, &lower)?;
+                self.write_line_attrs(line.end + 1, &lower)?;
             }
         }
         Ok(at + 1)
@@ -176,9 +180,8 @@ impl VeilDoc {
     /// at offset 0 does nothing. An `at` that is not a line start does
     /// nothing either.
     pub fn join_backward(&self, at: usize) -> Result<usize, DocError> {
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
-        let (_, line) = self.line_at(&txn, at);
+        let _edit = self.begin_edit(|index| check_offset(index, at))?;
+        let (_, line) = self.line_at(at);
         if at != line.start {
             return Ok(at);
         }
@@ -194,20 +197,19 @@ impl VeilDoc {
         } else if at == 0 {
             return Ok(0);
         } else {
-            self.delete_joining(&mut txn, &s, at - 1, at)?;
+            self.delete_joining(at - 1, at)?;
             return Ok(at - 1);
         }
-        self.write_line_attrs(&mut txn, line.end, &a)?;
+        self.write_line_attrs(line.end, &a)?;
         Ok(at)
     }
 
     /// Inserts a horizontal rule line after the line containing `at`, then an
     /// empty paragraph. Returns the caret in that paragraph.
     pub fn insert_rule(&self, at: usize) -> Result<usize, DocError> {
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
-        let at = at.min(edit_limit(&s));
-        let (_, line) = self.line_at(&txn, at);
+        let _edit = self.begin_edit(|index| check_offset(index, at))?;
+        let at = at.min(self.index().edit_limit());
+        let (_, line) = self.line_at(at);
 
         // Inserted before the line's own break (never after the final one):
         // that break ends the new paragraph, the two new ones end the current
@@ -216,12 +218,12 @@ impl VeilDoc {
             kind: BlockKind::Rule,
             ..Default::default()
         };
-        self.insert_break(&mut txn, line.end, &line.attrs)?;
-        self.insert_break(&mut txn, line.end + 1, &rule)?;
-        if line.end < s.len() {
-            self.write_line_attrs(&mut txn, line.end + 2, &BlockAttrs::default())?;
+        self.insert_break(line.end, &line.attrs)?;
+        self.insert_break(line.end + 1, &rule)?;
+        if line.end < self.index().len() {
+            self.write_line_attrs(line.end + 2, &BlockAttrs::default())?;
         } else {
-            self.insert_break(&mut txn, line.end + 2, &BlockAttrs::default())?;
+            self.insert_break(line.end + 2, &BlockAttrs::default())?;
         }
         Ok(line.end + 2)
     }
@@ -234,64 +236,53 @@ impl VeilDoc {
         range: Range<usize>,
         update: impl FnOnce(&[Block]) -> Vec<BlockAttrs>,
     ) -> Result<(), DocError> {
-        let lock = self.lock();
-        let (mut txn, s) = self.begin_edit(&lock, |s| check_range(s, &range))?;
-
-        let blocks = self.blocks_in(&txn);
-        let first = line_index(&blocks, range.start);
-        let last = line_index(&blocks, range.end.saturating_sub(1).max(range.start));
-        // A final line without a break (remote peers only) has nowhere to
-        // keep attributes.
-        let touched: Vec<Block> = blocks[first..=last]
-            .iter()
-            .filter(|b| b.end < s.len())
-            .cloned()
+        let _edit = self.begin_edit(|index| check_range(index, &range))?;
+        let index = self.index();
+        let first = index.line_of(range.start);
+        let last = index.line_of(range.end.saturating_sub(1).max(range.start));
+        let touched: Vec<Block> = index
+            .blocks(first..last + 1)
+            .into_iter()
+            .filter(|block| block.end < index.len())
             .collect();
+        drop(index);
         let updated = update(&touched);
         for (line, attrs) in touched.iter().zip(&updated) {
             if *attrs != line.attrs {
-                self.write_line_attrs(&mut txn, line.end, attrs)?;
+                self.write_line_attrs(line.end, attrs)?;
             }
         }
         Ok(())
     }
 
     /// The line containing `at`, with its index.
-    fn line_at<T: ReadTxn>(&self, txn: &T, at: usize) -> (usize, Block) {
-        let mut blocks = self.blocks_in(txn);
-        let index = line_index(&blocks, at);
-        (index, blocks.swap_remove(index))
+    fn line_at(&self, at: usize) -> (usize, Block) {
+        let index = self.index();
+        let line = index.line_of(at);
+        (line, Self::line_metadata(&index, line))
+    }
+
+    fn line_metadata(index: &LineIndex, line: usize) -> Block {
+        let range = index.line_range(line);
+        Block {
+            attrs: index.attrs(line).clone(),
+            spans: Vec::new(),
+            start: range.start,
+            end: range.end,
+        }
     }
 
     /// Writes every line-attribute key onto the `'\n'` at `line_end`, so keys
     /// absent from `attrs` are cleared.
-    fn write_line_attrs(
-        &self,
-        txn: &mut TransactionMut,
-        line_end: usize,
-        attrs: &BlockAttrs,
-    ) -> Result<(), DocError> {
-        self.body
-            .format(txn, to_u32(line_end)?, 1, attrs.to_attrs());
-        Ok(())
+    fn write_line_attrs(&self, line_end: usize, attrs: &BlockAttrs) -> Result<(), DocError> {
+        self.write_attrs(line_end..line_end + 1, &attrs.to_attrs())
     }
 
     /// Inserts a `'\n'` carrying exactly `attrs` (a plain insert would
     /// inherit the formatting of the preceding item).
-    fn insert_break(
-        &self,
-        txn: &mut TransactionMut,
-        at: usize,
-        attrs: &BlockAttrs,
-    ) -> Result<(), DocError> {
-        self.body
-            .insert_with_attributes(txn, to_u32(at)?, "\n", attrs.to_attrs());
-        Ok(())
+    fn insert_break(&self, at: usize, attrs: &BlockAttrs) -> Result<(), DocError> {
+        let mut full = attrs.to_attrs();
+        full.extend(Marks::default().to_attrs());
+        self.insert_formatted(at, "\n", &full)
     }
-}
-
-/// Index of the line containing byte `at`: the last one starting at or before
-/// it. `blocks` is never empty.
-fn line_index(blocks: &[Block], at: usize) -> usize {
-    blocks.partition_point(|b| b.start <= at).saturating_sub(1)
 }

@@ -6,8 +6,8 @@ use veil_doc::{BlockKind, Mark, Marks, VeilDoc};
 
 /// Sends everything `to` is missing from `from`.
 fn sync(from: &VeilDoc, to: &VeilDoc) {
-    let diff = from.encode_diff(&to.state_vector()).unwrap();
-    to.apply_update(&diff).unwrap();
+    let diff = from.export_since(&to.version()).unwrap();
+    to.import(&diff).unwrap();
 }
 
 fn sync_both(a: &VeilDoc, b: &VeilDoc) {
@@ -87,8 +87,8 @@ fn title_edits_are_undoable() {
 #[test]
 fn applying_a_bad_update_is_an_error() {
     let d = VeilDoc::new();
-    assert!(d.apply_update(&[0xff, 0xff, 0xff]).is_err());
-    assert!(d.encode_diff(&[0xff, 0xff, 0xff]).is_err());
+    assert!(d.import(&[0xff, 0xff, 0xff]).is_err());
+    assert!(d.export_since(&[0xff, 0xff, 0xff]).is_err());
 }
 
 #[test]
@@ -97,11 +97,11 @@ fn observed_updates_replay_onto_a_peer() {
     let b = Arc::new(VeilDoc::new());
     let seen = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let sink = seen.clone();
-    let sub = a.observe_updates(move |u| sink.lock().unwrap().push(u.to_vec()));
+    let sub = a.observe_local_updates(move |u| sink.lock().unwrap().push(u.to_vec()));
 
     a.insert(0, "hé", Marks::default()).unwrap();
     a.set_title("T");
-    // Remote updates are reported too.
+    let local_count = seen.lock().unwrap().len();
     let other = VeilDoc::new();
     sync(&a, &other);
     other.insert(other.len(), "!", Marks::default()).unwrap();
@@ -109,10 +109,12 @@ fn observed_updates_replay_onto_a_peer() {
 
     let updates = seen.lock().unwrap().clone();
     assert!(updates.len() >= 3);
+    assert_eq!(updates.len(), local_count);
     for u in &updates {
-        b.apply_update(u).unwrap();
+        b.import(u).unwrap();
     }
-    assert_eq!(b.text(), a.text());
+    assert_eq!(b.text(), "hé\n");
+    assert_eq!(a.text(), "hé!\n");
     assert_eq!(b.title(), "T");
 
     drop(sub);
@@ -122,20 +124,16 @@ fn observed_updates_replay_onto_a_peer() {
 }
 
 #[test]
-fn client_id_is_the_yrs_client_id() {
-    let d = VeilDoc::with_client_id(42);
-    assert_eq!(d.client_id(), 42);
-    // veil-net builds awareness on a separate doc with the same id.
-    let awareness_doc = yrs::Doc::with_client_id(d.client_id());
-    assert_eq!(awareness_doc.client_id().get(), 42);
+fn peer_id_is_the_loro_peer_id() {
+    let d = VeilDoc::with_peer_id(42);
+    assert_eq!(d.peer_id(), 42);
+    let awareness_doc = loro::LoroDoc::new();
+    awareness_doc.set_peer_id(d.peer_id()).unwrap();
+    assert_eq!(awareness_doc.peer_id(), 42);
 
     let fresh = VeilDoc::new();
-    assert_eq!(
-        yrs::Doc::with_client_id(fresh.client_id())
-            .client_id()
-            .get(),
-        fresh.client_id()
-    );
+    awareness_doc.set_peer_id(fresh.peer_id()).unwrap();
+    assert_eq!(awareness_doc.peer_id(), fresh.peer_id());
 }
 
 #[test]
@@ -205,17 +203,14 @@ fn fresh_docs_editing_before_sync_converge() {
 
 #[test]
 fn remote_body_without_final_newline_is_tolerated_not_repaired() {
-    use yrs::{ReadTxn, StateVector, Text, Transact};
-    // A foreign peer writes raw text with no line ending at all.
-    let raw = yrs::Doc::new();
-    let body = raw.get_or_insert_text(veil_doc::DOCUMENT_TEXT);
-    body.insert(&mut raw.transact_mut(), 0, "ab\ncd");
+    let raw = loro::LoroDoc::new();
+    raw.get_text(veil_doc::DOCUMENT_TEXT)
+        .insert_utf8(0, "ab\ncd")
+        .unwrap();
 
     let d = VeilDoc::new();
-    let update = raw
-        .transact()
-        .encode_state_as_update_v1(&StateVector::default());
-    d.apply_update(&update).unwrap();
+    let update = raw.export(loro::ExportMode::Snapshot).unwrap();
+    d.import(&update).unwrap();
     assert_eq!(d.text(), "ab\ncd"); // applying never repairs remote state
     let blocks = d.snapshot();
     assert_eq!(blocks.len(), 2);
@@ -234,14 +229,14 @@ fn remote_body_without_final_newline_is_tolerated_not_repaired() {
 /// and ends undo steps locally on the same doc. No panic, no deadlock, and
 /// the two docs converge.
 #[test]
-fn remote_updates_and_local_undo_on_two_threads() {
+fn import_during_local_op_never_panics() {
     use std::sync::mpsc;
     use std::thread;
 
     let shared = Arc::new(VeilDoc::new());
     shared.insert(0, "start", Marks::default()).unwrap();
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
-    let sub = shared.observe_updates(move |u| {
+    let sub = shared.observe_local_updates(move |u| {
         let _ = tx.send(u.to_vec());
     });
 
@@ -294,7 +289,7 @@ fn remote_updates_and_local_undo_on_two_threads() {
     // Every observed update replays into an equal doc.
     let replay = VeilDoc::new();
     for u in rx.try_iter() {
-        replay.apply_update(&u).unwrap();
+        replay.import(&u).unwrap();
     }
     // Updates written before subscribing ("start") are missing; send them.
     sync(&shared, &replay);
@@ -312,6 +307,11 @@ enum Op {
     SplitBlock { at: usize },
     JoinBackward { line: usize },
     ToggleTask { at: usize },
+    Indent { at: usize },
+    Quote { at: usize },
+    Rule { at: usize },
+    Undo,
+    Redo,
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -341,6 +341,11 @@ fn op() -> impl Strategy<Value = Op> {
         3 => sel.prop_map(|at| Op::SplitBlock { at }),
         3 => sel.prop_map(|line| Op::JoinBackward { line }),
         1 => sel.prop_map(|at| Op::ToggleTask { at }),
+        1 => sel.prop_map(|at| Op::Indent { at }),
+        1 => sel.prop_map(|at| Op::Quote { at }),
+        1 => sel.prop_map(|at| Op::Rule { at }),
+        1 => Just(Op::Undo),
+        1 => Just(Op::Redo),
     ]
 }
 
@@ -401,7 +406,38 @@ fn apply(d: &VeilDoc, op: &Op) {
             d.join_backward(start).unwrap();
         }
         Op::ToggleTask { at } => d.toggle_task(boundary(&s, *at)).unwrap(),
+        Op::Indent { at } => {
+            let at = boundary(&s, *at);
+            d.indent(at..at, 1).unwrap();
+        }
+        Op::Quote { at } => {
+            let at = boundary(&s, *at);
+            d.toggle_quote(at..at).unwrap();
+        }
+        Op::Rule { at } => {
+            d.insert_rule(boundary(&s, *at)).unwrap();
+        }
+        Op::Undo => {
+            d.undo();
+        }
+        Op::Redo => {
+            d.redo();
+        }
     }
+}
+
+fn assert_index_matches(doc: &VeilDoc) -> Result<(), TestCaseError> {
+    let snapshot = doc.snapshot();
+    prop_assert_eq!(doc.blocks(0..doc.line_count()), &snapshot[..]);
+    let text = doc.text();
+    for block in &snapshot {
+        let spans: String = block.spans.iter().map(|span| span.text.as_str()).collect();
+        prop_assert_eq!(text.get(block.start..block.end), Some(spans.as_str()));
+        if block.end < text.len() {
+            prop_assert_eq!(text.as_bytes()[block.end], b'\n');
+        }
+    }
+    Ok(())
 }
 
 proptest! {
@@ -409,8 +445,7 @@ proptest! {
         cases: 256,
         max_shrink_iters: 2_000,
         failure_persistence: None,
-        // Fixed inputs and (below) fixed client ids: yrs merge order depends
-        // on client ids, so a failure always reproduces and shrinks reliably.
+        // Fixed inputs and peer IDs keep failures reproducible.
         rng_seed: proptest::test_runner::RngSeed::Fixed(0x7665_696c),
         ..ProptestConfig::default()
     })]
@@ -418,15 +453,17 @@ proptest! {
     #[test]
     fn random_ops_converge(steps in schedule()) {
         let docs = [
-            VeilDoc::with_client_id(1),
-            VeilDoc::with_client_id(2),
-            VeilDoc::with_client_id(3),
+            VeilDoc::with_peer_id(1),
+            VeilDoc::with_peer_id(2),
+            VeilDoc::with_peer_id(3),
         ];
         for (peer, op, link) in &steps {
             apply(&docs[*peer], op);
+            assert_index_matches(&docs[*peer])?;
             if let Some((from, to)) = *link {
                 if from != to {
                     sync(&docs[from], &docs[to]);
+                    assert_index_matches(&docs[to])?;
                 }
             }
         }
@@ -454,4 +491,119 @@ proptest! {
 fn veil_doc_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<VeilDoc>();
+}
+
+#[test]
+fn blocks_range_matches_snapshot_slice() {
+    let doc = VeilDoc::new();
+    veil_doc::load_markdown(&doc, "first\n\n## **middle**\n\n> last", "example.md");
+    let full = doc.snapshot();
+    assert_eq!(doc.blocks(1..3), full[1..3]);
+    assert_eq!(doc.blocks(2..usize::MAX), full[2..]);
+}
+
+#[test]
+fn cursor_survives_remote_insert_before_it() {
+    let a = VeilDoc::new();
+    let b = VeilDoc::new();
+    a.insert(0, "\u{00e9}abc", Marks::default()).unwrap();
+    sync(&a, &b);
+    let cursor = a.cursor_at(3, true);
+    assert_eq!(a.resolve_cursor(&cursor), Some(3));
+
+    b.insert(0, "\u{1f600}", Marks::default()).unwrap();
+    sync(&b, &a);
+    assert_eq!(a.resolve_cursor(&cursor), Some(7));
+    assert_eq!(a.resolve_cursor(&[255]), None);
+}
+
+#[test]
+fn observe_changes_reports_exact_lines() {
+    let local = VeilDoc::new();
+    let remote = VeilDoc::new();
+    local.insert(0, "abcd", Marks::default()).unwrap();
+    sync(&local, &remote);
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let sink = changes.clone();
+    let _subscription = local.observe_changes(move |changes| {
+        sink.lock().unwrap().extend_from_slice(changes);
+    });
+
+    local.insert(2, "X", Marks::default()).unwrap();
+    local.split_block(2).unwrap();
+    local.join_backward(3).unwrap();
+    sync(&local, &remote);
+    remote.insert(1, "Y", Marks::default()).unwrap();
+    sync(&remote, &local);
+
+    use veil_doc::ChangedLines;
+    assert_eq!(
+        *changes.lock().unwrap(),
+        [
+            ChangedLines {
+                start: 0,
+                old_count: 1,
+                new_count: 1
+            },
+            ChangedLines {
+                start: 0,
+                old_count: 1,
+                new_count: 2
+            },
+            ChangedLines {
+                start: 0,
+                old_count: 2,
+                new_count: 1
+            },
+            ChangedLines {
+                start: 0,
+                old_count: 1,
+                new_count: 1
+            },
+        ]
+    );
+}
+
+#[test]
+fn cursor_affinity_at_remote_insertion() {
+    let a = VeilDoc::new();
+    let b = VeilDoc::new();
+    a.insert(0, "abcd", Marks::default()).unwrap();
+    sync(&a, &b);
+    let left = a.cursor_at(2, false);
+    let right = a.cursor_at(2, true);
+    assert_eq!(a.resolve_cursor(&left), Some(2));
+    assert_eq!(a.resolve_cursor(&right), Some(2));
+    b.insert(2, "X", Marks::default()).unwrap();
+    sync(&b, &a);
+    assert_eq!(a.resolve_cursor(&left), Some(2));
+    assert_eq!(a.resolve_cursor(&right), Some(3));
+}
+
+#[test]
+fn concurrent_bold_and_typing_at_edge() {
+    // When the insert and mark anchors are concurrent, Loro orders
+    // them deterministically. Exercise both sides of that order.
+    for (a_id, b_id, c_id, expected) in [(2, 3, 1, "abcx"), (1, 2, 3, "abc")] {
+        let a = VeilDoc::with_peer_id(a_id);
+        let b = VeilDoc::with_peer_id(b_id);
+        let c = VeilDoc::with_peer_id(c_id);
+        a.insert(0, "abcd", Marks::default()).unwrap();
+        sync(&a, &b);
+        sync(&a, &c);
+
+        a.toggle_mark(0..3, Mark::Bold).unwrap();
+        b.toggle_mark(1..3, Mark::Bold).unwrap();
+        c.insert(3, "x", Marks::default()).unwrap();
+        sync_both(&a, &b);
+        sync_both(&a, &c);
+        sync(&a, &b);
+
+        let blocks = a.snapshot();
+        assert_eq!(a.text(), "abcxd\n");
+        assert_eq!(blocks[0].spans[0].text, expected);
+        assert!(blocks[0].spans[0].marks.bold);
+        assert_eq!(b.snapshot(), blocks);
+        assert_eq!(c.snapshot(), blocks);
+    }
 }

@@ -1,6 +1,6 @@
 //! Markdown import and export.
 
-mod parse;
+pub(crate) mod parse;
 mod write;
 
 use crate::VeilDoc;
@@ -24,8 +24,8 @@ pub fn save_markdown(doc: &VeilDoc) -> String {
 /// untouched: loading never merges into existing content.
 pub fn load_markdown(doc: &VeilDoc, source: &str, filename: &str) {
     let (title, blocks) = parse::parse_blocks(source);
-    let title = title.unwrap_or_else(|| file_stem(filename).to_owned());
-    doc.load_blocks(&title, &blocks);
+    let file_title = title.as_deref().unwrap_or_else(|| file_stem(filename));
+    doc.load_blocks(file_title, &blocks, Some((source, title.as_deref())));
 }
 
 /// `path`'s last component without a `.md` extension (any case).
@@ -90,6 +90,9 @@ fn is_reserved(name: &str) -> bool {
 /// survive. It is one local transaction and its own undo step, never merged
 /// with typing just before or after.
 pub fn apply_markdown(doc: &VeilDoc, source: &str) {
+    if doc.try_apply_source_edit(source) {
+        return;
+    }
     let (title, blocks) = parse::parse_blocks(source);
-    doc.apply_blocks(title.as_deref().unwrap_or(""), &blocks);
+    doc.apply_blocks(title.as_deref(), &blocks, source);
 }
