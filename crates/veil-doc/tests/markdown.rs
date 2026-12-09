@@ -1138,3 +1138,47 @@ fn code_spans_left_touching_by_a_dropped_mark_are_one_span() {
     let text: String = marked_chars(&out).iter().map(|(c, _)| *c).collect();
     assert_eq!(text, "aaa`xa`x", "{out:?}");
 }
+
+/// Loading holds the undo lock (blocking sync), so it must scale linearly:
+/// doubling the input must cost less than 3x (best of two runs each, to
+/// absorb noise from parallel tests), with a generous absolute cap. Before
+/// the fix 40k blocks took over two minutes.
+#[test]
+fn loading_a_large_file_is_fast() {
+    use std::time::{Duration, Instant};
+    fn best_load(source: &str, blocks: usize) -> Duration {
+        (0..2)
+            .map(|_| {
+                let d = VeilDoc::new();
+                let started = Instant::now();
+                load_markdown(&d, source, "");
+                let elapsed = started.elapsed();
+                assert_eq!(d.snapshot().len(), blocks);
+                elapsed
+            })
+            .min()
+            .unwrap_or_default()
+    }
+    let blocks = |n: usize| "x\n\ny *z*\n\n".repeat(n);
+    let definitions = |n: usize| {
+        (0..n)
+            .map(|i| format!("[r{i}]: /u{i}\n"))
+            .collect::<String>()
+    };
+    for (name, small, large) in [
+        (
+            "blocks",
+            best_load(&blocks(10_000), 20_000),
+            best_load(&blocks(20_000), 40_000),
+        ),
+        (
+            "definitions",
+            best_load(&definitions(10_000), 10_000),
+            best_load(&definitions(20_000), 20_000),
+        ),
+    ] {
+        println!("{name}: {small:?} -> {large:?} at twice the size");
+        assert!(large < small * 3, "{name}: {small:?} -> {large:?}");
+        assert!(large < Duration::from_secs(10), "{name}: {large:?}");
+    }
+}

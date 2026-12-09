@@ -439,26 +439,64 @@ impl<'s> Parse<'s> {
     /// (`>`, list markers), or Markdown the parser consumed without an
     /// event: link reference definitions. What is left of such a line after
     /// its container syntax becomes a paragraph, in place, with its
-    /// container's quote and depth.
+    /// container's quote and depth. Linear apart from sorting the container
+    /// ranges: the lines, the range boundaries and the blocks are each
+    /// walked once, in source order.
     fn uncovered_lines(&mut self) {
         let src = self.src;
+        let mut found: Vec<(usize, &str)> = Vec::new();
         let mut line_start = 0;
         for line in src.split_inclusive('\n') {
             let range = line_start..line_start + line.len();
             line_start = range.end;
-            if self.covered[range.clone()].iter().any(|&c| c) {
+            if self.covered[range.clone()].contains(&true) {
                 continue;
             }
             let content = strip_container_syntax(line);
-            if content.is_empty() {
-                continue;
+            if !content.is_empty() {
+                let at = range.start + (content.as_ptr() as usize - line.as_ptr() as usize);
+                found.push((at, content));
             }
-            let at = range.start + (content.as_ptr() as usize - line.as_ptr() as usize);
-            let depth = self.list_ranges.iter().filter(|r| r.contains(&at)).count();
+        }
+        if found.is_empty() {
+            return;
+        }
+
+        // Range boundaries in source order: (offset, list delta, quote delta).
+        // At equal offsets ends sort before starts (-1 < +1), matching
+        // `Range::contains`.
+        let mut bounds: Vec<(usize, i32, i32)> = Vec::new();
+        for r in &self.list_ranges {
+            bounds.push((r.start, 1, 0));
+            bounds.push((r.end, -1, 0));
+        }
+        for r in &self.quote_ranges {
+            bounds.push((r.start, 0, 1));
+            bounds.push((r.end, 0, -1));
+        }
+        bounds.sort_unstable_by_key(|&(at, list, quote)| (at, list + quote));
+
+        let mut out = Vec::with_capacity(self.out.len() + found.len());
+        let mut blocks = std::mem::take(&mut self.out).into_iter().peekable();
+        let mut bounds = bounds.into_iter().peekable();
+        let (mut lists, mut quotes) = (0i32, 0i32);
+        for (at, content) in found {
+            while let Some(&(pos, list, quote)) = bounds.peek() {
+                if pos > at {
+                    break;
+                }
+                lists += list;
+                quotes += quote;
+                bounds.next();
+            }
+            while let Some(block) = blocks.next_if(|(pos, _)| *pos <= at) {
+                out.push(block);
+            }
+            let depth = usize::try_from(lists).unwrap_or(0);
             let attrs = BlockAttrs {
                 kind: BlockKind::Paragraph,
                 indent: depth.min(usize::from(MAX_INDENT)) as u8,
-                quote: self.quote_ranges.iter().any(|r| r.contains(&at)),
+                quote: quotes > 0,
             };
             let mut spans = Vec::new();
             push_span(&mut spans, content, Marks::default());
@@ -468,9 +506,10 @@ impl<'s> Parse<'s> {
                 start: 0,
                 end: 0,
             };
-            let index = self.out.partition_point(|(pos, _)| *pos <= at);
-            self.out.insert(index, (at, block));
+            out.push((at, block));
         }
+        out.extend(blocks);
+        self.out = out;
     }
 }
 

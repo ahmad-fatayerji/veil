@@ -9,11 +9,12 @@ mod blocks;
 
 use yrs::types::text::Diff;
 use yrs::types::Attrs;
+use yrs::types::Delta;
 use yrs::undo::{Options as UndoOptions, UndoManager};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{
-    Any, Doc, GetString, OffsetKind, Options, Origin, Out, ReadTxn, StateVector, Text, TextRef,
+    Any, Doc, GetString, In, OffsetKind, Options, Origin, Out, ReadTxn, StateVector, Text, TextRef,
     Transact, TransactionMut, Update,
 };
 
@@ -240,18 +241,34 @@ impl VeilDoc {
         if self.body.len(&txn) != 0 || self.title.len(&txn) != 0 {
             return false;
         }
-        // Fits: every offset is at most `total`.
-        let mut pos = 0u32;
+        // Each piece carries its full attribute map: every inline and every
+        // line key, absent ones `Null`, so nothing inherits formatting.
+        // Neighbouring pieces with equal maps are written as one chunk, and
+        // the chunks as one delta with a moving cursor. Inserting piece by
+        // piece at absolute offsets is quadratic: each insert seeks from the
+        // start, and yrs squashes the many adjacent unformatted items on
+        // commit by copying the growing string.
+        let mut chunks: Vec<(String, Attrs)> = Vec::new();
+        let mut push = |text: &str, attrs: Attrs| match chunks.last_mut() {
+            Some((last, last_attrs)) if *last_attrs == attrs => last.push_str(text),
+            _ => chunks.push((text.to_owned(), attrs)),
+        };
+        let plain_line = BlockAttrs::default().to_attrs();
+        let plain_text = Marks::default().to_attrs();
         for block in blocks {
             for span in block.spans.iter().filter(|s| !s.text.is_empty()) {
-                self.body
-                    .insert_with_attributes(&mut txn, pos, &span.text, span.marks.to_attrs());
-                pos += span.text.len() as u32;
+                let mut attrs = span.marks.to_attrs();
+                attrs.extend(plain_line.clone());
+                push(&span.text, attrs);
             }
-            self.body
-                .insert_with_attributes(&mut txn, pos, "\n", block.attrs.to_attrs());
-            pos += 1;
+            let mut attrs = block.attrs.to_attrs();
+            attrs.extend(plain_text.clone());
+            push("\n", attrs);
         }
+        let delta = chunks
+            .into_iter()
+            .map(|(text, attrs)| Delta::Inserted(In::Any(Any::from(text)), Some(Box::new(attrs))));
+        self.body.apply_delta(&mut txn, delta);
         if !title.is_empty() {
             self.title.insert(&mut txn, 0, title);
         }
@@ -886,6 +903,80 @@ mod tests {
         // Everything in range is italic now, so toggling again clears it.
         d.toggle_mark(1..4, Mark::Italic).unwrap();
         assert!(d.snapshot().iter().all(|b| b.spans.len() == 1));
+    }
+
+    /// The coalesced delta of `load_blocks` gives exactly what inserting
+    /// every piece with its own full attribute map gives.
+    #[test]
+    fn load_blocks_matches_piecewise_inserts() {
+        let span = |text: &str, marks: Marks| Span {
+            text: text.into(),
+            marks,
+        };
+        let block = |attrs: BlockAttrs, spans: Vec<Span>| Block {
+            attrs,
+            spans,
+            start: 0,
+            end: 0,
+        };
+        let code = BlockAttrs {
+            kind: BlockKind::CodeBlock {
+                language: "rs".into(),
+            },
+            ..Default::default()
+        };
+        let blocks = vec![
+            block(
+                heading(2),
+                vec![span("H", bold()), span("i", Marks::default())],
+            ),
+            block(
+                BlockAttrs::default(),
+                vec![span("plain é", Marks::default())],
+            ),
+            block(BlockAttrs::default(), vec![]),
+            block(
+                bullet(),
+                vec![span("b", bold()), span("c", Marks::default())],
+            ),
+            block(bullet(), vec![span("d", Marks::default())]),
+            block(code.clone(), vec![span("x", Marks::default())]),
+            block(code, vec![]),
+            block(
+                BlockAttrs::default(),
+                vec![span("e\u{2028}f", Marks::default()), span("g", bold())],
+            ),
+        ];
+        let loaded = VeilDoc::new();
+        assert!(loaded.load_blocks("T", &blocks));
+        let piecewise = VeilDoc::new();
+        {
+            let lock = piecewise.lock();
+            let mut txn = piecewise.local_txn(&lock);
+            let mut pos = 0u32;
+            for b in &blocks {
+                for s in &b.spans {
+                    piecewise.body.insert_with_attributes(
+                        &mut txn,
+                        pos,
+                        &s.text,
+                        s.marks.to_attrs(),
+                    );
+                    pos += s.text.len() as u32;
+                }
+                piecewise
+                    .body
+                    .insert_with_attributes(&mut txn, pos, "\n", b.attrs.to_attrs());
+                pos += 1;
+            }
+            piecewise.title.insert(&mut txn, 0, "T");
+        }
+        assert_eq!(loaded.text(), piecewise.text());
+        assert_eq!(loaded.snapshot(), piecewise.snapshot());
+        assert_eq!(loaded.fingerprint(), piecewise.fingerprint());
+        // Edits after loading inherit nothing.
+        loaded.insert(0, "z", Marks::default()).unwrap();
+        assert_eq!(loaded.snapshot()[0].spans[0], span("z", Marks::default()));
     }
 
     /// Full-state update exchange from `from` to `to`.
