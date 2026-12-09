@@ -1,6 +1,6 @@
 # Veil 2.0: GPUI desktop client — design
 
-Status: draft for approval · 2026-12-09 · branch `feature/gpui-rewrite`
+Status: approved · 2026-12-09 · branch `feature/gpui-rewrite`
 
 ## Intent
 
@@ -89,7 +89,7 @@ touching `apps/desktop` until cutover:
 GUI-free crates (`veil-doc`, `veil-protocol`, `veil-net`) get unit and integration tests
 and must not depend on GPUI.
 
-### Document model (`veil-doc`) — my call
+### Document model (`veil-doc`)
 
 A single `yrs` `Text` named `document` per tab, using the Quill/Delta convention
 (as `y-quill` does):
@@ -202,7 +202,7 @@ GPUI version pinning, exact crate choices within the above (`gpui-component`,
 `cargo-packager` vs. hand-written NSIS), internal module structure, rich clipboard
 format, and visual details beyond matching the current design tokens.
 
-## Calls to check (made without explicit approval)
+## Calls made by Claude (approved by user 2026-12-09)
 
 1. Delta-style single `Text` document model instead of a ProseMirror-like tree.
 2. Server contract unchanged; only the peer protocol generation bumps.
@@ -213,3 +213,10 @@ format, and visual details beyond matching the current design tokens.
    imported as Markdown.
 5. New crates land in `develop` incrementally beside the Tauri app; the Tauri app is
    deleted only in the final cutover PR.
+
+## Known limitation (accepted)
+
+Nesting is flattened to indent levels. Markdown with multiple paragraphs or a code
+block inside one list item, or a heading inside a quote, is flattened on open. A
+"continues previous list item" line attribute can be added later without changing
+the model.
