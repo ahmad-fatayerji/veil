@@ -2,6 +2,7 @@
 //! and the signaling WebSocket. Secrets and decrypted signaling never reach logs.
 
 mod error;
+mod link;
 mod server;
 mod settings;
 mod signaling;
@@ -9,6 +10,7 @@ mod signaling;
 mod test_support;
 
 pub use error::NetError;
+pub use link::{IceServer, Link, LinkState, PathKind, Phase};
 pub use server::{
     Credentials, Method, ServerClient, NO_PUBLIC_HOSTING, OFFICIAL_SERVER, PUBLIC_LIMIT,
     SERVER_FULL,
