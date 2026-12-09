@@ -5,9 +5,11 @@
 //! terminating `"\n"`.
 
 mod doc;
+mod markdown;
 mod model;
 
 pub use doc::{UpdateSubscription, VeilDoc};
+pub use markdown::{save_markdown, write_blocks};
 pub use model::{
     Block, BlockAttrs, BlockKind, DocError, Mark, Marks, Span, DOCUMENT_TEXT, HARD_BREAK,
     TITLE_TEXT,
