@@ -349,3 +349,246 @@ fn write_blocks_matches_save_markdown() {
     let d = build("T", vec![bullet("a"), line("b")]);
     assert_eq!(write_blocks(&d.title(), &d.snapshot()), save_markdown(&d));
 }
+
+// ---- Re-read fidelity (pulldown-cmark) ----
+
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+fn parse(md: &str) -> impl Iterator<Item = Event<'_>> {
+    Parser::new_ext(
+        md,
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES,
+    )
+}
+
+/// Each character of the parsed inline content with its (bold, italic,
+/// strike) state.
+fn marked_chars(md: &str) -> Vec<(char, [bool; 3])> {
+    let mut state = [0i32; 3];
+    let mut out = Vec::new();
+    for e in parse(md) {
+        match e {
+            Event::Start(Tag::Strong) => state[0] += 1,
+            Event::End(TagEnd::Strong) => state[0] -= 1,
+            Event::Start(Tag::Emphasis) => state[1] += 1,
+            Event::End(TagEnd::Emphasis) => state[1] -= 1,
+            Event::Start(Tag::Strikethrough) => state[2] += 1,
+            Event::End(TagEnd::Strikethrough) => state[2] -= 1,
+            Event::Text(t) | Event::Code(t) => {
+                for c in t.chars() {
+                    out.push((c, [state[0] > 0, state[1] > 0, state[2] > 0]));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn combo(bits: u8) -> Marks {
+    mk(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, false)
+}
+
+#[test]
+fn overlapping_marks_reread_with_the_same_marks() {
+    let (b, i) = (1, 2);
+    let d = build(
+        "",
+        vec![pieces(vec![
+            ("a", combo(b)),
+            ("b", combo(b | i)),
+            ("c", combo(i)),
+        ])],
+    );
+    let out = save_markdown(&d);
+    assert_eq!(
+        marked_chars(&out),
+        vec![
+            ('a', [true, false, false]),
+            ('b', [true, true, false]),
+            ('c', [false, true, false]),
+        ],
+        "{out:?}"
+    );
+}
+
+/// Whether some mark `m2` has a gap inside a run of another mark `m1` that
+/// covers it, with single letters touching on both sides. That shape (e.g.
+/// `***a*b*c***`) is the one known case where CommonMark's rule of 3 makes
+/// the delimiters unreadable.
+fn has_gap_inside_run(seq: &[u8]) -> bool {
+    let on = |k: usize, m: u8| seq[k] & (1 << m) != 0;
+    for m1 in 0..3u8 {
+        for m2 in 0..3u8 {
+            for (i, j, k) in (0..seq.len()).flat_map(|i| {
+                (i + 1..seq.len()).flat_map(move |j| (j + 1..seq.len()).map(move |k| (i, j, k)))
+            }) {
+                if m1 != m2 && (i..=k).all(|n| on(n, m1)) && on(i, m2) && !on(j, m2) && on(k, m2) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn every_short_mark_sequence_keeps_its_text() {
+    let letters = ["a", "b", "c", "d"];
+    for n in 1..=4usize {
+        for code in 0..8usize.pow(n as u32) {
+            let seq: Vec<u8> = (0..n).map(|k| ((code >> (3 * k)) & 7) as u8).collect();
+            if seq.windows(2).any(|w| w[0] == w[1]) || has_gap_inside_run(&seq) {
+                continue;
+            }
+            let spans: Vec<(&'static str, Marks)> =
+                (0..n).map(|k| (letters[k], combo(seq[k]))).collect();
+            let out = save_markdown(&build("", vec![pieces(spans)]));
+            let text: String = marked_chars(&out).iter().map(|(c, _)| *c).collect();
+            assert_eq!(text, letters[..n].concat(), "{seq:?} -> {out:?}");
+            // No literal delimiter may survive.
+            assert!(!out.contains('\\'), "{seq:?} -> {out:?}");
+        }
+    }
+}
+
+/// Compact structure of the parsed document, for pinning how output re-reads.
+fn shape(md: &str) -> String {
+    let mut s = String::new();
+    for e in parse(md) {
+        match e {
+            Event::Start(Tag::Paragraph) => s.push_str("[P]"),
+            Event::Start(Tag::Heading { level, .. }) => s.push_str(&format!("[H{}]", level as u8)),
+            Event::Start(Tag::List(_)) => s.push_str("[L]"),
+            Event::Start(Tag::Item) => s.push_str("[I]"),
+            Event::Start(Tag::CodeBlock(_)) => s.push_str("[CODE]"),
+            Event::Start(Tag::Strong) => s.push_str("<b>"),
+            Event::End(TagEnd::Strong) => s.push_str("</b>"),
+            Event::Start(Tag::Emphasis) => s.push_str("<i>"),
+            Event::End(TagEnd::Emphasis) => s.push_str("</i>"),
+            Event::Start(Tag::Strikethrough) => s.push_str("<s>"),
+            Event::End(TagEnd::Strikethrough) => s.push_str("</s>"),
+            Event::End(_) => s.push_str("[/]"),
+            Event::Text(t) => s.push_str(&t),
+            Event::Code(t) => s.push_str(&format!("<c>{t}</c>")),
+            Event::HardBreak => s.push_str("<br>"),
+            Event::SoftBreak => s.push('\n'),
+            other => s.push_str(&format!("{{{other:?}}}")),
+        }
+    }
+    s
+}
+
+#[test]
+fn overlap_is_written_without_merged_delimiter_runs() {
+    let (b, i, s) = (1, 2, 4);
+    let out = md(vec![pieces(vec![
+        ("a", combo(b)),
+        ("b", combo(b | i)),
+        ("c", combo(i)),
+    ])]);
+    assert_eq!(out, "**a*b***_c_\n");
+    assert_eq!(shape(&out), "[P]<b>a<i>b</i></b><i>c</i>[/]");
+
+    // Outer closes while an inner one stays open, other combinations.
+    let out = md(vec![pieces(vec![
+        ("a", combo(b | i)),
+        ("b", combo(i)),
+        ("c", combo(b)),
+        ("d", combo(s)),
+    ])]);
+    assert_eq!(
+        marked_chars(&out),
+        vec![
+            ('a', [true, true, false]),
+            ('b', [false, true, false]),
+            ('c', [true, false, false]),
+            ('d', [false, false, true]),
+        ],
+        "{out:?}"
+    );
+}
+
+#[test]
+fn marks_that_cannot_be_read_back_are_dropped_but_text_is_kept() {
+    // Strike next to bold directly before a letter: the closing run would
+    // not be right-flanking.
+    let out = md(vec![pieces(vec![("a", combo(5)), ("b", Marks::default())])]);
+    assert_eq!(out, "**a**b\n");
+    // A reopened `_` closer directly before a letter would be intraword.
+    let out = md(vec![pieces(vec![
+        ("a", combo(1)),
+        ("b", combo(3)),
+        ("c", combo(2)),
+        ("d", Marks::default()),
+    ])]);
+    assert_eq!(marked_chars(&out).len(), 4, "{out:?}");
+    assert!(!out.contains('\\'), "{out:?}");
+}
+
+#[test]
+fn punctuation_at_a_marked_edge_next_to_a_letter_leaves_the_mark() {
+    let bold = combo(1);
+    let it = combo(2);
+    let plain = Marks::default();
+    // Bold on "(b)" between letters shrinks to "b".
+    let out = md(vec![pieces(vec![
+        ("x", plain),
+        ("(b)", bold),
+        ("y", plain),
+    ])]);
+    assert_eq!(out, "x(**b**)y\n");
+    assert_eq!(shape(&out), "[P]x(<b>b</b>)y[/]");
+    // Italic "foo." before a letter: the period stays outside.
+    let out = md(vec![pieces(vec![
+        ("a", plain),
+        ("foo.", it),
+        ("Bar", plain),
+    ])]);
+    assert_eq!(out, "a*foo*.Bar\n");
+    assert_eq!(shape(&out), "[P]a<i>foo</i>.Bar[/]");
+    // Nothing left to mark: the mark is dropped, the text stays.
+    let out = md(vec![pieces(vec![("a", plain), ("(", bold), ("b", plain)])]);
+    assert_eq!(out, "a(b\n");
+    // A code span cannot shrink, so it loses the mark instead.
+    let out = md(vec![pieces(vec![
+        ("a", plain),
+        ("x", mk(true, false, false, true)),
+        ("b", plain),
+    ])]);
+    assert_eq!(out, "a`x`b\n");
+    assert_eq!(shape(&out), "[P]a<c>x</c>b[/]");
+    // Away from letters nothing changes.
+    let out = md(vec![pieces(vec![
+        ("a ", plain),
+        ("(b)", bold),
+        (" c", plain),
+    ])]);
+    assert_eq!(out, "a **(b)** c\n");
+    assert_eq!(shape(&out), "[P]a <b>(b)</b> c[/]");
+}
+
+#[test]
+fn leading_blanks_survive_as_text() {
+    assert_eq!(shape(&md(vec![line("    code")])), "[P]    code[/]");
+    assert_eq!(md(vec![line("    code")]), "&#32;   code\n");
+    assert_eq!(md(vec![line("\tx")]), "&#9;x\n");
+    // After a list the blanks must not continue the item.
+    assert_eq!(
+        shape(&md(vec![bullet("a"), line("  b")])),
+        "[L][I]a[/][/][P]  b[/]"
+    );
+    // After a hard break, and as list content.
+    assert_eq!(shape(&md(vec![line("a\u{2028}  b")])), "[P]a<br>  b[/]");
+    assert_eq!(shape(&md(vec![bullet("    x")])), "[L][I]    x[/][/]");
+    // A blank not at the start of a line is untouched.
+    assert_eq!(md(vec![line("a  b")]), "a  b\n");
+}
+
+#[test]
+fn equals_at_line_start_is_not_a_setext_underline() {
+    let out = md(vec![line("a\u{2028}===")]);
+    assert_eq!(out, "a  \n\\===\n");
+    assert_eq!(shape(&out), "[P]a<br>===[/]");
+    assert_eq!(shape(&md(vec![line("a\u{2028}---")])), "[P]a<br>---[/]");
+}

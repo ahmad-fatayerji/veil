@@ -225,6 +225,7 @@ enum Mode {
     Heading,
 }
 
+#[derive(Clone)]
 enum Tok {
     Text(String, Marks),
     Break,
@@ -250,130 +251,425 @@ fn inline(spans: &[Span], mode: Mode) -> Vec<String> {
         toks.pop();
     }
     let skip = toks.iter().take_while(|t| matches!(t, Tok::Break)).count();
+    toks.drain(..skip);
 
-    let mut w = Writer {
-        mode,
-        lines: Vec::new(),
-        cur: String::new(),
-        open: Vec::new(),
-        at_start: true,
-    };
-    for tok in &toks[skip..] {
-        match tok {
-            Tok::Text(text, marks) => w.text(text, *marks),
-            Tok::Break => w.hard_break(),
+    // Dropping a mark can invalidate delimiters written before it, so
+    // render again until a pass drops nothing (marks only ever shrink).
+    let mut toks = shrink_marks(toks);
+    loop {
+        let mut w = Writer {
+            mode,
+            toks,
+            lines: Vec::new(),
+            cur: String::new(),
+            open: Vec::new(),
+            at_start: true,
+            dropped: false,
+        };
+        w.emit();
+        if !w.dropped {
+            return w.lines;
         }
+        toks = w.toks;
     }
-    w.close_all();
-    w.lines.push(w.cur);
-    w.lines
 }
 
-/// Adds a text token. Whitespace at the edges of a delimited run is moved out
-/// of the delimiters, which Markdown would not recognize otherwise.
 fn push_text(toks: &mut Vec<Tok>, text: &str, marks: Marks) {
-    if text.is_empty() {
-        return;
-    }
-    let delimited = marks.bold || marks.italic || marks.strike;
-    if marks.code || !delimited {
+    if !text.is_empty() {
         toks.push(Tok::Text(text.to_owned(), marks));
-        return;
-    }
-    let core = text.trim();
-    if core.is_empty() {
-        toks.push(Tok::Text(text.to_owned(), Marks::default()));
-        return;
-    }
-    let lead = &text[..text.len() - text.trim_start().len()];
-    let trail = &text[text.trim_end().len()..];
-    for (part, m) in [
-        (lead, Marks::default()),
-        (core, marks),
-        (trail, Marks::default()),
-    ] {
-        if !part.is_empty() {
-            toks.push(Tok::Text(part.to_owned(), m));
-        }
     }
 }
 
-/// Delimiters in canonical (outermost first) order.
-const DELIMS: [&str; 3] = ["**", "*", "~~"];
+/// Delimiter marks, outermost first when freshly opened.
+const BOLD: usize = 0;
+const ITALIC: usize = 1;
+const STRIKE: usize = 2;
+
+/// Opening/closing text of each delimiter mark: the `*` form, then the `_`
+/// form used when a mark opens right behind a `*` closer (which would
+/// otherwise merge with it into one unparseable run).
+const DELIMS: [[&str; 2]; 3] = [["**", "__"], ["*", "_"], ["~~", "~~"]];
+
+fn get(m: &Marks, d: usize) -> bool {
+    [m.bold, m.italic, m.strike][d]
+}
+
+fn set(m: &mut Marks, d: usize, on: bool) {
+    match d {
+        BOLD => m.bold = on,
+        ITALIC => m.italic = on,
+        _ => m.strike = on,
+    }
+}
+
+fn wanted(m: &Marks) -> [bool; 3] {
+    [m.bold, m.italic, m.strike]
+}
+
+/// Punctuation as CommonMark's flanking rules see it.
+fn is_punct(c: char) -> bool {
+    !c.is_alphanumeric() && !c.is_whitespace()
+}
+
+fn first_char(tok: &Tok) -> Option<char> {
+    match tok {
+        Tok::Text(_, m) if m.code => Some('`'),
+        Tok::Text(s, _) => s.chars().next(),
+        Tok::Break => None,
+    }
+}
+
+fn last_char(tok: &Tok) -> Option<char> {
+    match tok {
+        Tok::Text(_, m) if m.code => Some('`'),
+        Tok::Text(s, _) => s.chars().next_back(),
+        Tok::Break => None,
+    }
+}
+
+/// Makes every delimited run (bold, italic, strike) one that Markdown can
+/// open and close: whitespace at its edges, and punctuation at an edge that
+/// touches an alphanumeric outside, is moved out of the delimiters (and a
+/// code span in that position loses the mark), because such delimiters are
+/// not flanking and would stay literal. Text is never changed, only which of
+/// it is marked.
+fn shrink_marks(mut toks: Vec<Tok>) -> Vec<Tok> {
+    let has = |t: &Tok, d: usize| matches!(t, Tok::Text(_, m) if get(m, d));
+    for d in [BOLD, ITALIC, STRIKE] {
+        let mut out: Vec<Tok> = Vec::with_capacity(toks.len());
+        let mut i = 0;
+        while i < toks.len() {
+            if !has(&toks[i], d) {
+                out.push(toks[i].clone());
+                i += 1;
+                continue;
+            }
+            let mut j = i;
+            while j < toks.len() && has(&toks[j], d) {
+                j += 1;
+            }
+            let mut prev = out.last().and_then(last_char);
+            let mut next = toks.get(j).and_then(first_char);
+            let mut run: Vec<Tok> = toks[i..j].to_vec();
+            let mut lead: Vec<Tok> = Vec::new();
+            let mut trail: Vec<Tok> = Vec::new();
+
+            while let Some(Tok::Text(s, m)) = run.first() {
+                let outside_alnum = prev.is_some_and(char::is_alphanumeric);
+                if m.code {
+                    if !outside_alnum {
+                        break;
+                    }
+                    let Tok::Text(s, mut m) = run.remove(0) else {
+                        break;
+                    };
+                    set(&mut m, d, false);
+                    prev = Some('`');
+                    lead.push(Tok::Text(s, m));
+                    continue;
+                }
+                let Some(c) = s.chars().next() else { break };
+                if !(c.is_whitespace() || (is_punct(c) && outside_alnum)) {
+                    break;
+                }
+                let mut head = *m;
+                set(&mut head, d, false);
+                lead.push(Tok::Text(c.to_string(), head));
+                prev = Some(c);
+                let rest = s[c.len_utf8()..].to_owned();
+                if rest.is_empty() {
+                    run.remove(0);
+                } else if let Some(Tok::Text(s, _)) = run.first_mut() {
+                    *s = rest;
+                }
+            }
+            while let Some(Tok::Text(s, m)) = run.last() {
+                let outside_alnum = next.is_some_and(char::is_alphanumeric);
+                if m.code {
+                    if !outside_alnum {
+                        break;
+                    }
+                    let Some(Tok::Text(s, mut m)) = run.pop() else {
+                        break;
+                    };
+                    set(&mut m, d, false);
+                    next = Some('`');
+                    trail.push(Tok::Text(s, m));
+                    continue;
+                }
+                let Some(c) = s.chars().next_back() else {
+                    break;
+                };
+                if !(c.is_whitespace() || (is_punct(c) && outside_alnum)) {
+                    break;
+                }
+                let mut tailm = *m;
+                set(&mut tailm, d, false);
+                trail.push(Tok::Text(c.to_string(), tailm));
+                next = Some(c);
+                let rest = s[..s.len() - c.len_utf8()].to_owned();
+                if rest.is_empty() {
+                    run.pop();
+                } else if let Some(Tok::Text(s, _)) = run.last_mut() {
+                    *s = rest;
+                }
+            }
+            out.extend(lead);
+            out.extend(run);
+            out.extend(trail.into_iter().rev());
+            i = j;
+        }
+        toks = out;
+    }
+
+    // Merge neighbours that ended up with the same marks.
+    let mut merged: Vec<Tok> = Vec::with_capacity(toks.len());
+    for tok in toks {
+        if let (Some(Tok::Text(prev, pm)), Tok::Text(s, m)) = (merged.last_mut(), &tok) {
+            if pm == m {
+                prev.push_str(s);
+                continue;
+            }
+        }
+        merged.push(tok);
+    }
+    merged
+}
+
+enum Op {
+    Close(usize),
+    Open(usize),
+}
+
+/// What to emit to go from the open delimiters `stack` (outermost first) to
+/// exactly the set `want`: close from the first one no longer wanted, reopen
+/// those still wanted, then open the new ones in canonical order.
+fn plan(stack: &[usize], want: [bool; 3]) -> Vec<Op> {
+    let mut st = stack.to_vec();
+    let mut ops = Vec::new();
+    if let Some(p) = st.iter().position(|&d| !want[d]) {
+        let reopen: Vec<usize> = st[p + 1..].iter().copied().filter(|&d| want[d]).collect();
+        while st.len() > p {
+            if let Some(d) = st.pop() {
+                ops.push(Op::Close(d));
+            }
+        }
+        for d in reopen {
+            ops.push(Op::Open(d));
+            st.push(d);
+        }
+    }
+    for (d, &on) in want.iter().enumerate() {
+        if on && !st.contains(&d) {
+            ops.push(Op::Open(d));
+            st.push(d);
+        }
+    }
+    ops
+}
+
+fn apply(stack: &mut Vec<usize>, ops: &[Op]) {
+    for op in ops {
+        match op {
+            Op::Close(_) => {
+                stack.pop();
+            }
+            Op::Open(mark) => stack.push(*mark),
+        }
+    }
+}
 
 struct Writer {
     mode: Mode,
+    toks: Vec<Tok>,
     lines: Vec<String>,
     cur: String,
-    /// Indices into [`DELIMS`] of the open delimiters, outermost first.
-    open: Vec<usize>,
+    /// Open delimiters, outermost first, with their closing text.
+    open: Vec<(usize, &'static str)>,
     /// Only whitespace so far on the current line.
     at_start: bool,
+    /// A mark was dropped from some run during this pass.
+    dropped: bool,
 }
 
 impl Writer {
-    fn text(&mut self, text: &str, marks: Marks) {
-        self.set_marks(marks);
-        if marks.code {
-            self.cur.push_str(&code_span(text));
-            self.at_start = false;
-        } else {
-            self.escape(text);
+    fn emit(&mut self) {
+        for i in 0..self.toks.len() {
+            match self.toks[i].clone() {
+                Tok::Break => {
+                    self.transition(i, [false; 3]);
+                    self.cur.push_str("  ");
+                    self.lines.push(std::mem::take(&mut self.cur));
+                    self.at_start = true;
+                }
+                Tok::Text(text, marks) => {
+                    self.transition(i, wanted(&marks));
+                    if marks.code {
+                        self.cur.push_str(&code_span(&text));
+                        self.at_start = false;
+                    } else {
+                        self.escape(&text);
+                    }
+                }
+            }
         }
-    }
-
-    fn hard_break(&mut self) {
-        self.close_all();
-        self.cur.push_str("  ");
+        self.transition(self.toks.len(), [false; 3]);
         self.lines.push(std::mem::take(&mut self.cur));
-        self.at_start = true;
     }
 
-    fn close_all(&mut self) {
-        while let Some(d) = self.open.pop() {
-            self.cur.push_str(DELIMS[d]);
+    /// Emits the delimiters that take the open set to `want` before token
+    /// `at`. A mark whose delimiters could not be read back as such is
+    /// dropped from its run instead (the text stays): see
+    /// [`Self::closes_cleanly`] and [`Self::opens_cleanly`].
+    fn transition(&mut self, at: usize, mut want: [bool; 3]) {
+        let stack: Vec<usize> = self.open.iter().map(|o| o.0).collect();
+        let ops = loop {
+            let ops = plan(&stack, want);
+            let mut after = stack.clone();
+            apply(&mut after, &ops);
+            let alt = self.forms(&ops);
+            let bad = if !self.opens_cleanly(&ops) {
+                Some(STRIKE)
+            } else {
+                ops.iter().zip(&alt).find_map(|(op, &alt)| match op {
+                    Op::Open(mark)
+                        if (*mark == STRIKE || alt)
+                            && !self.closes_cleanly(at, *mark, after.clone()) =>
+                    {
+                        Some(*mark)
+                    }
+                    _ => None,
+                })
+            };
+            let Some(mark) = bad else { break ops };
+            want[mark] = false;
+            self.dropped = true;
+            for k in at..self.toks.len() {
+                match &mut self.toks[k] {
+                    Tok::Text(_, m) if get(m, mark) => set(m, mark, false),
+                    _ => break,
+                }
+            }
+        };
+        let alt = self.forms(&ops);
+        for (op, alt) in ops.iter().zip(alt) {
+            match *op {
+                Op::Close(_) => {
+                    if let Some((_, close)) = self.open.pop() {
+                        self.cur.push_str(close);
+                    }
+                }
+                Op::Open(mark) => {
+                    let text = DELIMS[mark][usize::from(alt)];
+                    self.cur.push_str(text);
+                    self.open.push((mark, text));
+                    self.at_start = false;
+                }
+            }
         }
     }
 
-    /// Closes and opens delimiters so exactly those of `marks` are open,
-    /// keeping the ones that stay open where possible.
-    fn set_marks(&mut self, marks: Marks) {
-        let want = [marks.bold, marks.italic, marks.strike];
-        if let Some(p) = self.open.iter().position(|&d| !want[d]) {
-            let reopen: Vec<usize> = self.open[p + 1..]
+    /// For each op, whether it opens with the `_` form: a bold/italic opener
+    /// directly behind a closer ending in the same character would merge
+    /// with it into one run that parses wrongly.
+    fn forms(&self, ops: &[Op]) -> Vec<bool> {
+        let mut closing: Vec<&str> = self.open.iter().map(|o| o.1).collect();
+        let mut last: Option<char> = None;
+        ops.iter()
+            .map(|op| match *op {
+                Op::Close(_) => {
+                    last = closing.pop().and_then(|s| s.chars().next_back());
+                    false
+                }
+                Op::Open(mark) => {
+                    let alt = mark != STRIKE && last == DELIMS[mark][0].chars().next();
+                    closing.push(DELIMS[mark][usize::from(alt)]);
+                    last = None;
+                    alt
+                }
+            })
+            .collect()
+    }
+
+    /// An opening cluster of strike next to bold or italic delimiters, right
+    /// after a letter, is not left-flanking (its first run is followed by
+    /// punctuation) and would stay literal.
+    fn opens_cleanly(&self, ops: &[Op]) -> bool {
+        let only_opens = !ops.is_empty() && ops.iter().all(|o| matches!(o, Op::Open(_)));
+        if !only_opens
+            || !self
+                .cur
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+        {
+            return true;
+        }
+        let marks: Vec<usize> = ops
+            .iter()
+            .filter_map(|o| match o {
+                Op::Open(mark) => Some(*mark),
+                Op::Close(_) => None,
+            })
+            .collect();
+        !(marks.contains(&STRIKE) && marks.iter().any(|&m| m != STRIKE))
+    }
+
+    /// Whether the delimiter opened now for `mark` (token `at` on) can be
+    /// read back at the transition that closes it. Two things prevent that:
+    /// - a reopened bold/italic uses `_`, whose closer is intraword, hence
+    ///   literal, when only a letter follows it;
+    /// - a strike closed together with bold/italic delimiters, directly
+    ///   before a letter, puts punctuation in front of the closing run.
+    fn closes_cleanly(&self, at: usize, mark: usize, mut sim: Vec<usize>) -> bool {
+        for k in at + 1..=self.toks.len() {
+            let want = match self.toks.get(k) {
+                Some(Tok::Text(_, m)) => wanted(m),
+                _ => [false; 3],
+            };
+            let ops = plan(&sim, want);
+            let Some(p) = ops
                 .iter()
-                .copied()
-                .filter(|&d| want[d])
-                .collect();
-            while self.open.len() > p {
-                let d = self.open.pop().expect("length checked");
-                self.cur.push_str(DELIMS[d]);
+                .position(|op| matches!(op, Op::Close(d) if *d == mark))
+            else {
+                apply(&mut sim, &ops);
+                continue;
+            };
+            let letter_follows = matches!(
+                self.toks.get(k),
+                Some(Tok::Text(s, m)) if !m.code && s.starts_with(char::is_alphanumeric)
+            );
+            if mark == STRIKE {
+                let only_closes = ops.iter().all(|o| matches!(o, Op::Close(_)));
+                let mixed = ops
+                    .iter()
+                    .any(|o| matches!(o, Op::Close(d) if *d != STRIKE));
+                return !(only_closes && mixed && letter_follows);
             }
-            for d in reopen {
-                self.open_delim(d);
-            }
+            return p + 1 < ops.len() || !letter_follows;
         }
-        for (d, &on) in want.iter().enumerate() {
-            if on && !self.open.contains(&d) {
-                self.open_delim(d);
-            }
-        }
-    }
-
-    fn open_delim(&mut self, d: usize) {
-        self.cur.push_str(DELIMS[d]);
-        self.open.push(d);
-        self.at_start = false;
+        true
     }
 
     /// Appends plain text with Markdown syntax escaped.
-    fn escape(&mut self, text: &str) {
+    fn escape(&mut self, mut text: &str) {
+        // Leading blanks would turn the line into code or a continuation.
+        if self.at_start {
+            for (blank, entity) in [(' ', "&#32;"), ('\t', "&#9;")] {
+                if let Some(rest) = text.strip_prefix(blank) {
+                    self.cur.push_str(entity);
+                    self.at_start = false;
+                    text = rest;
+                    break;
+                }
+            }
+        }
         let lead = text.len() - text.trim_start().len();
         let mut line_start: Option<usize> = None;
         if self.at_start && lead < text.len() {
             let rest = &text[lead..];
             let first = rest.chars().next().unwrap_or(' ');
-            if matches!(first, '#' | '-' | '+') {
+            if matches!(first, '#' | '-' | '+' | '=') {
                 line_start = Some(lead);
             } else if first.is_ascii_digit() {
                 let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
