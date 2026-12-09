@@ -145,5 +145,7 @@ Port undo to `loro::UndoManager` (merge interval 500 ms, `add_exclude_origin_pre
 ### Task 6: Docs and PR
 
 - [x] Step 1: Update `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` *Document model* only if anything in this plan changed during implementation (the controller already updated it for Loro).
-- [ ] Step 2: `cargo fmt --check`, `cargo clippy -p veil-doc --all-targets -- -D warnings`, `cargo test -p veil-doc`, `cargo test -p veil-doc --release --test perf -- --ignored` → pass; `cargo build` at the workspace root succeeds.
-- [ ] Step 3: Push and open the PR into `develop`: `feat(doc): add veil-doc document model on Loro for the GPUI client`. Body: summary, link to the spec and plans 1/1b, validation actually run (with perf medians), server impact: "No server contract change; crate is not used by any shipped client."
+- [x] Step 2: `cargo fmt --check`, `cargo clippy -p veil-doc --all-targets -- -D warnings`, `cargo test -p veil-doc`, `cargo test -p veil-doc --release --test perf -- --ignored` → pass; `cargo build` at the workspace root succeeds.
+- [x] Step 3: Push and open the PR into `develop`: `feat(doc): add veil-doc document model on Loro for the GPUI client`. Body: summary, link to the spec and plans 1/1b, validation actually run (with perf medians), server impact: "No server contract change; crate is not used by any shipped client."
+
+Validation and performance medians are recorded in [PR #92](https://github.com/ahmad-fatayerji/veil/pull/92).
