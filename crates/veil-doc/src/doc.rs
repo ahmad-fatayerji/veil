@@ -172,6 +172,7 @@ mod tests {
     use super::*;
     use crate::model::BlockKind;
     use yrs::types::Attrs;
+    use yrs::ReadTxn;
 
     fn bold() -> Marks {
         Marks {
@@ -286,5 +287,63 @@ mod tests {
         let b = BlockAttrs::from_attrs(&a);
         assert_eq!(b.kind, BlockKind::Heading(3));
         assert_eq!(b.indent, 8);
+    }
+
+    /// Full-state update exchange from `from` to `to`.
+    fn sync(from: &VeilDoc, to: &VeilDoc) {
+        use yrs::updates::decoder::Decode;
+        use yrs::Update;
+        let sv = to.doc.transact().state_vector();
+        let update = from.doc.transact().encode_state_as_update_v1(&sv);
+        let update = Update::decode_v1(&update).unwrap();
+        to.doc.transact_mut().apply_update(update).unwrap();
+    }
+
+    #[test]
+    fn title_edit_in_multibyte_text_merges_with_concurrent_edit() {
+        // A delete-all/insert-all implementation would drop or duplicate B's "Z".
+        let a = VeilDoc::new();
+        a.set_title("é日x");
+        let b = VeilDoc::new();
+        sync(&a, &b);
+        assert_eq!(b.title(), "é日x");
+
+        a.set_title("é日yx");
+        b.set_title("é日xZ");
+        sync(&a, &b);
+        sync(&b, &a);
+        assert_eq!(a.title(), "é日yxZ");
+        assert_eq!(b.title(), "é日yxZ");
+    }
+
+    #[test]
+    fn title_multibyte_delete_removes_only_that_run() {
+        let a = VeilDoc::new();
+        a.set_title("日本語");
+        let b = VeilDoc::new();
+        sync(&a, &b);
+
+        a.set_title("日語");
+        assert_eq!(a.title(), "日語");
+        // B concurrently appends; a full rewrite on A would lose this.
+        b.set_title("日本語!");
+        sync(&a, &b);
+        sync(&b, &a);
+        assert_eq!(a.title(), "日語!");
+        assert_eq!(b.title(), "日語!");
+    }
+
+    #[test]
+    fn title_edit_writes_only_the_changed_run() {
+        let a = VeilDoc::new();
+        a.set_title("é日x");
+        let before = a.doc.transact().state_vector();
+        a.set_title("é日yx");
+        // Only one char ("y", one block of length 1) was inserted: the
+        // clock advanced by exactly 1 and nothing was deleted.
+        let after = a.doc.transact().state_vector();
+        let client = a.doc.client_id();
+        assert_eq!(after.get(&client) - before.get(&client), 1);
+        assert!(a.doc.transact().snapshot().delete_set.is_empty());
     }
 }
