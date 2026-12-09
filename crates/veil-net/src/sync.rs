@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::task::JoinHandle;
 use veil_doc::{UpdateSubscription, VeilDoc};
 
@@ -300,12 +300,6 @@ impl DocSync {
     /// this link are forwarded to every other link.
     pub fn attach<T: Transport>(&self, link_id: u64, link: Arc<T>, relay: bool) {
         self.detach(link_id);
-        if relay && !self.inner.host.swap(true, Ordering::SeqCst) {
-            self.inner.publish_local();
-        } else if !relay {
-            // Outrun a removal the host recorded while this guest was away.
-            self.inner.publish_local();
-        }
         let transport: Arc<dyn Transport> = link;
         let mut frames = transport.frames();
         let inner = self.inner.clone();
@@ -321,7 +315,13 @@ impl DocSync {
             ]
         };
         let sender = transport.clone();
+        // Frames may already be waiting: read only once the link is registered,
+        // or `receive` would not find it and drop them.
+        let (registered, ready) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
+            if ready.await.is_err() {
+                return;
+            }
             for frame in opening {
                 if sender.send(frame).await.is_err() {
                     return;
@@ -332,6 +332,10 @@ impl DocSync {
                 inner.receive(link_id, frame).await;
             }
         });
+        #[cfg(test)]
+        std::thread::sleep(Duration::from_millis(
+            tests::ATTACH_DELAY_MS.load(Ordering::SeqCst),
+        ));
         self.inner.links.lock().unwrap().insert(
             link_id,
             Attached {
@@ -341,6 +345,13 @@ impl DocSync {
                 task,
             },
         );
+        let _ = registered.send(());
+        if relay && !self.inner.host.swap(true, Ordering::SeqCst) {
+            self.inner.publish_local();
+        } else if !relay {
+            // Outrun a removal the host recorded while this guest was away.
+            self.inner.publish_local();
+        }
     }
 
     /// Stops syncing over a link. On the host, that guest's presence is removed
@@ -469,6 +480,44 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// Widens the window between starting a link's reader and registering it.
+    pub(super) static ATTACH_DELAY_MS: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    /// A frame already waiting when a link attaches must not be dropped: the
+    /// link has to be registered before its reader starts.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_version_queued_before_attach_is_answered() {
+        ATTACH_DELAY_MS.store(20, Ordering::SeqCst);
+        for round in 0..20 {
+            let doc = Arc::new(VeilDoc::new());
+            doc.insert(0, "hello", Marks::default()).unwrap();
+            let sync = DocSync::new(doc);
+            let (local, remote) = pair();
+            let mut replies = remote.frames();
+            remote
+                .send(tagged(TAG_VERSION, &VeilDoc::new().version()))
+                .await
+                .unwrap();
+            sync.attach(1, local, true);
+            let answered = tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(frame) = replies.recv().await {
+                    if frame[0] == TAG_UPDATES {
+                        return true;
+                    }
+                }
+                false
+            })
+            .await;
+            assert_eq!(
+                answered,
+                Ok(true),
+                "round {round}: queued version was dropped"
+            );
+        }
+        ATTACH_DELAY_MS.store(0, Ordering::SeqCst);
     }
 
     #[tokio::test]
