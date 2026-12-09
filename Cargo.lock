@@ -6188,6 +6188,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "veil-protocol"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "veil-release-verifier"
 version = "0.1.0"
 dependencies = [
