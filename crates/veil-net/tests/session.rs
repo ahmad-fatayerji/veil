@@ -199,18 +199,56 @@ async fn guest_reconnect_after_drop() {
         return;
     };
     let host = host(&server).await;
-    let (doc, guest) = join(&server, &host.link, TestOptions::default())
+    let doc = Arc::new(VeilDoc::new());
+    let (guest, mut events) = testing::join(
+        &host.link,
+        doc.clone(),
+        config(&server, "Guest"),
+        Arc::new(ServerClient::new()),
+        confirm(),
+        TestOptions::default(),
+    )
+    .await
+    .unwrap();
+    let (other, other_guest) = join(&server, &host.link, TestOptions::default())
         .await
         .unwrap();
-    eventually("guest syncs", || doc.text() == host.doc.text()).await;
+    eventually("guests sync", || {
+        doc.text() == host.doc.text() && other.text() == host.doc.text()
+    })
+    .await;
+    while events.try_recv().is_ok() {}
     testing::drop_links(&guest).await;
     host.doc.insert(0, "after drop ", Marks::default()).unwrap();
-    eventually("guest reconnects and catches up", || {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match events.recv().await {
+                Ok(SessionEvent::Warning(notice)) if notice == "Connecting to host\u{2026}" => {
+                    break
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("guest events ended: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("the dropped link is renegotiated");
+    eventually("the other guest keeps syncing", || {
+        other.text() == host.doc.text()
+    })
+    .await;
+    eventually("the dropped guest reconnects and catches up", || {
         doc.text() == host.doc.text()
     })
     .await;
     assert!(doc.text().starts_with("after drop shared"));
+    other.insert(0, "other ", Marks::default()).unwrap();
+    eventually("edits flow through the recovered link", || {
+        doc.text().starts_with("other after drop shared")
+    })
+    .await;
     guest.close(false).await;
+    other_guest.close(false).await;
     host.handle.close(false).await;
 }
 
@@ -234,6 +272,13 @@ async fn reset_link_while_pending() {
         return;
     };
     let mut host = host(&server).await;
+    let (kept, kept_guest) = join(&server, &host.link, TestOptions::default())
+        .await
+        .unwrap();
+    eventually("the admitted guest syncs", || {
+        kept.text() == host.doc.text()
+    })
+    .await;
     host.handle.set_join_mode(JoinMode::Approval).await.unwrap();
     let old = host.link.clone();
     let url = server.url.clone();
@@ -277,6 +322,14 @@ async fn reset_link_while_pending() {
     host.handle.set_join_mode(JoinMode::Auto).await.unwrap();
     let (doc, guest) = join(&server, &fresh, TestOptions::default()).await.unwrap();
     eventually("the new link admits", || doc.text() == host.doc.text()).await;
+    host.doc
+        .insert(0, "after reset ", Marks::default())
+        .unwrap();
+    eventually("the guest admitted before the reset stays", || {
+        kept.text() == host.doc.text() && doc.text() == host.doc.text()
+    })
+    .await;
+    kept_guest.close(false).await;
     guest.close(false).await;
     host.handle.close(false).await;
 }

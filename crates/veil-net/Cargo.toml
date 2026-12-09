@@ -28,5 +28,5 @@ veil-doc = { version = "0.1.0", path = "../veil-doc" }
 testing = []
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 veil-net = { path = ".", features = ["testing"] }

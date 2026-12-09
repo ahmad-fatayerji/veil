@@ -295,7 +295,9 @@ jobs:
         with:
           shared-key: linux-signaling-v1
           save-if: ${{ github.event_name != 'pull_request' }}
-          workspaces: target/server-source -> target
+          workspaces: |
+            target/server-source -> target
+            . -> target
       - uses: actions/setup-node@v7
         with:
           node-version: 22
