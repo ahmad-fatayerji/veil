@@ -1,9 +1,11 @@
 //! Native Veil sharing protocol formats and compatibility checks.
 
+mod cipher;
 mod compat;
 mod encoding;
 mod server_invite;
 
+pub use cipher::{invitation_keys, InvitationKeys, Role, SignalCipher, SignalEnvelope};
 pub use compat::{
     client_compatibility, compatibility_warning, require_server_compatibility, ClientCompatibility,
     PEER_PROTOCOLS, SERVER_PROTOCOLS,
