@@ -1,0 +1,17 @@
+[package]
+name = "veil-doc"
+version = "0.1.0"
+edition = "2021"
+description = "GUI-free collaborative rich-text document model for Veil, built on Loro"
+
+[dependencies]
+loro = "=1.20.0"
+rustc-hash = "2"
+imbl = "7"
+ropey = { version = "1", default-features = false }
+thiserror = "2"
+similar = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+proptest = "1"

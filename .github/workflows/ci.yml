@@ -178,6 +178,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked --timings -- -D warnings
       - run: cargo test --workspace --locked --timings
+      - name: Check document editing performance
+        run: cargo test -p veil-doc --release --locked --test perf -- --ignored --nocapture --test-threads=1
       - uses: actions/upload-artifact@v7
         if: always()
         with:
