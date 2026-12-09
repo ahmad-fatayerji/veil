@@ -3,7 +3,7 @@ use veil_doc::{Block, BlockAttrs, BlockKind, VeilDoc};
 #[test]
 fn new_doc_is_one_empty_paragraph() {
     let d = VeilDoc::new();
-    assert_eq!(d.text(), "\n");
+    assert_eq!(d.text(), "");
     assert_eq!(
         d.snapshot(),
         vec![Block {

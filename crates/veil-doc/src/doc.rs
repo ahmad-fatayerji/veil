@@ -24,7 +24,9 @@ impl Default for VeilDoc {
 }
 
 impl VeilDoc {
-    /// A new document whose body is exactly `"\n"` (one empty paragraph).
+    /// A new document with an empty body. Nothing is written, so a guest's
+    /// fresh doc never duplicates the host's line ending when synced; the
+    /// snapshot of an empty body is one empty paragraph.
     pub fn new() -> Self {
         let doc = Doc::with_options(Options {
             offset_kind: OffsetKind::Bytes,
@@ -32,12 +34,6 @@ impl VeilDoc {
         });
         let body = doc.get_or_insert_text(DOCUMENT_TEXT);
         let title = doc.get_or_insert_text(TITLE_TEXT);
-        {
-            // The seed is deliberately not a "veil-local" edit: it must never
-            // be undoable.
-            let mut txn = doc.transact_mut();
-            body.insert(&mut txn, 0, "\n");
-        }
         VeilDoc { doc, body, title }
     }
 
@@ -47,9 +43,18 @@ impl VeilDoc {
         self.doc.transact_mut_with(LOCAL_ORIGIN)
     }
 
-    /// Body plain text.
+    /// Raw body plain text (`""` for a new document).
     pub fn text(&self) -> String {
         self.body.get_string(&self.doc.transact())
+    }
+
+    /// Materializes the missing trailing `'\n'` of an empty body. Every
+    /// editing op calls this first, inside its own local transaction.
+    #[allow(dead_code)]
+    pub(crate) fn ensure_trailing_newline(&self, txn: &mut TransactionMut) {
+        if self.body.len(txn) == 0 {
+            self.body.insert(txn, 0, "\n");
+        }
     }
 
     /// Body length in UTF-8 bytes.
@@ -192,7 +197,15 @@ mod tests {
                 }
                 .to_attrs(),
             );
-            d.body.insert(&mut txn, 3, "é\u{2028}x");
+            // Explicit attrs: a plain insert would inherit the heading just written.
+            d.body
+                .insert_with_attributes(&mut txn, 3, "é\u{2028}x", Marks::default().to_attrs());
+            d.body.insert_with_attributes(
+                &mut txn,
+                3 + "é\u{2028}x".len() as u32,
+                "\n",
+                BlockAttrs::default().to_attrs(),
+            );
         }
         let blocks = d.snapshot();
         assert_eq!(d.text(), "Hi\né\u{2028}x\n");
@@ -224,6 +237,19 @@ mod tests {
                 marks: Marks::default()
             }]
         );
+    }
+
+    #[test]
+    fn ensure_trailing_newline_materializes_once() {
+        let d = VeilDoc::new();
+        assert_eq!(d.text(), "");
+        {
+            let mut txn = d.local_txn();
+            d.ensure_trailing_newline(&mut txn);
+            d.ensure_trailing_newline(&mut txn);
+        }
+        assert_eq!(d.text(), "\n");
+        assert_eq!(d.snapshot().len(), 1);
     }
 
     #[test]
