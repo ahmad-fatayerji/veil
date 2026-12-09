@@ -1069,6 +1069,62 @@ fn deep_nesting_clamps_to_the_deepest_indent() {
 }
 
 #[test]
+fn reference_definitions_keep_their_place_and_container() {
+    let p = |q: bool, i: u8| attrs(BlockKind::Paragraph, i, q);
+    let s = |t: &str| t.to_owned();
+    assert_eq!(
+        lines_of(&loaded("[d]: /1\n[d]: /2\npara\n")),
+        vec![
+            (s("[d]: /1"), p(false, 0)),
+            (s("[d]: /2"), p(false, 0)),
+            (s("para"), p(false, 0))
+        ]
+    );
+    // Duplicate labels inside containers are kept too.
+    assert_eq!(
+        lines_of(&loaded("> [d]: /1\n> [d]: /2\n>\n> para\n")),
+        vec![
+            (s("[d]: /1"), p(true, 0)),
+            (s("[d]: /2"), p(true, 0)),
+            (s("para"), p(true, 0))
+        ]
+    );
+    assert_eq!(
+        lines_of(&loaded("- [f]: /1\n  [f]: /2\n- b\n")),
+        vec![
+            (String::new(), attrs(BlockKind::Bullet, 0, false)),
+            (s("[f]: /1"), p(false, 1)),
+            (s("[f]: /2"), p(false, 1)),
+            (s("b"), attrs(BlockKind::Bullet, 0, false)),
+        ]
+    );
+    // A definition before a leading H1 keeps it from being the title.
+    let d = loaded("[d]: /1\n\n# T\n");
+    assert_eq!(d.title(), "");
+    assert_eq!(
+        lines_of(&d),
+        vec![
+            (s("[d]: /1"), p(false, 0)),
+            (s("T"), attrs(BlockKind::Heading(1), 0, false))
+        ]
+    );
+    // Container syntax alone adds nothing.
+    assert_eq!(
+        lines_of(&loaded("> a\n>\n> > b\n\n-\n1.\n- [ ]\n")),
+        vec![
+            (s("a"), p(true, 0)),
+            (s("b"), p(true, 0)),
+            (String::new(), attrs(BlockKind::Bullet, 0, false)),
+            (String::new(), attrs(BlockKind::Ordered, 0, false)),
+            (
+                String::new(),
+                attrs(BlockKind::Task { checked: false }, 0, false)
+            ),
+        ]
+    );
+}
+
+#[test]
 fn code_spans_left_touching_by_a_dropped_mark_are_one_span() {
     // Strike cannot be written around the first code span here and is
     // dropped; the two code spans then share their marks and must not be

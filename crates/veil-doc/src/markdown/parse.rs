@@ -21,28 +21,15 @@ pub(crate) fn parse_blocks(source: &str) -> (Option<String>, Vec<Block>) {
     let source = source.strip_prefix('\u{FEFF}').unwrap_or(source);
     let source = source.replace("\r\n", "\n").replace('\r', "\n");
     let mut p = Parse::new(&source);
-    let mut iter = Parser::new_ext(
+    let iter = Parser::new_ext(
         &source,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
     )
     .into_offset_iter();
-    for (event, range) in iter.by_ref() {
+    for (event, range) in iter {
         p.event(event, range);
     }
-    p.top_gap(source.len());
-    // Reference definitions produce no events. Those at the top level were
-    // recovered from the gaps between blocks (duplicates included); the
-    // ones inside a container are only known through the parser's map,
-    // which keeps the first of duplicate labels.
-    let nested: Vec<Range<usize>> = iter
-        .reference_definitions()
-        .iter()
-        .map(|(_, def)| def.span.clone())
-        .filter(|span| p.top_ranges.iter().any(|r| r.contains(&span.start)))
-        .collect();
-    for span in nested {
-        p.insert_definition(span);
-    }
+    p.uncovered_lines();
     (p.title, p.out.into_iter().map(|(_, b)| b).collect())
 }
 
@@ -91,11 +78,8 @@ struct Parse<'s> {
     open: [u32; 3],
     /// Nesting depth of the tags being skipped (their source was emitted).
     skip: usize,
-    /// Nesting depth of all tags.
-    depth: usize,
-    /// End of the last top-level element.
-    top_end: usize,
-    top_ranges: Vec<Range<usize>>,
+    /// Source bytes some content event spans (containers excluded).
+    covered: Vec<bool>,
     quote_ranges: Vec<Range<usize>>,
     list_ranges: Vec<Range<usize>>,
 }
@@ -112,25 +96,21 @@ impl<'s> Parse<'s> {
             code: String::new(),
             open: [0; 3],
             skip: 0,
-            depth: 0,
-            top_end: 0,
-            top_ranges: Vec::new(),
+            covered: vec![false; src.len()],
             quote_ranges: Vec::new(),
             list_ranges: Vec::new(),
         }
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
-        let top_level = self.depth == 0;
-        match &event {
-            Event::Start(_) => self.depth += 1,
-            Event::End(_) => self.depth = self.depth.saturating_sub(1),
-            _ => {}
-        }
-        if top_level && !matches!(event, Event::End(_)) {
-            self.top_gap(range.start);
-            self.top_end = self.top_end.max(range.end);
-            self.top_ranges.push(range.clone());
+        let container = matches!(
+            event,
+            Event::Start(Tag::List(_) | Tag::Item | Tag::BlockQuote(_)) | Event::End(_)
+        );
+        if !container {
+            if let Some(bytes) = self.covered.get_mut(range.clone()) {
+                bytes.fill(true);
+            }
         }
         if self.skip > 0 {
             match event {
@@ -197,11 +177,13 @@ impl<'s> Parse<'s> {
                     HeadingLevel::H3 => 3,
                     _ => return self.raw_block(range),
                 };
-                if level == 1
-                    && self.stack.is_empty()
+                // Only the very first thing in the file: even a reference
+                // definition (which has no event) before it disqualifies it.
+                let leading = self.stack.is_empty()
                     && self.out.is_empty()
                     && self.title.is_none()
-                {
+                    && self.src[..range.start].trim().is_empty();
+                if level == 1 && leading {
                     self.mode = Mode::Title;
                     self.cur = Some(Cur {
                         attrs: BlockAttrs::default(),
@@ -453,58 +435,70 @@ impl<'s> Parse<'s> {
         ));
     }
 
-    /// Text between top-level elements, up to `to`, is only blank lines and
-    /// link reference definitions: each non-blank line becomes a paragraph.
-    fn top_gap(&mut self, to: usize) {
-        if to <= self.top_end {
-            return;
-        }
-        let from = self.top_end;
-        let mut pos = from;
-        for line in self.src[from..to].split_inclusive('\n') {
-            let text = line.trim();
-            if !text.is_empty() {
-                let mut spans = Vec::new();
-                push_span(&mut spans, text, Marks::default());
-                self.push(pos, BlockAttrs::default(), spans);
+    /// Source lines no content event spans hold only container syntax
+    /// (`>`, list markers), or Markdown the parser consumed without an
+    /// event: link reference definitions. What is left of such a line after
+    /// its container syntax becomes a paragraph, in place, with its
+    /// container's quote and depth.
+    fn uncovered_lines(&mut self) {
+        let src = self.src;
+        let mut line_start = 0;
+        for line in src.split_inclusive('\n') {
+            let range = line_start..line_start + line.len();
+            line_start = range.end;
+            if self.covered[range.clone()].iter().any(|&c| c) {
+                continue;
             }
-            pos += line.len();
+            let content = strip_container_syntax(line);
+            if content.is_empty() {
+                continue;
+            }
+            let at = range.start + (content.as_ptr() as usize - line.as_ptr() as usize);
+            let depth = self.list_ranges.iter().filter(|r| r.contains(&at)).count();
+            let attrs = BlockAttrs {
+                kind: BlockKind::Paragraph,
+                indent: depth.min(usize::from(MAX_INDENT)) as u8,
+                quote: self.quote_ranges.iter().any(|r| r.contains(&at)),
+            };
+            let mut spans = Vec::new();
+            push_span(&mut spans, content, Marks::default());
+            let block = Block {
+                attrs,
+                spans,
+                start: 0,
+                end: 0,
+            };
+            let index = self.out.partition_point(|(pos, _)| *pos <= at);
+            self.out.insert(index, (at, block));
         }
-        self.top_end = to;
     }
+}
 
-    /// A paragraph holding a reference definition found inside a container,
-    /// placed by source position with that container's quote and depth.
-    fn insert_definition(&mut self, span: Range<usize>) {
-        let Some(raw) = self.src.get(span.clone()) else {
-            return;
-        };
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return;
+/// `line` without leading blockquote and list item markers, and without
+/// surrounding whitespace.
+fn strip_container_syntax(mut line: &str) -> &str {
+    loop {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix('>') {
+            line = rest;
+            continue;
         }
-        let at = span.start;
-        let depth = self.list_ranges.iter().filter(|r| r.contains(&at)).count();
-        let attrs = BlockAttrs {
-            kind: BlockKind::Paragraph,
-            indent: depth.min(usize::from(MAX_INDENT)) as u8,
-            quote: self.quote_ranges.iter().any(|r| r.contains(&at)),
+        let marker = if t.starts_with(['-', '*', '+']) {
+            1
+        } else {
+            let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+            if (1..=9).contains(&digits) && t[digits..].starts_with(['.', ')']) {
+                digits + 1
+            } else {
+                0
+            }
         };
-        let mut spans = Vec::new();
-        push_span(&mut spans, raw, Marks::default());
-        let index = self.out.partition_point(|(pos, _)| *pos <= at);
-        self.out.insert(
-            index,
-            (
-                at,
-                Block {
-                    attrs,
-                    spans,
-                    start: 0,
-                    end: 0,
-                },
-            ),
-        );
+        let rest = &t[marker..];
+        if marker > 0 && (rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            line = rest;
+            continue;
+        }
+        return t.trim_end();
     }
 }
 
@@ -545,10 +539,11 @@ mod tests {
         /// Unmarked text; written with a space on each side so marked
         /// neighbours never touch it.
         Plain(String),
-        /// An alphanumeric word with non-empty marks. Adjacent differently
-        /// marked words are not generated: the writer deliberately drops
-        /// marks it cannot write unambiguously there (and R12).
-        Marked(String, Marks),
+        /// Adjacent alphanumeric words, each with non-empty marks. The
+        /// equality property uses single words: next to differently marked
+        /// words the writer deliberately drops marks it cannot write
+        /// unambiguously.
+        Marked(Vec<(String, Marks)>),
         Break,
     }
 
@@ -574,11 +569,45 @@ mod tests {
         }
     }
 
-    fn piece() -> impl Strategy<Value = Piece> {
+    /// Whether some mark has a gap inside a run of another mark that
+    /// covers it (`***a*b*c***`): the accepted writer limitation R12, where
+    /// delimiters may stay literal. Same check as the writer's own tests.
+    fn has_gap_inside_run(bits: &[u8]) -> bool {
+        let on = |k: usize, m: u8| bits[k] & (1 << m) != 0;
+        let n = bits.len();
+        (0..3u8).any(|m1| {
+            (0..3u8).any(|m2| {
+                m1 != m2
+                    && (0..n).any(|i| {
+                        (i + 1..n).any(|j| {
+                            (j + 1..n).any(|k| {
+                                (i..=k).all(|x| on(x, m1)) && on(i, m2) && !on(j, m2) && on(k, m2)
+                            })
+                        })
+                    })
+            })
+        })
+    }
+
+    /// Pieces; marked groups hold up to `group` words.
+    fn piece(group: usize) -> impl Strategy<Value = Piece> {
+        let words = prop::collection::vec((text_of(WORD, 1..4), 1u8..16), 1..=group).prop_map(
+            |mut words| {
+                let bits: Vec<u8> = words.iter().map(|w| w.1).collect();
+                if has_gap_inside_run(&bits) {
+                    words.truncate(1);
+                }
+                Piece::Marked(
+                    words
+                        .into_iter()
+                        .map(|(w, bits)| (w, marks_of(bits)))
+                        .collect(),
+                )
+            },
+        );
         prop_oneof![
             3 => text_of(PLAIN, 0..6).prop_map(Piece::Plain),
-            3 => (text_of(WORD, 1..4), 1u8..16)
-                .prop_map(|(word, bits)| Piece::Marked(word, marks_of(bits))),
+            3 => words,
             1 => Just(Piece::Break),
         ]
     }
@@ -591,17 +620,19 @@ mod tests {
         for (i, p) in pieces.iter().enumerate() {
             match p {
                 Piece::Plain(t) => push_span(&mut spans, &format!(" {t} "), Marks::default()),
-                Piece::Marked(word, marks) => {
+                Piece::Marked(words) => {
                     if i > 0 {
                         push_span(&mut spans, " ", Marks::default());
                     }
-                    // Code may hold any text; give it a backtick to fence.
-                    let word = if marks.code {
-                        format!("{word}`x")
-                    } else {
-                        word.clone()
-                    };
-                    push_span(&mut spans, &word, *marks);
+                    for (word, marks) in words {
+                        // Code may hold any text; give it a backtick to fence.
+                        let word = if marks.code {
+                            format!("{word}`x")
+                        } else {
+                            word.clone()
+                        };
+                        push_span(&mut spans, &word, *marks);
+                    }
                 }
                 Piece::Break if breaks => {
                     trim_end(&mut spans);
@@ -647,12 +678,12 @@ mod tests {
         code: String,
     }
 
-    fn spec() -> impl Strategy<Value = Spec> {
+    fn spec(group: usize) -> impl Strategy<Value = Spec> {
         (
             0u8..10,
             0u8..4,
             prop::bool::weighted(0.25),
-            prop::collection::vec(piece(), 0..5),
+            prop::collection::vec(piece(group), 0..5),
             text_of(CODE, 0..5),
         )
             .prop_map(|(kind, indent, quote, pieces, code)| Spec {
@@ -662,6 +693,15 @@ mod tests {
                 pieces,
                 code,
             })
+    }
+
+    /// Each character of a block with its marks.
+    fn chars(block: &Block) -> Vec<(char, Marks)> {
+        block
+            .spans
+            .iter()
+            .flat_map(|s| s.text.chars().map(move |c| (c, s.marks)))
+            .collect()
     }
 
     fn plain(text: &str) -> Vec<Span> {
@@ -750,7 +790,7 @@ mod tests {
         #[test]
         fn written_blocks_read_back_equal(
             title in text_of(PLAIN, 0..8),
-            specs in prop::collection::vec(spec(), 0..8),
+            specs in prop::collection::vec(spec(1), 0..8),
         ) {
             let title = title.replace('\t', " ").trim().to_owned();
             let blocks = blocks_of(&title, &specs);
@@ -759,6 +799,35 @@ mod tests {
             let expected_title = (!title.is_empty()).then_some(title);
             prop_assert_eq!(read_title, expected_title, "{:?}", md);
             prop_assert_eq!(read, blocks, "{:?}", md);
+        }
+
+        /// With differently marked words touching, the writer may drop a
+        /// mark (never add one) but keeps all text and block structure.
+        #[test]
+        fn adjacent_marks_only_shrink(
+            title in text_of(PLAIN, 0..8),
+            specs in prop::collection::vec(spec(4), 0..8),
+        ) {
+            let title = title.replace('\t', " ").trim().to_owned();
+            let blocks = blocks_of(&title, &specs);
+            let md = write_blocks(&title, &blocks);
+            let (read_title, read) = parse_blocks(&md);
+            let expected_title = (!title.is_empty()).then_some(title);
+            prop_assert_eq!(read_title, expected_title, "{:?}", md);
+            prop_assert_eq!(read.len(), blocks.len(), "{:?}", md);
+            for (r, w) in read.iter().zip(&blocks) {
+                prop_assert_eq!(&r.attrs, &w.attrs, "{:?}", md);
+                let (rc, wc) = (chars(r), chars(w));
+                let text = |c: &[(char, Marks)]| c.iter().map(|x| x.0).collect::<String>();
+                prop_assert_eq!(text(&rc), text(&wc), "{:?}", md);
+                for ((c, rm), (_, wm)) in rc.iter().zip(&wc) {
+                    let subset = (!rm.bold || wm.bold)
+                        && (!rm.italic || wm.italic)
+                        && (!rm.strike || wm.strike)
+                        && (!rm.code || wm.code);
+                    prop_assert!(subset, "{:?}: {:?} read as {:?} in {:?}", c, wm, rm, md);
+                }
+            }
         }
     }
 }
