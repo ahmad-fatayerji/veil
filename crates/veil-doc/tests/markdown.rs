@@ -624,3 +624,446 @@ fn pipes_in_text_never_form_a_table() {
     assert_eq!(shape(&out), "[P]x<br>| a | b |<br>|---|---|[/]");
     assert_eq!(md(vec![line("a | b")]), "a \\| b\n");
 }
+
+// ---- Loading ----
+
+use veil_doc::{load_markdown, suggested_filename, Block, BlockAttrs, Span};
+
+fn loaded(source: &str) -> VeilDoc {
+    let d = VeilDoc::new();
+    load_markdown(&d, source, "");
+    d
+}
+
+/// `(text, attrs)` of every block.
+fn lines_of(d: &VeilDoc) -> Vec<(String, BlockAttrs)> {
+    d.snapshot()
+        .into_iter()
+        .map(|b: Block| {
+            let text: String = b.spans.iter().map(|s| s.text.as_str()).collect();
+            (text, b.attrs)
+        })
+        .collect()
+}
+
+fn attrs(kind: BlockKind, indent: u8, quote: bool) -> BlockAttrs {
+    BlockAttrs {
+        kind,
+        indent,
+        quote,
+    }
+}
+
+const ROUND_TRIP_SOURCE: &str = "# Réunion 日本語\n\n## Agenda\n\n**Bold** and *italic*, ~~strike~~, `inline`.\n\n- Item\n  - Nested\n\n1. First\n2. Second\n\n- [x] Done\n  - [ ] Follow up\n\n> Quoted\n\n```ts\nconst value = \"<example>\";\n```\n\n---\n\n### End\n";
+
+#[test]
+fn round_trips_supported_formatting() {
+    let first = loaded(ROUND_TRIP_SOURCE);
+    assert_eq!(first.title(), "Réunion 日本語");
+    let saved = save_markdown(&first);
+    assert!(saved.contains("- [x]"), "{saved:?}");
+    assert!(saved.contains("const value = \"<example>\";"), "{saved:?}");
+    let second = loaded(&saved);
+    assert_eq!(second.fingerprint(), first.fingerprint());
+    // The source is already in the writer's canonical form.
+    assert_eq!(saved, ROUND_TRIP_SOURCE);
+}
+
+#[test]
+fn keeps_unsupported_constructs_visible() {
+    let d = loaded("# Title\n\n[Link](https://example.com) ![Image](https://example.com/a.png)\n\nText <script>alert(\"kept\")</script> end\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n[ref]: https://example.com\n\n#### Deeper heading\n");
+    let text = d.text();
+    for value in [
+        "https://example.com",
+        "a.png",
+        "script",
+        "alert",
+        "| A | B |",
+        "[ref]:",
+        "#### Deeper heading",
+    ] {
+        assert!(text.contains(value), "{value:?} missing from {text:?}");
+    }
+    assert_eq!(d.title(), "Title");
+}
+
+#[test]
+fn bom_crlf_and_filename_title() {
+    let d = VeilDoc::new();
+    load_markdown(
+        &d,
+        "\u{FEFF}## Notes\r\n\r\nHello\r\n",
+        "C:\\My notes\\Plan.md",
+    );
+    assert_eq!(d.title(), "Plan");
+    let saved = save_markdown(&d);
+    assert!(saved.contains("## Notes"), "{saved:?}");
+    assert_eq!(saved, "# Plan\n\n## Notes\n\nHello\n");
+}
+
+#[test]
+fn filename_stem_rules() {
+    for (name, title) in [
+        ("notes.MD", "notes"),
+        ("dir/sub/a.b.md", "a.b"),
+        ("plain", "plain"),
+        ("日本.md", "日本"),
+        ("é", "é"),
+        ("x.markdown", "x.markdown"),
+        ("", ""),
+    ] {
+        let d = VeilDoc::new();
+        load_markdown(&d, "text\n", name);
+        assert_eq!(d.title(), title, "{name:?}");
+    }
+}
+
+#[test]
+fn empty_source_equals_fresh_doc() {
+    assert_eq!(loaded("").fingerprint(), VeilDoc::new().fingerprint());
+    assert_eq!(
+        loaded("\u{FEFF}\r\n\n").fingerprint(),
+        VeilDoc::new().fingerprint()
+    );
+    // A body holding only its line ending is an empty document too.
+    let d = VeilDoc::new();
+    d.insert(0, "x", Marks::default()).unwrap();
+    d.delete(0..1).unwrap();
+    assert_eq!(d.text(), "\n");
+    assert_eq!(d.fingerprint(), VeilDoc::new().fingerprint());
+    assert_ne!(loaded("a\n").fingerprint(), VeilDoc::new().fingerprint());
+}
+
+#[test]
+fn escaped_title_round_trips() {
+    let d = VeilDoc::new();
+    d.set_title("A *literal* [title]");
+    let reopened = loaded(&save_markdown(&d));
+    assert_eq!(reopened.title(), "A *literal* [title]");
+}
+
+#[test]
+fn flattens_code_block_in_list_without_losing_text() {
+    let d = loaded("- item\n\n  ```\n  code\n  ```\n");
+    assert_eq!(
+        lines_of(&d),
+        vec![
+            ("item".to_owned(), attrs(BlockKind::Bullet, 0, false)),
+            (
+                "code".to_owned(),
+                attrs(
+                    BlockKind::CodeBlock {
+                        language: String::new()
+                    },
+                    1,
+                    false
+                )
+            ),
+        ]
+    );
+}
+
+#[test]
+fn heading_in_quote_flattened() {
+    let d = loaded("> ## Hi\n");
+    assert_eq!(
+        lines_of(&d),
+        vec![("Hi".to_owned(), attrs(BlockKind::Heading(2), 0, true))]
+    );
+}
+
+#[test]
+fn suggested_filenames() {
+    assert_eq!(suggested_filename("CON"), "_CON.md");
+    assert_eq!(suggested_filename("A/B: C?"), "A-B- C-.md");
+    assert_eq!(suggested_filename(""), "Untitled.md");
+    assert_eq!(suggested_filename("lpt1.txt"), "_lpt1.txt.md");
+    assert_eq!(suggested_filename("console"), "console.md");
+    assert_eq!(suggested_filename("com0"), "com0.md");
+    assert_eq!(suggested_filename("a\tb\u{1}"), "a-b-.md");
+    assert_eq!(suggested_filename("  x. . "), "x.md");
+    assert_eq!(suggested_filename("..."), "Untitled.md");
+    assert_eq!(
+        suggested_filename(&"é".repeat(150)),
+        format!("{}.md", "é".repeat(100))
+    );
+}
+
+#[test]
+fn loose_bullet_then_task_list_rereads_as_two_items() {
+    let d = build(
+        "",
+        vec![
+            bullet("a"),
+            line("b").kind(BlockKind::Task { checked: true }),
+        ],
+    );
+    let out = save_markdown(&d);
+    assert_eq!(out, "- a\n\n- [x] b\n");
+    let r = loaded(&out);
+    assert_eq!(
+        lines_of(&r),
+        vec![
+            ("a".to_owned(), attrs(BlockKind::Bullet, 0, false)),
+            (
+                "b".to_owned(),
+                attrs(BlockKind::Task { checked: true }, 0, false)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn loading_is_not_undoable() {
+    let d = loaded("# T\n\nHello\n");
+    assert!(!d.undo());
+    assert_eq!(d.text(), "Hello\n");
+    assert_eq!(d.title(), "T");
+    // An edit right after loading undoes back to the loaded text, not to
+    // an empty document.
+    d.insert(5, "!", Marks::default()).unwrap();
+    assert!(d.undo());
+    assert_eq!(d.text(), "Hello\n");
+    assert_eq!(d.title(), "T");
+    assert!(!d.undo());
+}
+
+#[test]
+fn loading_into_a_used_doc_writes_nothing() {
+    let d = VeilDoc::new();
+    d.insert(0, "kept", Marks::default()).unwrap();
+    load_markdown(&d, "# New\n\nother\n", "");
+    assert_eq!(d.text(), "kept\n");
+    assert_eq!(d.title(), "");
+
+    let d = VeilDoc::new();
+    d.set_title("Mine");
+    load_markdown(&d, "other\n", "x.md");
+    assert_eq!(d.text(), "");
+    assert_eq!(d.title(), "Mine");
+}
+
+#[test]
+fn loaded_text_carries_exact_marks() {
+    let d = loaded("**a**b *c* `d` ~~e~~\n\n## h\n\nplain\n");
+    let blocks = d.snapshot();
+    assert_eq!(
+        blocks[0].spans,
+        vec![
+            Span {
+                text: "a".into(),
+                marks: mk(true, false, false, false)
+            },
+            Span {
+                text: "b ".into(),
+                marks: Marks::default()
+            },
+            Span {
+                text: "c".into(),
+                marks: mk(false, true, false, false)
+            },
+            Span {
+                text: " ".into(),
+                marks: Marks::default()
+            },
+            Span {
+                text: "d".into(),
+                marks: mk(false, false, false, true)
+            },
+            Span {
+                text: " ".into(),
+                marks: Marks::default()
+            },
+            Span {
+                text: "e".into(),
+                marks: mk(false, false, true, false)
+            },
+        ]
+    );
+    // Heading attributes stay on their own line.
+    assert_eq!(blocks[1].attrs, attrs(BlockKind::Heading(2), 0, false));
+    assert_eq!(blocks[2].attrs, BlockAttrs::default());
+    assert_eq!(blocks[2].spans[0].marks, Marks::default());
+}
+
+#[test]
+fn nested_lists_quotes_and_breaks() {
+    let d = loaded("- a\n  1. b\n     - [ ] c\n- d  \n  e\n\n> x\n> > y\n>\n> - z\n\nsoft\nwrap\n");
+    assert_eq!(
+        lines_of(&d),
+        vec![
+            ("a".to_owned(), attrs(BlockKind::Bullet, 0, false)),
+            ("b".to_owned(), attrs(BlockKind::Ordered, 1, false)),
+            (
+                "c".to_owned(),
+                attrs(BlockKind::Task { checked: false }, 2, false)
+            ),
+            ("d\u{2028}e".to_owned(), attrs(BlockKind::Bullet, 0, false)),
+            ("x".to_owned(), attrs(BlockKind::Paragraph, 0, true)),
+            ("y".to_owned(), attrs(BlockKind::Paragraph, 0, true)),
+            ("z".to_owned(), attrs(BlockKind::Bullet, 0, true)),
+            ("soft wrap".to_owned(), BlockAttrs::default()),
+        ]
+    );
+}
+
+#[test]
+fn list_items_with_other_content_flatten() {
+    let code = |l: &str| BlockKind::CodeBlock {
+        language: l.to_owned(),
+    };
+    let d = loaded("- first\n\n  second\n\n  > quoted\n- ```rs\n  x\n  y\n  ```\n-\n- ## h\n");
+    assert_eq!(
+        lines_of(&d),
+        vec![
+            ("first".to_owned(), attrs(BlockKind::Bullet, 0, false)),
+            ("second".to_owned(), attrs(BlockKind::Paragraph, 1, false)),
+            ("quoted".to_owned(), attrs(BlockKind::Paragraph, 1, true)),
+            // An item whose content is not a paragraph keeps an empty line
+            // of its own, so the item is not lost.
+            (String::new(), attrs(BlockKind::Bullet, 0, false)),
+            ("x".to_owned(), attrs(code("rs"), 1, false)),
+            ("y".to_owned(), attrs(code("rs"), 1, false)),
+            (String::new(), attrs(BlockKind::Bullet, 0, false)),
+            (String::new(), attrs(BlockKind::Bullet, 0, false)),
+            ("h".to_owned(), attrs(BlockKind::Heading(2), 1, false)),
+        ]
+    );
+}
+
+#[test]
+fn code_rules_and_empty_fences() {
+    let d = loaded("```\n```\n\n---\n\n    indented\n\n~~~py extra\na\n\nb\n~~~\n");
+    let code = |l: &str| BlockKind::CodeBlock {
+        language: l.to_owned(),
+    };
+    assert_eq!(
+        lines_of(&d),
+        vec![
+            (String::new(), attrs(code(""), 0, false)),
+            (String::new(), attrs(BlockKind::Rule, 0, false)),
+            ("indented".to_owned(), attrs(code(""), 0, false)),
+            ("a".to_owned(), attrs(code("py"), 0, false)),
+            (String::new(), attrs(code("py"), 0, false)),
+            ("b".to_owned(), attrs(code("py"), 0, false)),
+        ]
+    );
+}
+
+#[test]
+fn only_a_leading_top_level_h1_is_the_title() {
+    let d = loaded("para\n\n# Late\n");
+    assert_eq!(d.title(), "");
+    assert_eq!(
+        lines_of(&d)[1],
+        ("Late".to_owned(), attrs(BlockKind::Heading(1), 0, false))
+    );
+
+    let d = loaded("> # Quoted\n");
+    assert_eq!(d.title(), "");
+
+    let d = loaded("# **Bold** `code` [l](u) \\*x\\*\n\nbody\n");
+    assert_eq!(d.title(), "Bold code [l](u) *x*");
+    assert_eq!(d.text(), "body\n");
+
+    let d = loaded("Setext\n======\n");
+    assert_eq!(d.title(), "Setext");
+    assert_eq!(d.text(), "");
+}
+
+#[test]
+fn every_character_of_unsupported_markdown_stays_visible() {
+    let d = loaded(concat!(
+        "<div>\n<b>html</b>\n</div>\n\n",
+        "- [ref1]: /one\n\n",
+        "> [ref2]: /two \"title\"\n\n",
+        "[dup]: /first\n[dup]: /second\n\n",
+        "> | q | r |\n> |---|---|\n\n",
+        "- ##### five\n\n",
+        "text with <span\nclass=\"x\">inline</span> html\n\n",
+        "[multi\nline](/u)\n",
+    ));
+    let text = d.text();
+    for value in [
+        "<div>",
+        "<b>html</b>",
+        "</div>",
+        "[ref1]: /one",
+        "[ref2]: /two \"title\"",
+        "[dup]: /first",
+        "[dup]: /second",
+        "| q | r |",
+        "##### five",
+        "<span",
+        "class=\"x\">",
+        "inline",
+        "</span>",
+        "[multi",
+        "line](/u)",
+    ] {
+        assert!(text.contains(value), "{value:?} missing from {text:?}");
+    }
+    // Recovered definitions keep their place and container.
+    let lines = lines_of(&d);
+    assert!(lines
+        .iter()
+        .any(|(t, a)| t == "[ref2]: /two \"title\"" && a.quote));
+}
+
+#[test]
+fn empty_nested_item_below_text_rereads_as_an_item() {
+    // Right below the parent's text, `-` would be a setext underline and
+    // `1.` more paragraph text.
+    for (child, written) in [(bullet(""), "- a\n\n  -\n"), (ordered(""), "- a\n\n  1.\n")] {
+        let kind = child.kind.clone();
+        let out = md(vec![bullet("a"), child.indent(1)]);
+        assert_eq!(out, written);
+        assert_eq!(
+            lines_of(&loaded(&out)),
+            vec![
+                ("a".to_owned(), attrs(BlockKind::Bullet, 0, false)),
+                (String::new(), attrs(kind, 1, false)),
+            ]
+        );
+    }
+    // Other empty items need no blank line.
+    assert_eq!(
+        md(vec![
+            bullet(""),
+            bullet("").indent(1),
+            line("").kind(BlockKind::Task { checked: false }).indent(2),
+            bullet("b"),
+            bullet(""),
+        ]),
+        "-\n  -\n    - [ ] \n- b\n-\n"
+    );
+}
+
+#[test]
+fn pipes_in_text_never_reread_as_a_table() {
+    for text in [
+        "|a|\u{2028}|-|",
+        "x\u{2028}| a | b |\u{2028}|---|---|",
+        "a | b\u{2028}:-: | -",
+    ] {
+        let d = build("", vec![line(text)]);
+        let out = save_markdown(&d);
+        let r = loaded(&out);
+        assert_eq!(r.fingerprint(), d.fingerprint(), "{out:?}");
+    }
+    assert_eq!(md(vec![line("a | b")]), "a \\| b\n");
+}
+
+#[test]
+fn deep_nesting_clamps_to_the_deepest_indent() {
+    let mut source = String::new();
+    for depth in 0..11 {
+        source.push_str(&format!("{}- l{depth}\n", "  ".repeat(depth)));
+    }
+    let indents: Vec<u8> = loaded(&source)
+        .snapshot()
+        .iter()
+        .map(|b| b.attrs.indent)
+        .collect();
+    assert_eq!(indents, vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8]);
+}

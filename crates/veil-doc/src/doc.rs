@@ -30,6 +30,9 @@ const REMOTE_ORIGIN: &str = "veil-remote";
 /// empty body. Untracked, so undoing the first edit never removes the line
 /// ending that a collaborator may have typed in front of.
 const MATERIALIZE_ORIGIN: &str = "veil-materialize";
+/// Origin of the transaction that loads a file into a fresh document.
+/// Untracked, so loading is never an undo step.
+const LOAD_ORIGIN: &str = "veil-load";
 /// Local edits closer together than this form one undo step.
 const CAPTURE_TIMEOUT_MILLIS: u64 = 500;
 
@@ -210,6 +213,64 @@ impl VeilDoc {
     /// commits before the undo mutex is released.
     pub(crate) fn local_txn<'a>(&'a self, _lock: &'a UndoLock<'_>) -> TransactionMut<'a> {
         self.doc.transact_mut_with(LOCAL_ORIGIN)
+    }
+
+    /// Opens a write transaction tagged with the untracked load origin, under
+    /// `_lock` like [`Self::local_txn`]. Undo never captures it.
+    fn load_txn<'a>(&'a self, _lock: &'a UndoLock<'_>) -> TransactionMut<'a> {
+        self.doc.transact_mut_with(LOAD_ORIGIN)
+    }
+
+    /// Writes `title` and `blocks` into a fresh document in one transaction
+    /// that undo does not track. Every span and line ending carries its full
+    /// attribute map. `start`/`end` of the blocks are ignored. If the body or
+    /// the title already holds anything (checked inside the transaction),
+    /// nothing is written and `false` is returned; likewise for a body too
+    /// long for yrs offsets.
+    pub(crate) fn load_blocks(&self, title: &str, blocks: &[Block]) -> bool {
+        let total: usize = blocks
+            .iter()
+            .map(|b| 1 + b.spans.iter().map(|s| s.text.len()).sum::<usize>())
+            .sum();
+        if to_u32(total).is_err() {
+            return false;
+        }
+        let lock = self.lock();
+        let mut txn = self.load_txn(&lock);
+        if self.body.len(&txn) != 0 || self.title.len(&txn) != 0 {
+            return false;
+        }
+        // Fits: every offset is at most `total`.
+        let mut pos = 0u32;
+        for block in blocks {
+            for span in block.spans.iter().filter(|s| !s.text.is_empty()) {
+                self.body
+                    .insert_with_attributes(&mut txn, pos, &span.text, span.marks.to_attrs());
+                pos += span.text.len() as u32;
+            }
+            self.body
+                .insert_with_attributes(&mut txn, pos, "\n", block.attrs.to_attrs());
+            pos += 1;
+        }
+        if !title.is_empty() {
+            self.title.insert(&mut txn, 0, title);
+        }
+        true
+    }
+
+    /// A string that is equal for two documents exactly when their titles
+    /// and contents (block attributes, text and marks) are equal; CRDT
+    /// history and offsets are ignored. An empty body and a body holding only
+    /// its line ending are equal. Comparable only within one build.
+    pub fn fingerprint(&self) -> String {
+        let txn = self.doc.transact();
+        let title = self.title.get_string(&txn);
+        let content: Vec<(BlockAttrs, Vec<Span>)> = self
+            .blocks_in(&txn)
+            .into_iter()
+            .map(|b| (b.attrs, b.spans))
+            .collect();
+        format!("{:?}", (title, content))
     }
 
     /// Raw body plain text (`""` for a new document).
