@@ -121,7 +121,7 @@ impl SignalingSocket {
         self.send_value(value)
     }
 
-    fn send_value(&self, value: Value) -> Result<(), NetError> {
+    pub(crate) fn send_value(&self, value: Value) -> Result<(), NetError> {
         let text = value.to_string();
         if text.len() > MESSAGE_LIMIT {
             return Err("Signaling message exceeds the limit.".into());

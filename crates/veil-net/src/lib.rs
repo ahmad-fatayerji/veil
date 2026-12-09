@@ -5,6 +5,7 @@ mod awareness;
 mod error;
 mod link;
 mod server;
+mod session;
 mod settings;
 mod signaling;
 mod sync;
@@ -17,6 +18,10 @@ pub use link::{IceServer, Link, LinkState, PathKind, Phase};
 pub use server::{
     Credentials, Method, ServerClient, NO_PUBLIC_HOSTING, OFFICIAL_SERVER, PUBLIC_LIMIT,
     SERVER_FULL,
+};
+pub use session::{
+    Confirm, JoinMode, PendingGuest, ServerTransport, SessionEvent, SessionHandle, SessionStatus,
+    ShareConfig, SignalingTransport,
 };
 pub use settings::{
     load_settings, load_settings_from, save_settings, settings_dir, NetworkSettings,
