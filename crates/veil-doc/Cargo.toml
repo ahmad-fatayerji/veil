@@ -5,6 +5,9 @@ edition = "2021"
 description = "GUI-free collaborative rich-text document model for Veil, built on yrs"
 
 [dependencies]
-yrs = "=0.28.0"
+yrs = { version = "=0.28.0", features = ["sync"] }
 thiserror = "2"
 similar = "2"
+
+[dev-dependencies]
+proptest = "1"

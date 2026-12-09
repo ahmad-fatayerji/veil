@@ -7,7 +7,7 @@
 mod doc;
 mod model;
 
-pub use doc::VeilDoc;
+pub use doc::{UpdateSubscription, VeilDoc};
 pub use model::{
     Block, BlockAttrs, BlockKind, DocError, Mark, Marks, Span, DOCUMENT_TEXT, HARD_BREAK,
     TITLE_TEXT,

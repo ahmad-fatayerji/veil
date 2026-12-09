@@ -2,14 +2,19 @@
 
 use similar::{ChangeTag, TextDiff};
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 mod blocks;
 
 use yrs::types::text::Diff;
 use yrs::types::Attrs;
-use yrs::Any;
+use yrs::undo::{Options as UndoOptions, UndoManager};
+use yrs::updates::decoder::Decode;
+use yrs::updates::encoder::Encode;
 use yrs::{
-    Doc, GetString, OffsetKind, Options, Out, ReadTxn, Text, TextRef, Transact, TransactionMut,
+    Any, Doc, GetString, OffsetKind, Options, Origin, Out, ReadTxn, StateVector, Text, TextRef,
+    Transact, TransactionMut, Update,
 };
 
 use crate::model::{
@@ -19,11 +24,35 @@ use crate::model::{
 /// Origin tag for every local write, so an undo manager can track only the
 /// local user's edits.
 pub(crate) const LOCAL_ORIGIN: &str = "veil-local";
+/// Origin of updates received from peers; never captured by undo.
+const REMOTE_ORIGIN: &str = "veil-remote";
+/// Origin of the transaction that materializes the trailing `'\n'` of an
+/// empty body. Untracked, so undoing the first edit never removes the line
+/// ending that a collaborator may have typed in front of.
+const MATERIALIZE_ORIGIN: &str = "veil-materialize";
+/// Local edits closer together than this form one undo step.
+const CAPTURE_TIMEOUT_MILLIS: u64 = 500;
 
 pub struct VeilDoc {
     doc: Doc,
     body: TextRef,
     title: TextRef,
+    undo: Mutex<UndoManager<()>>,
+}
+
+/// Keeps an [`VeilDoc::observe_updates`] callback registered; dropping it
+/// unsubscribes.
+#[must_use = "dropping the subscription unsubscribes immediately"]
+pub struct UpdateSubscription {
+    doc: Doc,
+    key: Origin,
+}
+
+impl Drop for UpdateSubscription {
+    fn drop(&mut self) {
+        // Fails only while a transaction is open; nothing useful to do then.
+        let _ = self.doc.unobserve_update_v1(self.key.clone());
+    }
 }
 
 impl Default for VeilDoc {
@@ -37,13 +66,96 @@ impl VeilDoc {
     /// fresh doc never duplicates the host's line ending when synced; the
     /// snapshot of an empty body is one empty paragraph.
     pub fn new() -> Self {
-        let doc = Doc::with_options(Options {
+        Self::with_options(Options {
             offset_kind: OffsetKind::Bytes,
             ..Default::default()
-        });
+        })
+    }
+
+    fn with_options(options: Options) -> Self {
+        let doc = Doc::with_options(options);
         let body = doc.get_or_insert_text(DOCUMENT_TEXT);
         let title = doc.get_or_insert_text(TITLE_TEXT);
-        VeilDoc { doc, body, title }
+        let mut undo = UndoManager::with_options(UndoOptions {
+            capture_timeout_millis: CAPTURE_TIMEOUT_MILLIS,
+            tracked_origins: [Origin::from(LOCAL_ORIGIN)].into(),
+            ..UndoOptions::default()
+        });
+        undo.expand_scope(&doc, &body);
+        undo.expand_scope(&doc, &title);
+        VeilDoc {
+            doc,
+            body,
+            title,
+            undo: Mutex::new(undo),
+        }
+    }
+
+    fn undo_manager(&self) -> MutexGuard<'_, UndoManager<()>> {
+        self.undo
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Reverts the latest local undo step (edits by peers are never undone).
+    /// Returns whether anything changed.
+    pub fn undo(&self) -> bool {
+        self.undo_manager().undo_blocking()
+    }
+
+    /// Re-applies the latest undone step. Returns whether anything changed.
+    pub fn redo(&self) -> bool {
+        self.undo_manager().redo_blocking()
+    }
+
+    /// Ends the current undo step: the next local edit starts a new one even
+    /// within the capture timeout (e.g. at word boundaries).
+    pub fn stop_capturing(&self) {
+        self.undo_manager().reset();
+    }
+
+    /// The encoded (v1) state vector, to send to a peer.
+    pub fn state_vector(&self) -> Vec<u8> {
+        self.doc.transact().state_vector().encode_v1()
+    }
+
+    /// Everything this doc has that a peer with `remote_state_vector`
+    /// lacks, as a v1 update.
+    pub fn encode_diff(&self, remote_state_vector: &[u8]) -> Result<Vec<u8>, DocError> {
+        let sv = StateVector::decode_v1(remote_state_vector).map_err(|_| DocError::Update)?;
+        Ok(self.doc.transact().encode_diff_v1(&sv))
+    }
+
+    /// Applies a v1 update from a peer. It is tagged with a remote origin, so
+    /// it is never captured by undo.
+    pub fn apply_update(&self, update: &[u8]) -> Result<(), DocError> {
+        let update = Update::decode_v1(update).map_err(|_| DocError::Update)?;
+        self.doc
+            .transact_mut_with(REMOTE_ORIGIN)
+            .apply_update(update)
+            .map_err(|_| DocError::Update)
+    }
+
+    /// Calls `f` with the v1 update of every committed transaction, local or
+    /// remote, until the returned subscription is dropped.
+    pub fn observe_updates(&self, f: impl Fn(&[u8]) + Send + Sync + 'static) -> UpdateSubscription {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let key = Origin::from(format!(
+            "veil-updates-{}",
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        self.doc
+            .observe_update_v1(key.clone(), move |_, event| f(&event.update))
+            .expect("no transaction is open while subscribing");
+        UpdateSubscription {
+            doc: self.doc.clone(),
+            key,
+        }
+    }
+
+    /// The underlying yrs document (for awareness and sync framing).
+    pub fn yrs_doc(&self) -> &Doc {
+        &self.doc
     }
 
     /// Opens a write transaction tagged with the local origin. Every write
@@ -58,7 +170,7 @@ impl VeilDoc {
     }
 
     /// Materializes the missing trailing `'\n'` of an empty body. Every
-    /// editing op calls this first, inside its own local transaction.
+    /// editing op does this first, through [`Self::begin_edit`].
     pub(crate) fn ensure_trailing_newline(&self, txn: &mut TransactionMut) {
         if self.body.len(txn) == 0 {
             self.body.insert(txn, 0, "\n");
@@ -137,10 +249,7 @@ impl VeilDoc {
         if text.contains('\n') {
             return Err(DocError::Newline);
         }
-        let mut txn = self.local_txn();
-        let s = self.body.get_string(&txn);
-        check_offset(&s, at)?;
-        let s = self.materialize(&mut txn, s);
+        let (mut txn, s) = self.begin_edit(|s| check_offset(s, at))?;
         let at = at.min(edit_limit(&s));
         if text.is_empty() {
             return Ok(());
@@ -157,10 +266,7 @@ impl VeilDoc {
     /// first line touched, unless that line's content was entirely deleted, in
     /// which case it keeps the last line's attributes.
     pub fn delete(&self, range: Range<usize>) -> Result<(), DocError> {
-        let mut txn = self.local_txn();
-        let s = self.body.get_string(&txn);
-        check_range(&s, &range)?;
-        let s = self.materialize(&mut txn, s);
+        let (mut txn, s) = self.begin_edit(|s| check_range(s, &range))?;
         let end = range.end.min(edit_limit(&s));
         self.delete_joining(&mut txn, &s, range.start, end)
     }
@@ -202,10 +308,7 @@ impl VeilDoc {
     /// Toggles `mark` over `range`: on when any character lacks it, off when
     /// every one has it. Line breaks are skipped.
     pub fn toggle_mark(&self, range: Range<usize>, mark: Mark) -> Result<(), DocError> {
-        let mut txn = self.local_txn();
-        let s = self.body.get_string(&txn);
-        check_range(&s, &range)?;
-        let s = self.materialize(&mut txn, s);
+        let (mut txn, s) = self.begin_edit(|s| check_range(s, &range))?;
 
         let mut segments = Vec::new();
         let mut pos = range.start;
@@ -256,16 +359,25 @@ impl VeilDoc {
             .unwrap_or_default()
     }
 
-    /// Materializes the trailing `'\n'` of an empty body (see
-    /// [`Self::ensure_trailing_newline`]) and returns the body text as it
-    /// stands afterwards, given its text beforehand.
-    fn materialize(&self, txn: &mut TransactionMut, before: String) -> String {
+    /// Starts a local edit: validates the current body with `check`, then,
+    /// if the body is empty, materializes its trailing `'\n'` (see
+    /// [`Self::ensure_trailing_newline`]) in a separate transaction that undo
+    /// does not track, and finally opens the local transaction. Returns it
+    /// with the body text as it stands then. Nothing is written when `check`
+    /// fails.
+    pub(crate) fn begin_edit(
+        &self,
+        check: impl FnOnce(&str) -> Result<(), DocError>,
+    ) -> Result<(TransactionMut<'_>, String), DocError> {
+        let before = self.text();
+        check(&before)?;
         if before.is_empty() {
-            self.ensure_trailing_newline(txn);
-            "\n".to_owned()
-        } else {
-            before
+            let mut txn = self.doc.transact_mut_with(MATERIALIZE_ORIGIN);
+            self.ensure_trailing_newline(&mut txn);
         }
+        let txn = self.local_txn();
+        let s = self.body.get_string(&txn);
+        Ok((txn, s))
     }
 
     /// Attributes of the text chunk containing byte `pos`.

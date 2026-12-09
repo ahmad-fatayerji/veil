@@ -1,0 +1,368 @@
+//! Task 4: undo, sync helpers and convergence between peers.
+
+use proptest::prelude::*;
+use std::sync::{Arc, Mutex};
+use veil_doc::{BlockKind, Mark, Marks, VeilDoc};
+
+/// Sends everything `to` is missing from `from`.
+fn sync(from: &VeilDoc, to: &VeilDoc) {
+    let diff = from.encode_diff(&to.state_vector()).unwrap();
+    to.apply_update(&diff).unwrap();
+}
+
+fn sync_both(a: &VeilDoc, b: &VeilDoc) {
+    sync(a, b);
+    sync(b, a);
+}
+
+/// Every character of `text` other than line breaks, sorted.
+fn sorted_chars(text: &str) -> Vec<char> {
+    let mut chars: Vec<char> = text.chars().filter(|&c| c != '\n').collect();
+    chars.sort_unstable();
+    chars
+}
+
+#[test]
+fn undo_only_reverts_local_edits() {
+    let a = VeilDoc::new();
+    let b = VeilDoc::new();
+    a.insert(0, "mine", Marks::default()).unwrap();
+    a.stop_capturing();
+    sync(&a, &b);
+    b.insert(b.len(), " theirs", Marks::default()).unwrap();
+    sync(&b, &a);
+    assert_eq!(a.text(), "mine theirs\n");
+
+    assert!(a.undo());
+    assert_eq!(a.text(), " theirs\n");
+    assert!(a.redo());
+    assert_eq!(a.text(), "mine theirs\n");
+
+    // The collaborator's edit is never on A's undo stack.
+    assert!(a.undo());
+    assert!(!a.undo());
+    assert_eq!(a.text(), " theirs\n");
+}
+
+#[test]
+fn undo_and_redo_with_nothing_to_do_return_false() {
+    let d = VeilDoc::new();
+    assert!(!d.undo());
+    assert!(!d.redo());
+}
+
+#[test]
+fn stop_capturing_separates_undo_steps() {
+    let d = VeilDoc::new();
+    d.insert(0, "ab", Marks::default()).unwrap();
+    d.stop_capturing();
+    d.insert(2, "cd", Marks::default()).unwrap();
+    assert!(d.undo());
+    assert_eq!(d.text(), "ab\n");
+    assert!(d.undo());
+    assert_eq!(d.text(), "\n");
+}
+
+#[test]
+fn edits_within_the_capture_window_undo_together() {
+    let d = VeilDoc::new();
+    d.insert(0, "ab", Marks::default()).unwrap();
+    d.insert(2, "cd", Marks::default()).unwrap();
+    assert!(d.undo());
+    assert_eq!(d.text(), "\n");
+}
+
+#[test]
+fn title_edits_are_undoable() {
+    let d = VeilDoc::new();
+    d.set_title("Plan");
+    d.stop_capturing();
+    d.set_title("Plans");
+    assert!(d.undo());
+    assert_eq!(d.title(), "Plan");
+    assert!(d.redo());
+    assert_eq!(d.title(), "Plans");
+}
+
+#[test]
+fn applying_a_bad_update_is_an_error() {
+    let d = VeilDoc::new();
+    assert!(d.apply_update(&[0xff, 0xff, 0xff]).is_err());
+    assert!(d.encode_diff(&[0xff, 0xff, 0xff]).is_err());
+}
+
+#[test]
+fn observed_updates_replay_onto_a_peer() {
+    let a = VeilDoc::new();
+    let b = Arc::new(VeilDoc::new());
+    let seen = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let sink = seen.clone();
+    let sub = a.observe_updates(move |u| sink.lock().unwrap().push(u.to_vec()));
+
+    a.insert(0, "hé", Marks::default()).unwrap();
+    a.set_title("T");
+    // Remote updates are reported too.
+    let other = VeilDoc::new();
+    sync(&a, &other);
+    other.insert(other.len(), "!", Marks::default()).unwrap();
+    sync(&other, &a);
+
+    let updates = seen.lock().unwrap().clone();
+    assert!(updates.len() >= 3);
+    for u in &updates {
+        b.apply_update(u).unwrap();
+    }
+    assert_eq!(b.text(), a.text());
+    assert_eq!(b.title(), "T");
+
+    drop(sub);
+    let before = seen.lock().unwrap().len();
+    a.insert(0, "x", Marks::default()).unwrap();
+    assert_eq!(seen.lock().unwrap().len(), before);
+}
+
+#[test]
+fn yrs_doc_is_the_underlying_document() {
+    use yrs::{GetString, Transact};
+    let d = VeilDoc::new();
+    d.insert(0, "x", Marks::default()).unwrap();
+    let body = d.yrs_doc().get_or_insert_text(veil_doc::DOCUMENT_TEXT);
+    assert_eq!(body.get_string(&d.yrs_doc().transact()), "x\n");
+}
+
+#[test]
+fn concurrent_enter_same_line_converges() {
+    let a = VeilDoc::new();
+    a.insert(0, "abcd", Marks::default()).unwrap();
+    let b = VeilDoc::new();
+    sync(&a, &b);
+
+    a.split_block(2).unwrap();
+    b.split_block(2).unwrap();
+    sync_both(&a, &b);
+
+    assert_eq!(a.text(), b.text());
+    assert_eq!(a.snapshot(), b.snapshot());
+    assert_eq!(sorted_chars(&a.text()), vec!['a', 'b', 'c', 'd']);
+    assert!(a.text().ends_with('\n'));
+}
+
+#[test]
+fn concurrent_backspace_same_line_converges() {
+    let a = VeilDoc::new();
+    a.insert(0, "abcd", Marks::default()).unwrap();
+    a.split_block(2).unwrap();
+    let b = VeilDoc::new();
+    sync(&a, &b);
+
+    assert_eq!(a.join_backward(3).unwrap(), 2);
+    assert_eq!(b.join_backward(3).unwrap(), 2);
+    sync_both(&a, &b);
+
+    assert_eq!(a.text(), "abcd\n");
+    assert_eq!(a.snapshot(), b.snapshot());
+}
+
+#[test]
+fn concurrent_join_and_format_converge() {
+    let a = VeilDoc::new();
+    a.insert(0, "one", Marks::default()).unwrap();
+    a.split_block(3).unwrap();
+    a.insert(4, "two", Marks::default()).unwrap();
+    let b = VeilDoc::new();
+    sync(&a, &b);
+    assert_eq!(b.text(), "one\ntwo\n");
+
+    a.join_backward(4).unwrap();
+    b.set_block_kind(4..4, BlockKind::Bullet).unwrap();
+    sync_both(&a, &b);
+
+    assert_eq!(a.text(), b.text());
+    assert_eq!(a.snapshot(), b.snapshot());
+    assert_eq!(sorted_chars(&a.text()), sorted_chars("onetwo"));
+}
+
+#[test]
+fn fresh_docs_editing_before_sync_converge() {
+    let a = VeilDoc::new();
+    let b = VeilDoc::new();
+    a.insert(0, "a", Marks::default()).unwrap();
+    b.insert(0, "b", Marks::default()).unwrap();
+    sync_both(&a, &b);
+    assert_eq!(a.snapshot(), b.snapshot());
+    // Each peer materialized its own line ending: two lines, nothing lost.
+    assert_eq!(a.snapshot().len(), 2);
+    assert_eq!(sorted_chars(&a.text()), vec!['a', 'b']);
+}
+
+#[test]
+fn remote_body_without_final_newline_is_tolerated_not_repaired() {
+    use yrs::{Text, Transact};
+    // A foreign peer writes raw text with no line ending at all.
+    let raw = VeilDoc::new();
+    let body = raw.yrs_doc().get_or_insert_text(veil_doc::DOCUMENT_TEXT);
+    body.insert(&mut raw.yrs_doc().transact_mut(), 0, "ab\ncd");
+
+    let d = VeilDoc::new();
+    sync(&raw, &d);
+    assert_eq!(d.text(), "ab\ncd"); // applying never repairs remote state
+    let blocks = d.snapshot();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[1].spans[0].text, "cd");
+    assert_eq!((blocks[1].start, blocks[1].end), (3, 5));
+
+    // Local ops on such a body still work and never panic.
+    d.insert(d.len(), "!", Marks::default()).unwrap();
+    d.split_block(d.len()).unwrap();
+    d.set_block_kind(0..d.len(), BlockKind::Bullet).unwrap();
+    d.join_backward(3).unwrap();
+    d.snapshot();
+}
+
+// ------------------------------------------------------------ proptest
+
+#[derive(Clone, Debug)]
+enum Op {
+    Insert { at: usize, text: String, bold: bool },
+    Delete { a: usize, b: usize },
+    ToggleMark { a: usize, b: usize, mark: Mark },
+    SetBlockKind { a: usize, b: usize, kind: BlockKind },
+    SplitBlock { at: usize },
+    JoinBackward { line: usize },
+    ToggleTask { at: usize },
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    let sel = any::<usize>();
+    let mark = prop_oneof![
+        Just(Mark::Bold),
+        Just(Mark::Italic),
+        Just(Mark::Strike),
+        Just(Mark::Code)
+    ];
+    let kind = prop_oneof![
+        Just(BlockKind::Paragraph),
+        (1u8..=3).prop_map(BlockKind::Heading),
+        Just(BlockKind::Bullet),
+        Just(BlockKind::Ordered),
+        any::<bool>().prop_map(|checked| BlockKind::Task { checked }),
+        Just(BlockKind::CodeBlock {
+            language: "rs".into()
+        }),
+    ];
+    prop_oneof![
+        4 => (sel, "[a-c é日😀\u{2028}]{1,3}", any::<bool>())
+            .prop_map(|(at, text, bold)| Op::Insert { at, text, bold }),
+        2 => (sel, sel).prop_map(|(a, b)| Op::Delete { a, b }),
+        1 => (sel, sel, mark).prop_map(|(a, b, mark)| Op::ToggleMark { a, b, mark }),
+        2 => (sel, sel, kind).prop_map(|(a, b, kind)| Op::SetBlockKind { a, b, kind }),
+        3 => sel.prop_map(|at| Op::SplitBlock { at }),
+        3 => sel.prop_map(|line| Op::JoinBackward { line }),
+        1 => sel.prop_map(|at| Op::ToggleTask { at }),
+    ]
+}
+
+/// One local op on a peer, optionally followed by a one-way sync `(from, to)`.
+type Step = (usize, Op, Option<(usize, usize)>);
+
+/// 200 ops for each of the 3 peers in random order, each optionally
+/// followed by a one-way sync between two random peers.
+fn schedule() -> impl Strategy<Value = Vec<Step>> {
+    let peers = Just((0..600).map(|i| i % 3).collect::<Vec<usize>>()).prop_shuffle();
+    let sync = prop_oneof![
+        7 => Just(None),
+        1 => (0usize..3, 0usize..3).prop_map(Some),
+    ];
+    let ops = prop::collection::vec((op(), sync), 600);
+    (peers, ops).prop_map(|(peers, ops)| {
+        peers
+            .into_iter()
+            .zip(ops)
+            .map(|(peer, (op, sync))| (peer, op, sync))
+            .collect()
+    })
+}
+
+/// Maps a selector onto one of the char boundaries `0..=len` of `s`.
+fn boundary(s: &str, sel: usize) -> usize {
+    let mut bounds: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+    bounds.push(s.len());
+    bounds[sel % bounds.len()]
+}
+
+fn range(s: &str, a: usize, b: usize) -> std::ops::Range<usize> {
+    let (a, b) = (boundary(s, a), boundary(s, b));
+    a.min(b)..a.max(b)
+}
+
+fn apply(d: &VeilDoc, op: &Op) {
+    let s = d.text();
+    match op {
+        Op::Insert { at, text, bold } => {
+            let marks = Marks {
+                bold: *bold,
+                ..Default::default()
+            };
+            d.insert(boundary(&s, *at), text, marks).unwrap();
+        }
+        Op::Delete { a, b } => d.delete(range(&s, *a, *b)).unwrap(),
+        Op::ToggleMark { a, b, mark } => d.toggle_mark(range(&s, *a, *b), *mark).unwrap(),
+        Op::SetBlockKind { a, b, kind } => {
+            d.set_block_kind(range(&s, *a, *b), kind.clone()).unwrap()
+        }
+        Op::SplitBlock { at } => {
+            d.split_block(boundary(&s, *at)).unwrap();
+        }
+        Op::JoinBackward { line } => {
+            let blocks = d.snapshot();
+            let start = blocks[line % blocks.len()].start;
+            d.join_backward(start).unwrap();
+        }
+        Op::ToggleTask { at } => d.toggle_task(boundary(&s, *at)).unwrap(),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        max_shrink_iters: 2_000,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn random_ops_converge(steps in schedule()) {
+        let docs = [VeilDoc::new(), VeilDoc::new(), VeilDoc::new()];
+        for (peer, op, link) in &steps {
+            apply(&docs[*peer], op);
+            if let Some((from, to)) = *link {
+                if from != to {
+                    sync(&docs[from], &docs[to]);
+                }
+            }
+        }
+        // Full mesh, twice: every doc ends up with every update.
+        for _ in 0..2 {
+            for from in 0..3 {
+                for to in 0..3 {
+                    if from != to {
+                        sync(&docs[from], &docs[to]);
+                    }
+                }
+            }
+        }
+        let text = docs[0].text();
+        let snapshot = docs[0].snapshot();
+        for d in &docs[1..] {
+            prop_assert_eq!(&d.text(), &text);
+            prop_assert_eq!(&d.snapshot(), &snapshot);
+        }
+        prop_assert!(text.is_empty() || text.ends_with('\n'), "body lost its final line break");
+    }
+}
+
+#[test]
+fn veil_doc_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<VeilDoc>();
+}
