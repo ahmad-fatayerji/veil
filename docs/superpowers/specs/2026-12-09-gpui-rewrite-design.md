@@ -91,6 +91,10 @@ and must not depend on GPUI.
 
 ### Document model (`veil-doc`)
 
+The document title stays a separate plain `yrs` `Text` named `title` (a leading H1 in
+Markdown files maps to it, as in 1.x).
+
+
 A single `yrs` `Text` named `document` per tab, using the Quill/Delta convention
 (as `y-quill` does):
 
@@ -209,8 +213,10 @@ format, and visual details beyond matching the current design tokens.
 3. Legacy debug modes (`LegacyApp`, LAN/browser host, `apps/web`, `packages/host`
    loopback demo) are **dropped** at cutover, not ported. They are regression
    tooling, not user features.
-4. 1.x settings and credentials are migrated automatically; 1.x recovery drafts are
-   imported as Markdown.
+4. 1.x settings files (`overlay.json` incl. keybinds, `networking.json`, `discord.json`,
+   `workspace.json`) and saved credentials are read as-is, since 2.0 uses the same paths.
+   Display name, theme and accent lived in WebView localStorage and are **not** migrated
+   (users re-pick them once).
 5. New crates land in `develop` incrementally beside the Tauri app; the Tauri app is
    deleted only in the final cutover PR.
 
