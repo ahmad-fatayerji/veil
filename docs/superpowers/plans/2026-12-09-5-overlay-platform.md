@@ -8,7 +8,7 @@
 
 **Tech Stack:** `windows` (same version/features as `src-tauri/Cargo.toml`, plus what `global-hotkey`/`tray-icon` need), `windows-registry`, `raw-window-handle`, `global-hotkey 0.11`, `tray-icon 0.28`, `gpui`, `veil-editor`.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — *Platform*, goals; delivery step 5. Reference: `apps/desktop/src-tauri/src/overlay/*`, `lifecycle.rs`, `startup.rs`, `app_icon.rs`, `apps/desktop/src/overlay/*`, `apps/desktop/src/shell/OverlayStatus.tsx`, `docs/overlay.md`, `docs/capture-compatibility.md`, `scripts/overlay-native.ps1`, `scripts/test-overlay.mjs`, `scripts/test-tray-close.mjs`.
+**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — _Platform_, goals; delivery step 5. Reference: `apps/desktop/src-tauri/src/overlay/*`, `lifecycle.rs`, `startup.rs`, `app_icon.rs`, `apps/desktop/src/overlay/*`, `apps/desktop/src/shell/OverlayStatus.tsx`, `docs/overlay.md`, `docs/capture-compatibility.md`, `scripts/overlay-native.ps1`, `scripts/test-overlay.mjs`, `scripts/test-tray-close.mjs`.
 
 **Depends on:** plans 1–4.
 
@@ -34,6 +34,7 @@
 ### Task 1: veil-platform crate — window styles and capture exclusion
 
 **Interfaces — Produces:**
+
 ```rust
 pub enum CaptureSupport { Supported, Unsupported, Unknown }
 pub fn capture_support() -> CaptureSupport;
@@ -47,32 +48,39 @@ impl NativeWindow {
     pub fn set_tool_window(&self, on: bool) -> Result<(), PlatformError>;  // keep overlay out of Alt+Tab/taskbar, as 1.x
 }
 ```
+
 Move `overlay/platform/{mod.rs,windows.rs}` and their tests; keep a non-Windows stub returning `Unsupported`.
+
 - [ ] Step 1: Move tests; add `capture_support_reports_unsupported_on_old_build` (pure fn over a build number). Step 2: FAIL. Step 3: implement. Step 4: `cargo test -p veil-platform` PASS. Step 5: Commit `feat(platform): native window styles and capture exclusion`.
 
 ### Task 2: Overlay settings and geometry
 
 Move `overlay/settings.rs` (+ tests) to `veil-platform::overlay_settings` with `pub fn load() -> OverlaySettings`, `pub fn save(&OverlaySettings) -> io::Result<()>`, `pub fn visible_bounds(saved: Bounds, monitors: &[Bounds]) -> Bounds` (port of the reset-position logic). Plan 4 already reads `keybinds`/`close_behavior` from this file: switch it to these functions.
+
 - [ ] Step 1: moved tests + `offscreen_overlay_is_moved_onto_a_monitor`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(platform): overlay settings`.
 
 ### Task 3: Overlay window
 
 `apps/veil/src/overlay/{mod.rs, controls.rs, strip.rs, visibility_menu.rs}`: a transparent, undecorated, resizable GPUI window (background alpha = `opacity`, text alpha = `text_opacity`, linked slider option), draggable by its hover control bar (`window.start_window_move()`), edge resize, font size control, visibility menu, participant activity strip (sanitized `Participant` list of the selected tab). Its `Editor` uses `EditorStyle::overlay(...)`; switching the selected tab rebinds the editor to that tab's doc and remote cursors. Applies topmost, tool-window and capture exclusion through `NativeWindow` on creation and on settings change. Persists geometry on move/resize end (debounced 500 ms).
+
 - [ ] Step 1: Tests (`#[gpui::test]`): `overlay_follows_selected_tab`, `closing_selected_tab_rebinds_overlay`, `opacity_settings_apply`, `edit_in_overlay_appears_in_main_editor`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): overlay window`.
 
 ### Task 4: Global shortcuts, click-through and recovery
 
 `veil-platform::hotkeys`: wraps `global-hotkey`; `register(binding: &str) -> Result<HotkeyId, PlatformError>` using the 1.x accelerator syntax (`Ctrl+Alt+V`); re-register on keybind change. Click-through toggle refuses (1.x message) when the recovery shortcut is not registered. Restore controls: click-through off, show + focus main window, show overlay. Toggle overlay: show/hide and persist `visible`.
+
 - [ ] Step 1: Tests: `accelerator_parsing_matches_1x` (table from `overlay/mod.rs` usage), `click_through_refused_without_recovery`, `restore_controls_turns_off_click_through`. Steps 2–4: FAIL → implement → PASS. Manual: run `scripts/overlay-native.ps1`-equivalent checks by hand and record results. Step 5: Commit `feat(app): global shortcuts and click-through recovery`.
 
 ### Task 5: Tray, close-to-tray, lifecycle
 
 Move `lifecycle.rs` logic (close behaviour, show_main, quit) and `app_icon.rs` (light/dark icon) into `apps/veil/src/lifecycle.rs` + `veil-platform::tray`. Tray menu per Global Constraints; tray Quit and window Quit both call `Workspace::request_quit` and exit only on `QuitResolved`.
+
 - [ ] Step 1: Tests: `close_hides_to_tray_by_default`, `close_behavior_quit_runs_unsaved_flow`, `tray_quit_cancel_keeps_running`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): tray and window lifecycle`.
 
 ### Task 6: Start with Windows
 
 Move `startup.rs` (+ tests) to `veil-platform::startup` (`status() -> bool`, `configure(on: bool) -> Result<(), PlatformError>`, `is_background_launch(args) -> bool`); enable the Settings → General row from plan 4. Verify against a 1.x registration: read the exact value name/args 1.x wrote (inspect `tauri-plugin-autostart` 2.5.1 source / an installed 1.0.1) and keep them.
+
 - [ ] Step 1: moved tests + `existing_1x_registration_is_recognized`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(platform): start with Windows`.
 
 ### Task 7: PR

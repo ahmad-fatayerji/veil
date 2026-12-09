@@ -10,7 +10,7 @@
 
 **Tech Stack:** `loro =1.20.0`, `imbl 7` for the chunked attribute index, `ropey 1` with `default-features = false` (so only `\n` ends a line — `U+2028` hard breaks and `\r` must not), `pulldown-cmark 0.13`, `similar 2`, `thiserror 2`, `proptest 1` (dev).
 
-**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` (*Document model*). Supersedes the engine parts of plan 1 (`2026-12-09-1-veil-doc.md`); plan 1's tests and behaviour rules remain the reference for *what* each operation does.
+**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` (_Document model_). Supersedes the engine parts of plan 1 (`2026-12-09-1-veil-doc.md`); plan 1's tests and behaviour rules remain the reference for _what_ each operation does.
 
 **Starting point:** branch `feature/gpui-rewrite` at or after commit `ccb3fec`. Plan 1 Tasks 1–6 are complete and reviewed on yrs; Task 7 (`apply_markdown`, `src/doc/apply.rs`) was implemented but failed review (see Task 4 below) and is redone here. Read `.superpowers/sdd/2026-12-09-1-veil-doc/progress.md` if present for the rulings made during plan 1 (empty initial body, Enter at line start, join rule, etc.); they all still apply.
 
@@ -74,6 +74,7 @@ impl VeilDoc {
     pub fn observe_local_updates(&self, f: impl Fn(&[u8]) + Send + Sync + 'static) -> UpdateSubscription; // replaces observe_updates(); fires for LOCAL commits only (remote bytes are forwarded by veil-net's relay, not re-emitted)
 }
 ```
+
 `DocError::Update` is kept for undecodable/invalid imports.
 
 ## Interfaces added (needed by the editor and veil-net for size-independent speed)
@@ -89,6 +90,7 @@ impl VeilDoc {
     pub fn resolve_cursor(&self, cursor: &[u8]) -> Option<usize>;      // current byte offset, None if undecodable
 }
 ```
+
 These are implemented in Task 2 (`line_count`, `blocks`, `line_of`, `observe_changes`) and Task 3 (`cursor_at`, `resolve_cursor`), each with tests: `blocks_range_matches_snapshot_slice`, `observe_changes_reports_exact_lines` (local insert, split, join, remote import), `cursor_survives_remote_insert_before_it`.
 
 ---
@@ -106,6 +108,7 @@ These are implemented in Task 2 (`line_count`, `blocks`, `line_of`, `observe_cha
 ### Task 2: Line index and block ops
 
 **Interfaces — Produces (crate-internal):**
+
 ```rust
 pub(crate) struct LineIndex { /* ropey::Rope of the body + balanced tree of dense attribute chunks */ }
 impl LineIndex {
@@ -114,14 +117,17 @@ impl LineIndex {
     pub fn attrs(&self, line: usize) -> &BlockAttrs;  pub fn is_char_boundary(&self, byte: usize) -> bool;  pub fn len(&self) -> usize;
 }
 ```
+
 Each leaf stores a bounded chunk with one entry per terminating newline. Internal nodes track subtree line counts so splitting or joining a line only updates the affected chunks and their ancestors. Range reads descend once and iterate through consecutive leaf entries.
 
-Kept in sync by subscribing to the body container (`LoroDoc::subscribe`) for local *and* remote events; all ops read it under the same lock they write with. Port `block_at`, `set_block_kind`, `indent`, `toggle_quote`, `toggle_task`, `split_block`, `join_backward`, `insert_rule` to use it (line attrs via `mark_utf8`/`unmark` on the `\n`). Replace any whole-text scans in Task 1 ops (`check_offset`, `line_at`, `marks_at`) with index lookups.
+Kept in sync by subscribing to the body container (`LoroDoc::subscribe`) for local _and_ remote events; all ops read it under the same lock they write with. Port `block_at`, `set_block_kind`, `indent`, `toggle_quote`, `toggle_task`, `split_block`, `join_backward`, `insert_rule` to use it (line attrs via `mark_utf8`/`unmark` on the `\n`). Replace any whole-text scans in Task 1 ops (`check_offset`, `line_at`, `marks_at`) with index lookups.
+
 - [x] Step 1: Un-ignore and pass all of `tests/block_ops.rs` unchanged. Step 2: add `line_index_matches_text_after_every_op` (unit; after each of 1 000 random local ops assert `index.rope == body.to_string()` and attrs == snapshot attrs). Step 3: `cargo test -p veil-doc` (sync/markdown suites may still fail until Tasks 3–4 — allowed only for those files). Step 4: Commit `feat(doc): incremental line index for O(log n) edits`.
 
 ### Task 3: Undo, sync, convergence
 
 Port undo to `loro::UndoManager` (merge interval 500 ms, `add_exclude_origin_prefix("veil-load")`, remote imports excluded, `stop_capturing` → `record_new_checkpoint`), and the new sync interface above (`version`, `export_since`, `export_snapshot`, `import`, `observe_local_updates`, `peer_id`). Keep `VeilDoc: Send + Sync`; any Loro type that is not `Sync` lives behind the same mutex that serializes local writes, and imports take that mutex too.
+
 - [x] Step 1: Port `tests/sync.rs` to the new names without weakening assertions (undo only local, concurrent Enter/Backspace converge, join+format converge, two-thread stress, revalidation in the gap, random-ops proptest with 3 peers).
 - [x] Step 2: Extend the proptest: add `toggle_mark` on overlapping ranges by different peers, `indent`, `toggle_quote`, `insert_rule`, `undo`/`redo` steps, and after every sync assert (a) all peers' `snapshot()`s equal, (b) each peer's `LineIndex` equals its Loro text and marks (Review Focus 3).
 - [x] Step 3: Add `concurrent_bold_and_typing_at_edge` (Review Focus 1) and `import_during_local_op_never_panics` (Review Focus 2).
@@ -131,6 +137,7 @@ Port undo to `loro::UndoManager` (merge interval 500 ms, `add_exclude_origin_pre
 
 `load_markdown`: build the body as one `apply_delta` (full mark sets per piece, coalesced) in a single `"veil-load"` commit; title in the same commit; doc must be fresh (else no-op). `parse.rs`/`write.rs` unchanged except for compile fixes.
 `apply_markdown` (redo of plan 1 Task 7, which failed review): one `"veil-local"` commit, its own undo step (`record_new_checkpoint` before and after, **skipped entirely when nothing changes** so a no-op apply never splits the user's undo group); compute the edit with a **line diff first, then a char diff only inside paired replaced line hunks — no timeout**; insert with explicit full mark sets; reformat only differing runs; never delete content our model doesn't understand (embeds, unknown marks are retained); title in the same commit.
+
 - [x] Step 1: Pass all of `tests/markdown.rs` (plan 1 Tasks 5–6 tests) unchanged.
 - [x] Step 2: Add plan 1 Task 7's tests: `applies_edited_source`, `keeps_concurrent_edit_elsewhere`, `apply_is_one_undo_step` (inputs in plan 1 Task 7), plus `scattered_edit_stays_minimal` (3 000 paragraphs, replace a word in every one, a peer concurrently deletes a word in paragraph 1500 → deletion survives; update size < 10 % of the document), `no_op_apply_emits_nothing_and_keeps_undo_group`, `apply_keeps_foreign_content`.
 - [x] Step 3: Delete `src/doc/apply.rs`'s yrs implementation and replace it. `cargo test -p veil-doc` → all suites pass. Commit `feat(doc): Markdown load and apply on Loro`.
@@ -138,13 +145,14 @@ Port undo to `loro::UndoManager` (merge interval 500 ms, `add_exclude_origin_pre
 ### Task 5: Performance budgets
 
 **Files:** `crates/veil-doc/tests/perf.rs` (`#[ignore]` by default; CI runs `cargo test -p veil-doc --release --test perf -- --ignored`), `.github/workflows/ci.yml` (add that step to the Rust job).
+
 - [x] Step 1: Build a 100 000-line document (mixed paragraphs, lists, headings, bold runs). For each budget in Global Constraints, measure the median of 21 runs and assert it is within the budget × 3 (headroom for CI machines); additionally assert scaling: the same op on 10 000 vs 100 000 lines differs by < 3× (proves O(log n), not O(n)).
 - [x] Step 2: Run locally in release → pass; record the measured medians in the PR.
 - [x] Step 3: Commit `test(doc): enforce editing performance budgets`.
 
 ### Task 6: Docs and PR
 
-- [x] Step 1: Update `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` *Document model* only if anything in this plan changed during implementation (the controller already updated it for Loro).
+- [x] Step 1: Update `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` _Document model_ only if anything in this plan changed during implementation (the controller already updated it for Loro).
 - [x] Step 2: `cargo fmt --check`, `cargo clippy -p veil-doc --all-targets -- -D warnings`, `cargo test -p veil-doc`, `cargo test -p veil-doc --release --test perf -- --ignored` → pass; `cargo build` at the workspace root succeeds.
 - [x] Step 3: Push and open the PR into `develop`: `feat(doc): add veil-doc document model on Loro for the GPUI client`. Body: summary, link to the spec and plans 1/1b, validation actually run (with perf medians), server impact: "No server contract change; crate is not used by any shipped client."
 

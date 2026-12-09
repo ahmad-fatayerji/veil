@@ -77,14 +77,14 @@ accepting that the custom GPUI rich-text editor is the largest and riskiest part
 New crates live under `crates/` and are added to the root Cargo workspace without
 touching `apps/desktop` until cutover:
 
-| Crate | Responsibility |
-|---|---|
-| `veil-doc` | Document model on Loro, editing operations, undo, Markdown codec |
-| `veil-protocol` | Wire types, compatibility generations, invitations, signaling crypto (port of `packages/protocol`) |
-| `veil-net` | Server client, admission, signaling sockets, WebRTC peers, host star relay, awareness (port of `packages/collaboration` + `src-tauri/src/networking.rs`, `hosting.rs`, `session.rs`) |
-| `veil-editor` | GPUI rich-text and Markdown-source editor views over `veil-doc` |
+| Crate           | Responsibility                                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `veil-doc`      | Document model on Loro, editing operations, undo, Markdown codec                                                                                                                     |
+| `veil-protocol` | Wire types, compatibility generations, invitations, signaling crypto (port of `packages/protocol`)                                                                                   |
+| `veil-net`      | Server client, admission, signaling sockets, WebRTC peers, host star relay, awareness (port of `packages/collaboration` + `src-tauri/src/networking.rs`, `hosting.rs`, `session.rs`) |
+| `veil-editor`   | GPUI rich-text and Markdown-source editor views over `veil-doc`                                                                                                                      |
 | `veil-platform` | Windows code moved from `src-tauri`: overlay window styles, capture exclusion, startup registration, files/pickers, credentials, deep link + single instance, tray, global shortcuts |
-| `veil-app` | GPUI application: workspace, tabs, screens, dialogs, settings, overlay window, updates, Discord, theme |
+| `veil-app`      | GPUI application: workspace, tabs, screens, dialogs, settings, overlay window, updates, Discord, theme                                                                               |
 
 GUI-free crates (`veil-doc`, `veil-protocol`, `veil-net`) get unit and integration tests
 and must not depend on GPUI.
@@ -93,7 +93,6 @@ and must not depend on GPUI.
 
 The document title stays a separate plain Loro text named `title` (a leading H1 in
 Markdown files maps to it, as in 1.x).
-
 
 **CRDT engine: Loro** (switched from yrs on 2026-12-09 by user decision: well-defined
 concurrent formatting via Peritext-style marks with explicit expand rules, built-in
@@ -132,7 +131,7 @@ labels, checkboxes, list markers, quote bars and code backgrounds, and implement
 `EntityInputHandler` for IME. Keyboard: arrows/word/line/document motion, shift
 selection, mouse click/drag/double/triple-click, copy/cut/paste (rich paste from
 our own clipboard format, plain text and Markdown otherwise), Markdown-style input
-shortcuts as in 1.x (`# `, `- `, `[ ] `, `> `, ```` ``` ````), formatting shortcuts
+shortcuts as in 1.x (`# `, `- `, `[ ] `, `> `, ` ``` `), formatting shortcuts
 (Ctrl+B/I/E, Ctrl+Shift+X). Two modes on the same doc: rich and Markdown source.
 The overlay uses the same view with no toolbar and overlay appearance settings.
 
@@ -219,7 +218,7 @@ format, and visual details beyond matching the current design tokens.
 ## Calls made by Claude (approved by user 2026-12-09)
 
 1. Delta-style single text document model instead of a ProseMirror-like tree (engine:
-   Loro, see *Document model*).
+   Loro, see _Document model_).
 2. Server contract unchanged; only the peer protocol generation bumps.
 3. Legacy debug modes (`LegacyApp`, LAN/browser host, `apps/web`, `packages/host`
    loopback demo) are **dropped** at cutover, not ported. They are regression

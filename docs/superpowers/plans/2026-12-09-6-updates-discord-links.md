@@ -8,7 +8,7 @@
 
 **Tech Stack:** `reqwest`, `minisign-verify 0.2`, `semver`, `httpdate`, `discord-rich-presence` (same versions as `src-tauri/Cargo.toml`), `windows` (named pipes/mutex).
 
-**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — *Platform*, *Constraints* (update path); delivery step 6. Reference: `updates.rs`, `updates/download.rs`, `updates/receipt.rs`, `updates/download/tests.rs`, `discord/mod.rs`, `discord/transport.rs`, `main.rs` (single instance), `files.rs::receive_paths`, `startup.rs`, `apps/desktop/src/{Updates.tsx, update-progress.ts, discord.ts}`, `docs/releasing.md`, `scripts/test-updates.mjs`, `scripts/test-deep-links.mjs`.
+**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — _Platform_, _Constraints_ (update path); delivery step 6. Reference: `updates.rs`, `updates/download.rs`, `updates/receipt.rs`, `updates/download/tests.rs`, `discord/mod.rs`, `discord/transport.rs`, `main.rs` (single instance), `files.rs::receive_paths`, `startup.rs`, `apps/desktop/src/{Updates.tsx, update-progress.ts, discord.ts}`, `docs/releasing.md`, `scripts/test-updates.mjs`, `scripts/test-deep-links.mjs`.
 
 **Depends on:** plans 1–5.
 
@@ -35,6 +35,7 @@
 ### Task 1: Update feed, verification, download
 
 **Interfaces — Produces:**
+
 ```rust
 pub enum Channel { Stable, Beta }
 pub struct UpdateInfo { pub version: semver::Version, pub notes: String, pub pub_date: Option<String>, pub url: String, pub signature: String }
@@ -42,27 +43,34 @@ pub async fn check(channel: Channel, current: &semver::Version) -> Result<Option
 pub async fn download(info: &UpdateInfo, progress: impl Fn(u64, Option<u64>)) -> Result<PathBuf, UpdateError>; // verified file in a temp dir
 pub fn run_installer(path: &Path) -> Result<(), UpdateError>;
 ```
+
 Move `updates/download.rs`, `receipt.rs` and their tests (they don't depend on Tauri beyond types; drop `tauri.conf.json` reads in favour of the embedded constants).
+
 - [ ] Step 1: moved tests + `feed_parsing_matches_tauri_format` (fixture copied from a real `latest.json` of release 1.0.1), `lower_version_is_not_an_update`, `bad_signature_rejected`, `unsigned_version_rejected`. Steps 2–4: FAIL → implement → PASS (`cargo test -p veil updates`). Step 5: Commit `feat(app): native update feed and verification`.
 
 ### Task 2: Update service and UI
 
 `UpdateService` entity: periodic checks, channel setting (persisted as 1.x did), state machine (Idle/Checking/Available/Downloading/ReadyToInstall/Failed), `UpdateGate` reading workspace session state, Settings → Updates section and badge (port `Updates.tsx`, `update-progress.ts` strings), Cancel and Dismiss.
+
 - [ ] Step 1: Tests: `install_blocked_during_session` (Review Focus 1), `badge_persists_until_installed_or_dismissed`, `checks_every_six_hours` (fake clock). Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): updates settings and gate`.
 
 ### Task 3: Discord activity
 
 Move `discord/mod.rs` + `transport.rs` (+ tests) into `apps/veil/src/discord/`; drive it from workspace state (selected tab, sharing/joined, participant count per 1.x rules in `discord.ts`); Settings rows from `SettingsDialog.tsx`.
+
 - [ ] Step 1: moved tests + `discord_absent_is_silent`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): Discord activity`.
 
 ### Task 4: Single instance, deep links, open-with
 
 **Interfaces — Produces:**
+
 ```rust
 pub enum Instance { Primary(mpsc::Receiver<Vec<String>>), Forwarded }
 pub fn acquire(args: &[String]) -> Instance; // mutex name "Local\\dev.veil.desktop", pipe "\\\\.\\pipe\\dev.veil.desktop.<user SID>"
 ```
+
 `main.rs`: on `Forwarded` exit 0 immediately; on `Primary`, handle initial args and every received batch: links → Join tab, `.md` paths (resolved against the sender's cwd, which is sent along) → open/select tab; show + focus unless `--autostart`.
+
 - [ ] Step 1: Tests: `second_instance_forwards_args` (spawn the test binary twice), `rapid_links_all_delivered`, `autostart_does_not_focus`, `test_settings_dir_allows_multiple_instances`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(platform): single instance and link handling`.
 
 ### Task 5: PR

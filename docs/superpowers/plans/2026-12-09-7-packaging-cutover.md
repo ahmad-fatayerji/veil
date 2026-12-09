@@ -8,7 +8,7 @@
 
 **Tech Stack:** NSIS 3 (`makensis`), existing Node release scripts in `scripts/`, minisign-compatible signing (the existing `TAURI_SIGNING_PRIVATE_KEY` secret and format).
 
-**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — *Constraints* (update path), *Packaging and cutover*, *Compatibility*; delivery step 7. Reference: `apps/desktop/src-tauri/tauri.conf.json` (bundle section), `apps/desktop/src-tauri/nsis/markdown.nsh`, `scripts/{build-installer.mjs, release-*.mjs, update-feed.mjs, publish-release.mjs, gitflow.mjs, native-build-*.mjs, test-installer.mjs, test-release-upgrade.mjs}`, `.github/workflows/{ci.yml, build-release.yml, publish.yml, beta.yml, prepare-release.yml}`, `docs/releasing.md`.
+**Spec:** `docs/superpowers/specs/2026-12-09-gpui-rewrite-design.md` — _Constraints_ (update path), _Packaging and cutover_, _Compatibility_; delivery step 7. Reference: `apps/desktop/src-tauri/tauri.conf.json` (bundle section), `apps/desktop/src-tauri/nsis/markdown.nsh`, `scripts/{build-installer.mjs, release-*.mjs, update-feed.mjs, publish-release.mjs, gitflow.mjs, native-build-*.mjs, test-installer.mjs, test-release-upgrade.mjs}`, `.github/workflows/{ci.yml, build-release.yml, publish.yml, beta.yml, prepare-release.yml}`, `docs/releasing.md`.
 
 **Depends on:** plans 1–6 merged and manually accepted by the user.
 
