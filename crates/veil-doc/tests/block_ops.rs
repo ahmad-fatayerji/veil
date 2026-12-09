@@ -174,14 +174,52 @@ fn enter_keeps_list_indent_quote_and_splits_text() {
 }
 
 #[test]
-fn enter_at_start_of_heading_keeps_the_text_a_heading() {
+fn enter_at_start_of_heading_leaves_a_paragraph_above() {
     let d = doc(&[("Title", attrs(BlockKind::Heading(2), 0, false))]);
+    assert_eq!(d.split_block(0).unwrap(), 1);
+    assert_eq!(
+        lines(&d),
+        vec![
+            (String::new(), para()),
+            ("Title".to_owned(), attrs(BlockKind::Heading(2), 0, false)),
+        ]
+    );
+}
+
+#[test]
+fn enter_at_start_of_list_task_and_code_leaves_a_plain_paragraph_above() {
+    for kind in [
+        BlockKind::Bullet,
+        BlockKind::Ordered,
+        BlockKind::Task { checked: true },
+        BlockKind::CodeBlock {
+            language: "rs".into(),
+        },
+    ] {
+        let indent = if matches!(kind, BlockKind::CodeBlock { .. }) {
+            0
+        } else {
+            2
+        };
+        let below = attrs(kind, indent, false);
+        let d = doc(&[("item", below.clone())]);
+        d.split_block(0).unwrap();
+        assert_eq!(
+            lines(&d),
+            vec![(String::new(), para()), ("item".to_owned(), below)]
+        );
+    }
+}
+
+#[test]
+fn enter_at_start_of_quoted_line_keeps_the_quote_above() {
+    let d = doc(&[("x", attrs(BlockKind::Bullet, 1, true))]);
     d.split_block(0).unwrap();
     assert_eq!(
         lines(&d),
         vec![
-            (String::new(), attrs(BlockKind::Heading(2), 0, false)),
-            ("Title".to_owned(), attrs(BlockKind::Heading(2), 0, false)),
+            (String::new(), attrs(BlockKind::Paragraph, 0, true)),
+            ("x".to_owned(), attrs(BlockKind::Bullet, 1, true)),
         ]
     );
 }

@@ -122,9 +122,11 @@ impl VeilDoc {
     /// The upper line keeps its attributes; the lower line gets the same
     /// except that a heading or rule gives way to a paragraph and a task
     /// starts unchecked. Enter at the start of a non-empty line instead
-    /// pushes that line down unchanged. Enter on an empty list line turns it
-    /// into a paragraph, and on an empty quoted line removes the quote,
-    /// without inserting anything.
+    /// pushes that line down with its attributes unchanged and leaves a plain
+    /// empty paragraph above it (kind paragraph, indent 0; the quote is kept
+    /// so a quoted block does not gain a hole in its quote bar). Enter on an
+    /// empty list line turns it into a paragraph, and on an empty quoted line
+    /// removes the quote, without inserting anything.
     pub fn split_block(&self, at: usize) -> Result<usize, DocError> {
         let mut txn = self.local_txn();
         let s = self.body.get_string(&txn);
@@ -147,16 +149,23 @@ impl VeilDoc {
             return Ok(at);
         }
 
-        let lower = if at == line.start && line.start < line.end {
-            cur.clone()
-        } else {
-            next_line_attrs(&cur)
-        };
         // The new break ends the upper line; the original break now ends the
         // lower one.
-        self.insert_break(&mut txn, at, &cur)?;
-        if has_break && lower != cur {
-            self.write_line_attrs(&mut txn, line.end + 1, &lower)?;
+        if at == line.start && line.start < line.end {
+            // The original break keeps `cur`; only the new, empty upper line
+            // is a plain paragraph.
+            let upper = BlockAttrs {
+                kind: BlockKind::Paragraph,
+                indent: 0,
+                quote: cur.quote,
+            };
+            self.insert_break(&mut txn, at, &upper)?;
+        } else {
+            let lower = next_line_attrs(&cur);
+            self.insert_break(&mut txn, at, &cur)?;
+            if has_break && lower != cur {
+                self.write_line_attrs(&mut txn, line.end + 1, &lower)?;
+            }
         }
         Ok(at + 1)
     }
