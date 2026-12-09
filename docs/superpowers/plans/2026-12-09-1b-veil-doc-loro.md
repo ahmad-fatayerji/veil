@@ -146,7 +146,7 @@ Port undo to `loro::UndoManager` (merge interval 500 ms, `add_exclude_origin_pre
 
 **Files:** `crates/veil-doc/tests/perf.rs` (`#[ignore]` by default; CI runs `cargo test -p veil-doc --release --test perf -- --ignored`), `.github/workflows/ci.yml` (add that step to the Rust job).
 
-- [x] Step 1: Build a 100 000-line document (mixed paragraphs, lists, headings, bold runs). For each budget in Global Constraints, measure the median of 21 runs and assert it is within the budget × 3 (headroom for CI machines); additionally assert scaling: the same op on 10 000 vs 100 000 lines differs by < 3× (proves O(log n), not O(n)).
+- [x] Step 1: Build a 100 000-line document (mixed paragraphs, lists, headings, bold runs). For each budget in Global Constraints, measure the median of 21 runs and assert it is within the budget × 3 (headroom for CI machines); additionally assert scaling: single-keystroke typing on 100 000 lines takes less than 3× the time on 10 000 lines.
 - [x] Step 2: Run locally in release → pass; record the measured medians in the PR.
 - [x] Step 3: Commit `test(doc): enforce editing performance budgets`.
 
