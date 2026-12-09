@@ -3,7 +3,10 @@
 mod cipher;
 mod compat;
 mod encoding;
+mod peer_code;
 mod server_invite;
+mod sharing;
+mod short_link;
 
 pub use cipher::{invitation_keys, InvitationKeys, Role, SignalCipher, SignalEnvelope};
 pub use compat::{
@@ -12,11 +15,14 @@ pub use compat::{
 };
 use encoding::lowercase_hex;
 pub use encoding::{random_secret, sha256_hex};
+pub use peer_code::*;
 pub use server_invite::{
     decode_server_invitation, encode_server_invitation, normalize_server, ServerInvitation,
 };
+pub use sharing::*;
+pub use short_link::*;
 
-#[derive(thiserror::Error, Debug, PartialEq)]
+#[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolError {
     #[error("{0}")]
     Invalid(&'static str),

@@ -16,3 +16,5 @@ url = "2"
 
 aes-gcm = "0.10"
 hkdf = "0.12"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+percent-encoding = "2"
