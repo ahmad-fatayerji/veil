@@ -23,5 +23,10 @@ async-trait = "0.1"
 loro = "=1.20.0"
 veil-doc = { version = "0.1.0", path = "../veil-doc" }
 
+[features]
+# Hidden hooks for the end-to-end tests: loopback-only UDP, protocol overrides.
+testing = []
+
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "process"] }
+veil-net = { path = ".", features = ["testing"] }

@@ -19,6 +19,9 @@ pub use server::{
     Credentials, Method, ServerClient, NO_PUBLIC_HOSTING, OFFICIAL_SERVER, PUBLIC_LIMIT,
     SERVER_FULL,
 };
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub use session::testing;
 pub use session::{
     Confirm, JoinMode, PendingGuest, ServerTransport, SessionEvent, SessionHandle, SessionStatus,
     ShareConfig, SignalingTransport,

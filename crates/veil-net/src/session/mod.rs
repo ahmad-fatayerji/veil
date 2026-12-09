@@ -320,6 +320,8 @@ enum Command {
     Rename(String),
     Reconnect(oneshot::Sender<()>),
     Close(oneshot::Sender<()>),
+    #[cfg(any(test, feature = "testing"))]
+    DropLinks(oneshot::Sender<()>),
 }
 
 /// Internal events: timers and link activity, tagged so stale ones are ignored.
@@ -849,6 +851,18 @@ impl Actor {
                 self.reconnect().await;
                 let _ = reply.send(());
             }
+            #[cfg(any(test, feature = "testing"))]
+            Command::DropLinks(reply) => {
+                let links: Vec<_> = self
+                    .links
+                    .values()
+                    .filter_map(|link| link.connection.as_ref()?.link.clone())
+                    .collect();
+                for link in links {
+                    link.close().await;
+                }
+                let _ = reply.send(());
+            }
             Command::Close(reply) => {
                 self.close().await;
                 let _ = reply.send(());
@@ -1180,5 +1194,65 @@ fn presence(cfg: &ShareConfig) -> LocalPresence {
         color: cfg.color.clone(),
         activity: crate::Activity::Document,
         cursor: None,
+    }
+}
+
+/// Hooks for end-to-end tests; not part of the supported API.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+
+    pub struct TestOptions {
+        /// Advertised peer protocol generations.
+        pub peer_protocols: Vec<u32>,
+    }
+
+    impl Default for TestOptions {
+        fn default() -> Self {
+            Self {
+                peer_protocols: PEER_PROTOCOLS.to_vec(),
+            }
+        }
+    }
+
+    fn options(test: TestOptions) -> Options {
+        Options {
+            udp: crate::link::LOOPBACK,
+            peer_protocols: test.peer_protocols,
+            development: true,
+        }
+    }
+
+    /// [`SessionHandle::share`] over loopback UDP with a local development server.
+    pub async fn share(
+        doc: Arc<VeilDoc>,
+        cfg: ShareConfig,
+        client: Arc<ServerClient>,
+        test: TestOptions,
+    ) -> Result<Started, NetError> {
+        let transport = Arc::new(ServerTransport::new(client));
+        SessionHandle::share_with(doc, cfg, transport, options(test)).await
+    }
+
+    /// [`SessionHandle::join`] over loopback UDP with a local development server.
+    pub async fn join(
+        link: &str,
+        doc: Arc<VeilDoc>,
+        cfg: ShareConfig,
+        client: Arc<ServerClient>,
+        confirm: Confirm,
+        test: TestOptions,
+    ) -> Result<Started, NetError> {
+        let transport = Arc::new(ServerTransport::new(client));
+        SessionHandle::join_with(link, doc, cfg, transport, confirm, options(test)).await
+    }
+
+    /// Closes every peer connection, as if the network dropped them.
+    pub async fn drop_links(handle: &SessionHandle) {
+        let (reply, done) = oneshot::channel();
+        if handle.commands.send(Command::DropLinks(reply)).is_ok() {
+            let _ = done.await;
+        }
     }
 }

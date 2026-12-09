@@ -307,6 +307,9 @@ jobs:
       - name: Require identical public protocol fixture
         run: cmp packages/protocol/fixtures/signaling-v2.json target/server-source/fixtures/signaling-v2.json
       - run: cargo build --manifest-path target/server-source/Cargo.toml --locked
+      - name: Native sessions against the pinned server
+        if: matrix.transport == 'udp'
+        run: cargo test -p veil-net --test session --locked
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:network
       - uses: actions/upload-artifact@v7

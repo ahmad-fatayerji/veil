@@ -31,7 +31,7 @@ const INCOMPLETE_TIMEOUT: Duration = Duration::from_secs(10);
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECTED_GRACE: Duration = Duration::from_secs(5);
 const PRODUCTION: &[&str] = &["0.0.0.0:0"];
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) const LOOPBACK: &[&str] = &["127.0.0.1:0"];
 
 const LIMIT_EXCEEDED: &str = "A connection exceeded the document-message or outgoing-queue limit.";
