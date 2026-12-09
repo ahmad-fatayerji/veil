@@ -1,11 +1,18 @@
 //! The collaborative document: a yrs `Doc` with a body text and a title text.
 
 use similar::{ChangeTag, TextDiff};
-use yrs::types::text::Diff;
-use yrs::Any;
-use yrs::{Doc, GetString, OffsetKind, Options, Out, Text, TextRef, Transact, TransactionMut};
+use std::ops::Range;
 
-use crate::model::{Block, BlockAttrs, Marks, Span, DOCUMENT_TEXT, TITLE_TEXT};
+use yrs::types::text::Diff;
+use yrs::types::Attrs;
+use yrs::Any;
+use yrs::{
+    Doc, GetString, OffsetKind, Options, Out, ReadTxn, Text, TextRef, Transact, TransactionMut,
+};
+
+use crate::model::{
+    Block, BlockAttrs, DocError, Mark, Marks, Span, BLOCK_KEYS, DOCUMENT_TEXT, TITLE_TEXT,
+};
 
 /// Origin tag for every local write, so an undo manager can track only the
 /// local user's edits.
@@ -50,7 +57,6 @@ impl VeilDoc {
 
     /// Materializes the missing trailing `'\n'` of an empty body. Every
     /// editing op calls this first, inside its own local transaction.
-    #[allow(dead_code)]
     pub(crate) fn ensure_trailing_newline(&self, txn: &mut TransactionMut) {
         if self.body.len(txn) == 0 {
             self.body.insert(txn, 0, "\n");
@@ -118,6 +124,195 @@ impl VeilDoc {
         blocks
     }
 
+    /// Inserts `text` at byte offset `at` carrying exactly `marks`, whatever
+    /// formatting surrounds the insertion point. `'\n'` is rejected (use a
+    /// block split instead); `at == len()` clamps to just before the final
+    /// `'\n'`.
+    pub fn insert(&self, at: usize, text: &str, marks: Marks) -> Result<(), DocError> {
+        if text.contains('\n') {
+            return Err(DocError::Newline);
+        }
+        let mut txn = self.local_txn();
+        let s = self.body.get_string(&txn);
+        check_offset(&s, at)?;
+        let s = self.materialize(&mut txn, s);
+        let at = at.min(edit_limit(&s));
+        if text.is_empty() {
+            return Ok(());
+        }
+        // Explicit full attribute map: a plain insert would inherit the
+        // formatting of the preceding item.
+        self.body
+            .insert_with_attributes(&mut txn, to_u32(at)?, text, marks.to_attrs());
+        Ok(())
+    }
+
+    /// Deletes the byte `range`. The final `'\n'` is never removed. When the
+    /// range removes line breaks the merged line keeps the attributes of the
+    /// first line touched, unless that line's content was entirely deleted, in
+    /// which case it keeps the last line's attributes.
+    pub fn delete(&self, range: Range<usize>) -> Result<(), DocError> {
+        let mut txn = self.local_txn();
+        let s = self.body.get_string(&txn);
+        check_range(&s, &range)?;
+        let s = self.materialize(&mut txn, s);
+        let end = range.end.min(edit_limit(&s));
+        self.delete_joining(&mut txn, &s, range.start, end)
+    }
+
+    /// Removes `start..end` of `s` (the current body, already validated and
+    /// clamped) and applies the join rule to the line that survives when line
+    /// breaks were removed.
+    pub(crate) fn delete_joining(
+        &self,
+        txn: &mut TransactionMut,
+        s: &str,
+        start: usize,
+        end: usize,
+    ) -> Result<(), DocError> {
+        if start >= end {
+            return Ok(());
+        }
+        let first_line_attrs = if s[start..end].contains('\n') {
+            let line_start = s[..start].rfind('\n').map_or(0, |i| i + 1);
+            // Only when the first line keeps some content does it win.
+            (start > line_start).then(|| {
+                let first_break = start + s[start..].find('\n').unwrap_or(0);
+                self.block_attrs_at(txn, first_break)
+            })
+        } else {
+            None
+        };
+        self.body
+            .remove_range(txn, to_u32(start)?, to_u32(end - start)?);
+        if let Some(attrs) = first_line_attrs {
+            // The line break that survives the deletion, if the body has one.
+            if let Some(rel) = s[end..].find('\n') {
+                self.body.format(txn, to_u32(start + rel)?, 1, attrs);
+            }
+        }
+        Ok(())
+    }
+
+    /// Toggles `mark` over `range`: on when any character lacks it, off when
+    /// every one has it. Line breaks are skipped.
+    pub fn toggle_mark(&self, range: Range<usize>, mark: Mark) -> Result<(), DocError> {
+        let mut txn = self.local_txn();
+        let s = self.body.get_string(&txn);
+        check_range(&s, &range)?;
+        let s = self.materialize(&mut txn, s);
+
+        let mut segments = Vec::new();
+        let mut pos = range.start;
+        for piece in s[range.start..range.end].split('\n') {
+            if !piece.is_empty() {
+                segments.push((pos, pos + piece.len()));
+            }
+            pos += piece.len() + 1;
+        }
+        if segments.is_empty() {
+            return Ok(());
+        }
+
+        let key = Marks::key(mark);
+        let runs = self.mark_runs(&txn, key);
+        let lacking = segments.iter().any(|&(a, b)| {
+            runs.iter()
+                .any(|&(run_start, run_end, has)| !has && run_start < b && run_end > a)
+        });
+        let value = if lacking { Any::Bool(true) } else { Any::Null };
+        for (a, b) in segments {
+            let mut attrs = Attrs::new();
+            attrs.insert(key.into(), value.clone());
+            self.body
+                .format(&mut txn, to_u32(a)?, to_u32(b - a)?, attrs);
+        }
+        Ok(())
+    }
+
+    /// Marks of the character before `at`; at the start of a line, of the
+    /// character after it. Offsets that are out of range or not on a char
+    /// boundary, and empty lines, yield no marks.
+    pub fn marks_at(&self, at: usize) -> Marks {
+        let txn = self.doc.transact();
+        let s = self.body.get_string(&txn);
+        if at > s.len() || !s.is_char_boundary(at) {
+            return Marks::default();
+        }
+        let target = match s[..at].chars().next_back() {
+            Some(c) if c != '\n' => at - c.len_utf8(),
+            _ => match s[at..].chars().next() {
+                Some(c) if c != '\n' => at,
+                _ => return Marks::default(),
+            },
+        };
+        self.attrs_at(&txn, target)
+            .map(|attrs| Marks::from_attrs(&attrs))
+            .unwrap_or_default()
+    }
+
+    /// Materializes the trailing `'\n'` of an empty body (see
+    /// [`Self::ensure_trailing_newline`]) and returns the body text as it
+    /// stands afterwards, given its text beforehand.
+    fn materialize(&self, txn: &mut TransactionMut, before: String) -> String {
+        if before.is_empty() {
+            self.ensure_trailing_newline(txn);
+            "\n".to_owned()
+        } else {
+            before
+        }
+    }
+
+    /// Attributes of the text chunk containing byte `pos`.
+    fn attrs_at<T: ReadTxn>(&self, txn: &T, pos: usize) -> Option<Attrs> {
+        let mut offset = 0usize;
+        for diff in self.body.diff(txn, |_| ()) {
+            let Out::Any(Any::String(chunk)) = &diff.insert else {
+                continue;
+            };
+            if pos < offset + chunk.len() {
+                return diff.attributes.as_deref().cloned();
+            }
+            offset += chunk.len();
+        }
+        None
+    }
+
+    /// Every line-attribute key of the `'\n'` at `pos`, absent ones as `Null`,
+    /// ready to be written back with `format`.
+    fn block_attrs_at<T: ReadTxn>(&self, txn: &T, pos: usize) -> Attrs {
+        let found = self.attrs_at(txn, pos);
+        BLOCK_KEYS
+            .iter()
+            .map(|&key| {
+                let value = found
+                    .as_ref()
+                    .and_then(|attrs| attrs.get(key).cloned())
+                    .unwrap_or(Any::Null);
+                (key.into(), value)
+            })
+            .collect()
+    }
+
+    /// `(start, end, has)` for each uniformly formatted run of the body: does
+    /// the run carry inline `key`?
+    fn mark_runs<T: ReadTxn>(&self, txn: &T, key: &str) -> Vec<(usize, usize, bool)> {
+        let mut runs = Vec::new();
+        let mut offset = 0usize;
+        for diff in self.body.diff(txn, |_| ()) {
+            let Out::Any(Any::String(chunk)) = &diff.insert else {
+                continue;
+            };
+            let has = diff
+                .attributes
+                .as_deref()
+                .is_some_and(|attrs| matches!(attrs.get(key), Some(Any::Bool(true))));
+            runs.push((offset, offset + chunk.len(), has));
+            offset += chunk.len();
+        }
+        runs
+    }
+
     pub fn title(&self) -> String {
         self.title.get_string(&self.doc.transact())
     }
@@ -155,6 +350,38 @@ impl VeilDoc {
         }
         flush(&mut txn, run_tag, &mut run);
     }
+}
+
+/// `at` must lie within `s` and on a char boundary.
+fn check_offset(s: &str, at: usize) -> Result<(), DocError> {
+    if at > s.len() {
+        Err(DocError::Range)
+    } else if !s.is_char_boundary(at) {
+        Err(DocError::Boundary)
+    } else {
+        Ok(())
+    }
+}
+
+fn check_range(s: &str, range: &Range<usize>) -> Result<(), DocError> {
+    if range.start > range.end {
+        return Err(DocError::Range);
+    }
+    check_offset(s, range.start)?;
+    check_offset(s, range.end)
+}
+
+/// Largest offset local edits may reach: just before the final `'\n'`.
+fn edit_limit(s: &str) -> usize {
+    if s.ends_with('\n') {
+        s.len() - 1
+    } else {
+        s.len()
+    }
+}
+
+fn to_u32(n: usize) -> Result<u32, DocError> {
+    u32::try_from(n).map_err(|_| DocError::Range)
 }
 
 fn push_span(spans: &mut Vec<Span>, text: &str, marks: Marks) {
@@ -287,6 +514,136 @@ mod tests {
         let b = BlockAttrs::from_attrs(&a);
         assert_eq!(b.kind, BlockKind::Heading(3));
         assert_eq!(b.indent, 8);
+    }
+
+    /// Builds a document from `(text, attrs)` lines, bypassing the public ops.
+    fn doc_with_lines(lines: &[(&str, BlockAttrs)]) -> VeilDoc {
+        let d = VeilDoc::new();
+        {
+            let mut txn = d.local_txn();
+            let mut pos = 0u32;
+            for (text, attrs) in lines {
+                d.body
+                    .insert_with_attributes(&mut txn, pos, text, Marks::default().to_attrs());
+                pos += text.len() as u32;
+                d.body
+                    .insert_with_attributes(&mut txn, pos, "\n", attrs.to_attrs());
+                pos += 1;
+            }
+        }
+        d
+    }
+
+    fn heading(level: u8) -> BlockAttrs {
+        BlockAttrs {
+            kind: BlockKind::Heading(level),
+            indent: 0,
+            quote: true,
+        }
+    }
+
+    fn bullet() -> BlockAttrs {
+        BlockAttrs {
+            kind: BlockKind::Bullet,
+            indent: 2,
+            quote: false,
+        }
+    }
+
+    fn kinds(d: &VeilDoc) -> Vec<(String, BlockAttrs)> {
+        d.snapshot()
+            .into_iter()
+            .map(|b| {
+                let text: String = b.spans.iter().map(|s| s.text.as_str()).collect();
+                (text, b.attrs)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn delete_join_keeps_first_line_attrs() {
+        let d = doc_with_lines(&[("ab", heading(2)), ("cd", bullet())]);
+        d.delete(1..4).unwrap();
+        assert_eq!(kinds(&d), vec![("ad".to_owned(), heading(2))]);
+        assert_eq!(d.text(), "ad\n");
+    }
+
+    #[test]
+    fn delete_join_takes_last_line_attrs_when_first_line_is_emptied() {
+        let d = doc_with_lines(&[("ab", heading(2)), ("cd", bullet())]);
+        d.delete(0..4).unwrap();
+        assert_eq!(kinds(&d), vec![("d".to_owned(), bullet())]);
+
+        // Deleting exactly the first line and its break.
+        let d = doc_with_lines(&[("ab", heading(2)), ("cd", bullet())]);
+        d.delete(0..3).unwrap();
+        assert_eq!(kinds(&d), vec![("cd".to_owned(), bullet())]);
+
+        // An empty first line counts as emptied.
+        let d = doc_with_lines(&[("", heading(1)), ("cd", bullet())]);
+        d.delete(0..1).unwrap();
+        assert_eq!(kinds(&d), vec![("cd".to_owned(), bullet())]);
+    }
+
+    #[test]
+    fn delete_join_across_three_lines_and_into_the_final_line() {
+        let d = doc_with_lines(&[
+            ("ab", heading(1)),
+            ("cd", bullet()),
+            ("ef", BlockAttrs::default()),
+        ]);
+        d.delete(1..d.len()).unwrap();
+        assert_eq!(kinds(&d), vec![("a".to_owned(), heading(1))]);
+
+        let d = doc_with_lines(&[
+            ("ab", heading(1)),
+            ("cd", bullet()),
+            ("ef", BlockAttrs::default()),
+        ]);
+        d.delete(1..7).unwrap();
+        assert_eq!(kinds(&d), vec![("af".to_owned(), heading(1))]);
+    }
+
+    #[test]
+    fn delete_within_a_line_leaves_line_attrs_alone() {
+        let d = doc_with_lines(&[("abc", heading(3)), ("d", bullet())]);
+        d.delete(1..2).unwrap();
+        assert_eq!(
+            kinds(&d),
+            vec![("ac".to_owned(), heading(3)), ("d".to_owned(), bullet())]
+        );
+    }
+
+    #[test]
+    fn insert_beside_block_lines_carries_no_block_attrs() {
+        let d = doc_with_lines(&[("ab", heading(2)), ("cd", bullet())]);
+        d.insert(2, "X", Marks::default()).unwrap(); // end of the heading line
+        d.insert(4, "Y", bold()).unwrap(); // start of the bullet line
+        assert_eq!(d.text(), "abX\nYcd\n");
+        assert_eq!(
+            kinds(&d),
+            vec![("abX".to_owned(), heading(2)), ("Ycd".to_owned(), bullet())]
+        );
+        let blocks = d.snapshot();
+        assert_eq!(blocks[1].spans[0].marks, bold());
+        assert_eq!(blocks[0].spans.len(), 1);
+    }
+
+    #[test]
+    fn toggle_across_lines_skips_breaks_and_keeps_line_attrs() {
+        let d = doc_with_lines(&[("ab", heading(2)), ("cd", bullet())]);
+        d.toggle_mark(1..4, Mark::Italic).unwrap();
+        let blocks = d.snapshot();
+        assert_eq!(blocks[0].attrs, heading(2));
+        assert_eq!(blocks[1].attrs, bullet());
+        assert!(!blocks[0].spans[0].marks.italic);
+        assert!(blocks[0].spans[1].marks.italic);
+        assert!(blocks[1].spans[0].marks.italic);
+        assert_eq!(blocks[1].spans[0].text, "c");
+        assert!(!blocks[1].spans[1].marks.italic);
+        // Everything in range is italic now, so toggling again clears it.
+        d.toggle_mark(1..4, Mark::Italic).unwrap();
+        assert!(d.snapshot().iter().all(|b| b.spans.len() == 1));
     }
 
     /// Full-state update exchange from `from` to `to`.

@@ -11,6 +11,16 @@ pub const TITLE_TEXT: &str = "title";
 /// Hard line break inside a single block (U+2028).
 pub const HARD_BREAK: char = '\u{2028}';
 
+/// Every line-attribute key stored on a line's terminating `'\n'`.
+pub(crate) const BLOCK_KEYS: [&str; 6] = [
+    "header",
+    "list",
+    "indent",
+    "blockquote",
+    "code-block",
+    "rule",
+];
+
 /// Maximum list indentation level.
 const MAX_INDENT: u8 = 8;
 
@@ -20,6 +30,8 @@ pub enum DocError {
     Boundary,
     #[error("offset out of range")]
     Range,
+    #[error("text contains a line break; split the block instead")]
+    Newline,
     #[error("update could not be decoded")]
     Update,
 }
