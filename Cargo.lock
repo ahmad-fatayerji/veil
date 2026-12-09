@@ -7168,6 +7168,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures-util",
  "keyring",
+ "loro",
  "reqwest",
  "rustls",
  "serde",
@@ -7176,6 +7177,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.28.0",
+ "veil-doc",
  "veil-protocol",
  "webrtc",
 ]

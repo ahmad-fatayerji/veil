@@ -1,14 +1,17 @@
 //! Native Veil networking: server HTTP client, saved settings and credentials,
 //! and the signaling WebSocket. Secrets and decrypted signaling never reach logs.
 
+mod awareness;
 mod error;
 mod link;
 mod server;
 mod settings;
 mod signaling;
+mod sync;
 #[cfg(test)]
 mod test_support;
 
+pub use awareness::{participant_color, participant_name, Activity, LocalPresence, Participant};
 pub use error::NetError;
 pub use link::{IceServer, Link, LinkState, PathKind, Phase};
 pub use server::{
@@ -19,3 +22,4 @@ pub use settings::{
     load_settings, load_settings_from, save_settings, settings_dir, NetworkSettings,
 };
 pub use signaling::SignalingSocket;
+pub use sync::{DocSync, Transport};
