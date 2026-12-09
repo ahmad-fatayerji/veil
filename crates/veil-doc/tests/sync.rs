@@ -327,12 +327,19 @@ proptest! {
         cases: 256,
         max_shrink_iters: 2_000,
         failure_persistence: None,
+        // Fixed inputs and (below) fixed client ids: yrs merge order depends
+        // on client ids, so a failure always reproduces and shrinks reliably.
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x7665_696c),
         ..ProptestConfig::default()
     })]
 
     #[test]
     fn random_ops_converge(steps in schedule()) {
-        let docs = [VeilDoc::new(), VeilDoc::new(), VeilDoc::new()];
+        let docs = [
+            VeilDoc::with_client_id(1),
+            VeilDoc::with_client_id(2),
+            VeilDoc::with_client_id(3),
+        ];
         for (peer, op, link) in &steps {
             apply(&docs[*peer], op);
             if let Some((from, to)) = *link {

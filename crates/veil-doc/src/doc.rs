@@ -72,6 +72,17 @@ impl VeilDoc {
         })
     }
 
+    /// A new document with a fixed yrs client id, so tests can reproduce a
+    /// particular merge order. Real peers must use [`Self::new`].
+    #[doc(hidden)]
+    pub fn with_client_id(client_id: u64) -> Self {
+        Self::with_options(Options {
+            offset_kind: OffsetKind::Bytes,
+            client_id: yrs::ClientID::new(client_id),
+            ..Default::default()
+        })
+    }
+
     fn with_options(options: Options) -> Self {
         let doc = Doc::with_options(options);
         let body = doc.get_or_insert_text(DOCUMENT_TEXT);
