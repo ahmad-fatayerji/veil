@@ -88,3 +88,15 @@ fn peer_ice_validation() {
         assert!(validate_ice_server_url(invalid, IceKind::Stun).is_err());
     }
 }
+
+#[test]
+fn short_link_lookup_matches_ts() {
+    let v = fixture();
+    for case in v["shortLinks"].as_array().unwrap() {
+        let link: ShortLink = serde_json::from_value(case["link"].clone()).unwrap();
+        let (reference, lookup) = short_link_lookup(&link).unwrap();
+        assert_eq!(reference, case["reference"]);
+        assert_eq!(lookup, case["lookup"]);
+        assert_eq!(sha256_hex(&lookup), case["lookupHash"]);
+    }
+}

@@ -102,6 +102,12 @@ struct ShortKeys {
     aad: Vec<u8>,
 }
 
+/// The `(reference, lookup)` pair a guest sends to `/v3/invitations/resolve`.
+pub fn short_link_lookup(link: &ShortLink) -> Result<(String, String), ProtocolError> {
+    let keys = short_link_keys(link)?;
+    Ok((keys.reference, keys.lookup))
+}
+
 fn short_link_keys(link: &ShortLink) -> Result<ShortKeys, ProtocolError> {
     let code = URL_SAFE_NO_PAD
         .decode(&link.code)
