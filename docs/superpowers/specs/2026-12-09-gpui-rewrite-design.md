@@ -117,6 +117,13 @@ conventions (`- [ ]`, `1.`, fenced code, `---`). Markdown view edits go through 
 diff of the serialized source applied as minimal Delta operations so remote cursors
 stay stable.
 
+The line index mirrors the body in Ropey and stores block attributes in a
+chunked, line-counted RRB tree. Local commits, imports, and undo update it
+from Loro text events. Full document reads and history exports scale with
+the data they return. Markdown apply reuses the previous parse for isolated
+text edits when it can verify the affected block and the Loro version, and
+uses a line diff with per-line character diffs for larger changes. Resolving\na cursor whose anchor was deleted can require Loro to consult its history.
+
 ### Editor (`veil-editor`)
 
 A custom GPUI `Element` that lays out blocks with GPUI's text system (shaped and
