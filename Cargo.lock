@@ -6492,6 +6492,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "veil-net"
+version = "0.1.0"
+dependencies = [
+ "dirs 7.0.0",
+ "futures-util",
+ "keyring",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.28.0",
+ "veil-protocol",
+]
+
+[[package]]
 name = "veil-protocol"
 version = "0.1.0"
 dependencies = [
