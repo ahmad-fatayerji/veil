@@ -1067,3 +1067,18 @@ fn deep_nesting_clamps_to_the_deepest_indent() {
         .collect();
     assert_eq!(indents, vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8]);
 }
+
+#[test]
+fn code_spans_left_touching_by_a_dropped_mark_are_one_span() {
+    // Strike cannot be written around the first code span here and is
+    // dropped; the two code spans then share their marks and must not be
+    // written as two touching fences (``a`x````a`x``).
+    let out = md(vec![pieces(vec![
+        ("a", combo(1)),
+        ("a", combo(7)),
+        ("a`x", mk(true, false, true, true)),
+        ("a`x", mk(true, false, false, true)),
+    ])]);
+    let text: String = marked_chars(&out).iter().map(|(c, _)| *c).collect();
+    assert_eq!(text, "aaa`xa`x", "{out:?}");
+}

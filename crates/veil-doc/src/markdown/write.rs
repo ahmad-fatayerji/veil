@@ -282,7 +282,9 @@ fn inline(spans: &[Span], mode: Mode) -> Vec<String> {
         if !w.dropped {
             return w.lines;
         }
-        toks = w.toks;
+        // Runs whose marks became equal are one run again: two code spans
+        // written side by side would merge their fences.
+        toks = merge_equal(w.toks);
     }
 }
 
@@ -434,7 +436,11 @@ fn shrink_marks(mut toks: Vec<Tok>) -> Vec<Tok> {
         toks = out;
     }
 
-    // Merge neighbours that ended up with the same marks.
+    merge_equal(toks)
+}
+
+/// Joins neighbouring text tokens with the same marks.
+fn merge_equal(toks: Vec<Tok>) -> Vec<Tok> {
     let mut merged: Vec<Tok> = Vec::with_capacity(toks.len());
     for tok in toks {
         if let (Some(Tok::Text(prev, pm)), Tok::Text(s, m)) = (merged.last_mut(), &tok) {
