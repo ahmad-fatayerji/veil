@@ -80,3 +80,16 @@ fn is_reserved(name: &str) -> bool {
         }
     }
 }
+
+/// Makes a live document match edited Markdown `source` (e.g. typed in a
+/// source view): the title becomes the leading H1 (or `""` without one) and
+/// the body the parsed blocks.
+///
+/// Only the differences are written (a character diff, then formatting of
+/// just the runs and lines that differ), so concurrent edits elsewhere
+/// survive. It is one local transaction and its own undo step, never merged
+/// with typing just before or after.
+pub fn apply_markdown(doc: &VeilDoc, source: &str) {
+    let (title, blocks) = parse::parse_blocks(source);
+    doc.apply_blocks(title.as_deref().unwrap_or(""), &blocks);
+}

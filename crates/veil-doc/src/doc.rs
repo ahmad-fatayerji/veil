@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod apply;
 mod blocks;
 
 use yrs::types::text::Diff;
@@ -574,12 +575,21 @@ impl VeilDoc {
     /// Replaces the title, writing only the minimal character diff.
     pub fn set_title(&self, title: &str) {
         let lock = self.lock();
-        let old = self.title();
+        if self.title() == title {
+            return;
+        }
+        let mut txn = self.local_txn(&lock);
+        self.write_title(&mut txn, title);
+    }
+
+    /// Makes the title `title` inside `txn`, writing only the minimal
+    /// character diff (nothing when it is already equal).
+    pub(crate) fn write_title(&self, txn: &mut TransactionMut, title: &str) {
+        let old = self.title.get_string(txn);
         if old == title {
             return;
         }
         let diff = TextDiff::from_chars(old.as_str(), title);
-        let mut txn = self.local_txn(&lock);
         let mut pos = 0u32;
         // Coalesce runs of the same tag so each run is one yrs operation.
         let mut run = String::new();
@@ -598,12 +608,12 @@ impl VeilDoc {
         };
         for change in diff.iter_all_changes() {
             if change.tag() != run_tag {
-                flush(&mut txn, run_tag, &mut run);
+                flush(txn, run_tag, &mut run);
                 run_tag = change.tag();
             }
             run.push_str(change.value());
         }
-        flush(&mut txn, run_tag, &mut run);
+        flush(txn, run_tag, &mut run);
     }
 }
 

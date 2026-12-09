@@ -1182,3 +1182,177 @@ fn loading_a_large_file_is_fast() {
         assert!(large < Duration::from_secs(10), "{name}: {large:?}");
     }
 }
+
+// ---- Applying edited source ----
+
+use veil_doc::apply_markdown;
+
+/// Full-state exchange from `from` to `to` through the public sync API.
+fn sync_into(from: &VeilDoc, to: &VeilDoc) {
+    let update = from.encode_diff(&to.state_vector()).unwrap();
+    to.apply_update(&update).unwrap();
+}
+
+#[test]
+fn applies_edited_source() {
+    let d = loaded("# Plan\n\nFirst\n");
+    apply_markdown(&d, "# Renamed\n\n## Agenda\n\nFirst and *more*\n");
+    assert_eq!(d.title(), "Renamed");
+    assert_eq!(
+        save_markdown(&d),
+        "# Renamed\n\n## Agenda\n\nFirst and *more*\n"
+    );
+    apply_markdown(&d, "No heading\n");
+    assert_eq!(d.title(), "");
+    assert_eq!(save_markdown(&d), "No heading\n");
+}
+
+#[test]
+fn keeps_concurrent_edit_elsewhere() {
+    let editor = loaded("# Notes\n\nFirst\n\nSecond\n");
+    let collaborator = VeilDoc::new();
+    sync_into(&editor, &collaborator);
+    apply_markdown(&editor, "# Notes\n\nFirst changed\n\nSecond\n");
+    let at = collaborator.text().find("Second").unwrap() + "Second".len();
+    collaborator.insert(at, " too", Marks::default()).unwrap();
+    sync_into(&editor, &collaborator);
+    sync_into(&collaborator, &editor);
+    assert_eq!(
+        save_markdown(&editor),
+        "# Notes\n\nFirst changed\n\nSecond too\n"
+    );
+    assert_eq!(save_markdown(&collaborator), save_markdown(&editor));
+}
+
+#[test]
+fn apply_is_one_undo_step() {
+    let d = loaded("# Plan\n\nFirst **bold**\n\n- item\n");
+    let before = save_markdown(&d);
+    apply_markdown(
+        &d,
+        "# Other\n\n## First *bold*\n\n1. item two\n\nNew line\n",
+    );
+    assert_eq!(
+        save_markdown(&d),
+        "# Other\n\n## First *bold*\n\n1. item two\n\nNew line\n"
+    );
+    assert!(d.undo());
+    assert_eq!(save_markdown(&d), before);
+    assert!(!d.undo(), "loading is not an undo step");
+    assert!(d.redo());
+    assert_eq!(
+        save_markdown(&d),
+        "# Other\n\n## First *bold*\n\n1. item two\n\nNew line\n"
+    );
+}
+
+/// Typing right before (or after) an apply is never merged into its undo
+/// step, even within the capture timeout.
+#[test]
+fn apply_never_merges_with_adjacent_typing() {
+    let d = loaded("Hello\n");
+    d.insert(5, "!", Marks::default()).unwrap();
+    apply_markdown(&d, "Hello! there\n");
+    d.insert(0, ">", Marks::default()).unwrap();
+    assert!(d.undo());
+    assert_eq!(save_markdown(&d), "Hello! there\n");
+    assert!(d.undo());
+    assert_eq!(save_markdown(&d), "Hello!\n");
+    assert!(d.undo());
+    assert_eq!(save_markdown(&d), "Hello\n");
+}
+
+#[test]
+fn applying_unchanged_source_changes_nothing() {
+    let source = "# Plan\n\nFirst **bold**\n\n- item\n";
+    let d = loaded(source);
+    let sv = d.state_vector();
+    apply_markdown(&d, source);
+    assert_eq!(d.state_vector(), sv, "nothing was written");
+    assert!(!d.undo());
+}
+
+#[test]
+fn inserted_text_carries_exactly_its_own_formatting() {
+    let d = loaded("## **Bold** end\n");
+    apply_markdown(&d, "## **Bold**plain\n\n- x\n");
+    let blocks = d.snapshot();
+    assert_eq!(blocks[0].attrs.kind, BlockKind::Heading(2));
+    assert_eq!(
+        blocks[0].spans,
+        vec![
+            Span {
+                text: "Bold".into(),
+                marks: mk(true, false, false, false)
+            },
+            Span {
+                text: "plain".into(),
+                marks: Marks::default()
+            },
+        ]
+    );
+    assert_eq!(blocks[1].attrs.kind, BlockKind::Bullet);
+    // Later typing at the end of the bold run inherits nothing either.
+    d.insert(4, "z", Marks::default()).unwrap();
+    assert_eq!(d.snapshot()[0].spans[1].text, "zplain");
+}
+
+#[test]
+fn formatting_only_changes_are_applied() {
+    let d = loaded("a b c\n\nline\n");
+    apply_markdown(&d, "a **b** ~~c~~\n\n> - [x] line\n");
+    assert_eq!(save_markdown(&d), "a **b** ~~c~~\n\n> - [x] line\n");
+    apply_markdown(&d, "a b c\n\n```rs\nline\n```\n");
+    assert_eq!(save_markdown(&d), "a b c\n\n```rs\nline\n```\n");
+    assert_eq!(d.text(), "a b c\nline\n");
+}
+
+#[test]
+fn applies_multibyte_edits() {
+    let d = loaded("# é日\n\nRéunion 日本語 😀\n");
+    apply_markdown(&d, "# é日本\n\nRéunions 日語 😀😀 *é*\n");
+    assert_eq!(d.title(), "é日本");
+    assert_eq!(save_markdown(&d), "# é日本\n\nRéunions 日語 😀😀 *é*\n");
+}
+
+#[test]
+fn applies_to_a_fresh_or_emptied_document() {
+    let d = VeilDoc::new();
+    apply_markdown(&d, "# T\n\nBody\n");
+    assert_eq!(save_markdown(&d), "# T\n\nBody\n");
+    apply_markdown(&d, "");
+    assert_eq!(save_markdown(&d), "");
+    assert_eq!(d.text(), "\n", "the final line ending stays");
+}
+
+/// Timing guard (absolute): applying a one-character change to a ~2 000-line
+/// document must stay well under one keystroke's budget, even in debug.
+#[test]
+fn applying_a_small_edit_to_a_large_document_is_fast() {
+    use std::time::{Duration, Instant};
+    let source: String = (0..500)
+        .map(|i| {
+            format!(
+                "## Part {i}\n\nSome **bold** and *italic* text {i}.\n\n- item {i}\n- second\n\n"
+            )
+        })
+        .collect();
+    // The writer's canonical form ends with a single line break.
+    let source = format!("{}\n", source.trim_end());
+    let d = loaded(&source);
+    assert!(d.snapshot().len() >= 2_000);
+    let edited = source.replacen("text 250.", "text 250!.", 1);
+    let best = (0..3)
+        .map(|k| {
+            let next = if k % 2 == 0 { &edited } else { &source };
+            let started = Instant::now();
+            apply_markdown(&d, next);
+            let elapsed = started.elapsed();
+            assert_eq!(save_markdown(&d), *next);
+            elapsed
+        })
+        .min()
+        .unwrap_or_default();
+    println!("one-char apply on a 2 000-line document: {best:?}");
+    assert!(best < Duration::from_millis(200), "{best:?}");
+}

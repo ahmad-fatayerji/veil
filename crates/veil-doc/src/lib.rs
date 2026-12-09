@@ -9,7 +9,9 @@ mod markdown;
 mod model;
 
 pub use doc::{UpdateSubscription, VeilDoc};
-pub use markdown::{load_markdown, save_markdown, suggested_filename, write_blocks};
+pub use markdown::{
+    apply_markdown, load_markdown, save_markdown, suggested_filename, write_blocks,
+};
 pub use model::{
     Block, BlockAttrs, BlockKind, DocError, Mark, Marks, Span, DOCUMENT_TEXT, HARD_BREAK,
     TITLE_TEXT,
