@@ -22,7 +22,7 @@ pub(crate) const BLOCK_KEYS: [&str; 6] = [
 ];
 
 /// Maximum list indentation level.
-const MAX_INDENT: u8 = 8;
+pub(crate) const MAX_INDENT: u8 = 8;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum DocError {

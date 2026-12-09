@@ -3,6 +3,8 @@
 use similar::{ChangeTag, TextDiff};
 use std::ops::Range;
 
+mod blocks;
+
 use yrs::types::text::Diff;
 use yrs::types::Attrs;
 use yrs::Any;
@@ -77,9 +79,12 @@ impl VeilDoc {
     /// only from a remote peer) yields a final paragraph block; an empty body
     /// yields one empty paragraph.
     pub fn snapshot(&self) -> Vec<Block> {
-        let txn = self.doc.transact();
-        let diffs: Vec<Diff<()>> = self.body.diff(&txn, |_| ());
-        drop(txn);
+        self.blocks_in(&self.doc.transact())
+    }
+
+    /// [`Self::snapshot`] inside an already open transaction.
+    fn blocks_in<T: ReadTxn>(&self, txn: &T) -> Vec<Block> {
+        let diffs: Vec<Diff<()>> = self.body.diff(txn, |_| ());
 
         let mut blocks = Vec::new();
         let mut spans: Vec<Span> = Vec::new();
