@@ -219,6 +219,77 @@ fn remote_body_without_final_newline_is_tolerated_not_repaired() {
     d.snapshot();
 }
 
+/// One thread applies a peer's updates while another edits, undoes, redoes
+/// and ends undo steps locally on the same doc. No panic, no deadlock, and
+/// the two docs converge.
+#[test]
+fn remote_updates_and_local_undo_on_two_threads() {
+    use std::sync::mpsc;
+    use std::thread;
+
+    let shared = Arc::new(VeilDoc::new());
+    shared.insert(0, "start", Marks::default()).unwrap();
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let sub = shared.observe_updates(move |u| {
+        let _ = tx.send(u.to_vec());
+    });
+
+    let remote = {
+        let shared = shared.clone();
+        thread::spawn(move || {
+            let peer = VeilDoc::new();
+            sync(&shared, &peer);
+            for i in 0..300 {
+                peer.insert(peer.len(), "R", Marks::default()).unwrap();
+                if i % 7 == 0 {
+                    peer.split_block(peer.len()).unwrap();
+                }
+                sync(&peer, &shared);
+                if i % 5 == 0 {
+                    sync(&shared, &peer);
+                }
+            }
+            peer
+        })
+    };
+    let local = {
+        let shared = shared.clone();
+        thread::spawn(move || {
+            for i in 0..300 {
+                shared.insert(0, "l", Marks::default()).unwrap();
+                match i % 4 {
+                    0 => shared.stop_capturing(),
+                    1 => {
+                        shared.undo();
+                    }
+                    2 => {
+                        shared.redo();
+                    }
+                    _ => shared.set_title(&format!("t{i}")),
+                }
+            }
+        })
+    };
+    local.join().expect("local thread panicked");
+    let peer = remote.join().expect("remote thread panicked");
+    drop(sub);
+
+    sync_both(&shared, &peer);
+    assert_eq!(shared.text(), peer.text());
+    assert_eq!(shared.snapshot(), peer.snapshot());
+    assert_eq!(shared.title(), peer.title());
+    assert!(shared.text().ends_with('\n'));
+    assert_eq!(peer.text().matches('R').count(), 300);
+    // Every observed update replays into an equal doc.
+    let replay = VeilDoc::new();
+    for u in rx.try_iter() {
+        replay.apply_update(&u).unwrap();
+    }
+    // Updates written before subscribing ("start") are missing; send them.
+    sync(&shared, &replay);
+    assert_eq!(replay.text(), shared.text());
+}
+
 // ------------------------------------------------------------ proptest
 
 #[derive(Clone, Debug)]

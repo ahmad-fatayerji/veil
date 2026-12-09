@@ -3,7 +3,7 @@
 use similar::{ChangeTag, TextDiff};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 mod blocks;
 
@@ -33,11 +33,34 @@ const MATERIALIZE_ORIGIN: &str = "veil-materialize";
 /// Local edits closer together than this form one undo step.
 const CAPTURE_TIMEOUT_MILLIS: u64 = 500;
 
+/// The undo manager behind its mutex.
+///
+/// yrs runs the manager's after-transaction hook on every committed write
+/// transaction, mutating the manager through a raw pointer. So every write
+/// transaction on the doc (local, materializing, remote, (un)subscribing) is
+/// opened and committed while this mutex is held, the same lock `undo`,
+/// `redo` and `stop_capturing` take. Lock order: this mutex, then the yrs
+/// transaction.
+type SharedUndo = Arc<Mutex<UndoManager<()>>>;
+
+/// Proof that the undo mutex is held; see [`SharedUndo`].
+pub(crate) type UndoLock<'a> = MutexGuard<'a, UndoManager<()>>;
+
+fn lock_undo(undo: &Mutex<UndoManager<()>>) -> UndoLock<'_> {
+    undo.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+type EditGapHook = Box<dyn Fn(&VeilDoc) + Send>;
+
 pub struct VeilDoc {
     doc: Doc,
     body: TextRef,
     title: TextRef,
-    undo: Mutex<UndoManager<()>>,
+    undo: SharedUndo,
+    /// Test hook run between validating an edit and opening its transaction.
+    #[cfg(test)]
+    edit_gap: Mutex<Option<EditGapHook>>,
 }
 
 /// Keeps an [`VeilDoc::observe_updates`] callback registered; dropping it
@@ -45,13 +68,15 @@ pub struct VeilDoc {
 #[must_use = "dropping the subscription unsubscribes immediately"]
 pub struct UpdateSubscription {
     doc: Doc,
+    undo: SharedUndo,
     key: Origin,
 }
 
 impl Drop for UpdateSubscription {
     fn drop(&mut self) {
-        // Fails only while a transaction is open; nothing useful to do then.
-        let _ = self.doc.unobserve_update_v1(self.key.clone());
+        let _lock = lock_undo(&self.undo);
+        let txn = self.doc.transact_mut();
+        txn.unobserve_update_v1(self.key.clone());
     }
 }
 
@@ -98,31 +123,32 @@ impl VeilDoc {
             doc,
             body,
             title,
-            undo: Mutex::new(undo),
+            undo: Arc::new(Mutex::new(undo)),
+            #[cfg(test)]
+            edit_gap: Mutex::new(None),
         }
     }
 
-    fn undo_manager(&self) -> MutexGuard<'_, UndoManager<()>> {
-        self.undo
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Takes the undo mutex; hold it across any write transaction.
+    pub(crate) fn lock(&self) -> UndoLock<'_> {
+        lock_undo(&self.undo)
     }
 
     /// Reverts the latest local undo step (edits by peers are never undone).
     /// Returns whether anything changed.
     pub fn undo(&self) -> bool {
-        self.undo_manager().undo_blocking()
+        self.lock().undo_blocking()
     }
 
     /// Re-applies the latest undone step. Returns whether anything changed.
     pub fn redo(&self) -> bool {
-        self.undo_manager().redo_blocking()
+        self.lock().redo_blocking()
     }
 
     /// Ends the current undo step: the next local edit starts a new one even
     /// within the capture timeout (e.g. at word boundaries).
     pub fn stop_capturing(&self) {
-        self.undo_manager().reset();
+        self.lock().reset();
     }
 
     /// The encoded (v1) state vector, to send to a peer.
@@ -141,37 +167,46 @@ impl VeilDoc {
     /// it is never captured by undo.
     pub fn apply_update(&self, update: &[u8]) -> Result<(), DocError> {
         let update = Update::decode_v1(update).map_err(|_| DocError::Update)?;
-        self.doc
-            .transact_mut_with(REMOTE_ORIGIN)
-            .apply_update(update)
-            .map_err(|_| DocError::Update)
+        let _lock = self.lock();
+        let mut txn = self.doc.transact_mut_with(REMOTE_ORIGIN);
+        txn.apply_update(update).map_err(|_| DocError::Update)
     }
 
     /// Calls `f` with the v1 update of every committed transaction, local or
     /// remote, until the returned subscription is dropped.
+    ///
+    /// `f` runs while the doc is locked for writing: it must not call back
+    /// into this `VeilDoc` (or drop its subscription), which would deadlock.
+    /// Forward the bytes to a channel instead.
     pub fn observe_updates(&self, f: impl Fn(&[u8]) + Send + Sync + 'static) -> UpdateSubscription {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let key = Origin::from(format!(
             "veil-updates-{}",
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        self.doc
-            .observe_update_v1(key.clone(), move |_, event| f(&event.update))
-            .expect("no transaction is open while subscribing");
+        {
+            let _lock = self.lock();
+            let mut txn = self.doc.transact_mut();
+            txn.observe_update_v1(key.clone(), move |_, event| f(&event.update));
+        }
         UpdateSubscription {
             doc: self.doc.clone(),
+            undo: self.undo.clone(),
             key,
         }
     }
 
-    /// The underlying yrs document (for awareness and sync framing).
+    /// The underlying yrs document (for awareness and sync framing). Read it
+    /// only: write through [`Self::apply_update`], since every write
+    /// transaction must hold the undo lock.
     pub fn yrs_doc(&self) -> &Doc {
         &self.doc
     }
 
-    /// Opens a write transaction tagged with the local origin. Every write
-    /// goes through here.
-    pub(crate) fn local_txn(&self) -> TransactionMut<'_> {
+    /// Opens a write transaction tagged with the local origin. Every local
+    /// write goes through here; the transaction borrows `_lock`, so it always
+    /// commits before the undo mutex is released.
+    pub(crate) fn local_txn<'a>(&'a self, _lock: &'a UndoLock<'_>) -> TransactionMut<'a> {
         self.doc.transact_mut_with(LOCAL_ORIGIN)
     }
 
@@ -260,7 +295,8 @@ impl VeilDoc {
         if text.contains('\n') {
             return Err(DocError::Newline);
         }
-        let (mut txn, s) = self.begin_edit(|s| check_offset(s, at))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
         let at = at.min(edit_limit(&s));
         if text.is_empty() {
             return Ok(());
@@ -277,7 +313,8 @@ impl VeilDoc {
     /// first line touched, unless that line's content was entirely deleted, in
     /// which case it keeps the last line's attributes.
     pub fn delete(&self, range: Range<usize>) -> Result<(), DocError> {
-        let (mut txn, s) = self.begin_edit(|s| check_range(s, &range))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_range(s, &range))?;
         let end = range.end.min(edit_limit(&s));
         self.delete_joining(&mut txn, &s, range.start, end)
     }
@@ -319,7 +356,8 @@ impl VeilDoc {
     /// Toggles `mark` over `range`: on when any character lacks it, off when
     /// every one has it. Line breaks are skipped.
     pub fn toggle_mark(&self, range: Range<usize>, mark: Mark) -> Result<(), DocError> {
-        let (mut txn, s) = self.begin_edit(|s| check_range(s, &range))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_range(s, &range))?;
 
         let mut segments = Vec::new();
         let mut pos = range.start;
@@ -370,24 +408,32 @@ impl VeilDoc {
             .unwrap_or_default()
     }
 
-    /// Starts a local edit: validates the current body with `check`, then,
-    /// if the body is empty, materializes its trailing `'\n'` (see
-    /// [`Self::ensure_trailing_newline`]) in a separate transaction that undo
-    /// does not track, and finally opens the local transaction. Returns it
-    /// with the body text as it stands then. Nothing is written when `check`
-    /// fails.
-    pub(crate) fn begin_edit(
-        &self,
-        check: impl FnOnce(&str) -> Result<(), DocError>,
-    ) -> Result<(TransactionMut<'_>, String), DocError> {
+    /// Starts a local edit under `lock`: validates the current body with
+    /// `check`, then, if the body is empty, materializes its trailing `'\n'`
+    /// (see [`Self::ensure_trailing_newline`]) in a separate transaction that
+    /// undo does not track, and finally opens the local transaction and
+    /// validates again against the body it sees, so offsets are always
+    /// checked against the exact text the edit slices. Returns the
+    /// transaction with that text. On an error nothing is edited (an
+    /// already materialized `'\n'` stays).
+    pub(crate) fn begin_edit<'a>(
+        &'a self,
+        lock: &'a UndoLock<'_>,
+        check: impl Fn(&str) -> Result<(), DocError>,
+    ) -> Result<(TransactionMut<'a>, String), DocError> {
         let before = self.text();
         check(&before)?;
         if before.is_empty() {
             let mut txn = self.doc.transact_mut_with(MATERIALIZE_ORIGIN);
             self.ensure_trailing_newline(&mut txn);
         }
-        let txn = self.local_txn();
+        #[cfg(test)]
+        if let Some(hook) = self.edit_gap.lock().unwrap().as_ref() {
+            hook(self);
+        }
+        let txn = self.local_txn(lock);
         let s = self.body.get_string(&txn);
+        check(&s)?;
         Ok((txn, s))
     }
 
@@ -447,12 +493,13 @@ impl VeilDoc {
 
     /// Replaces the title, writing only the minimal character diff.
     pub fn set_title(&self, title: &str) {
+        let lock = self.lock();
         let old = self.title();
         if old == title {
             return;
         }
         let diff = TextDiff::from_chars(old.as_str(), title);
-        let mut txn = self.local_txn();
+        let mut txn = self.local_txn(&lock);
         let mut pos = 0u32;
         // Coalesce runs of the same tag so each run is one yrs operation.
         let mut run = String::new();
@@ -540,7 +587,8 @@ mod tests {
     fn snapshot_splits_lines_marks_and_attrs() {
         let d = VeilDoc::new();
         {
-            let mut txn = d.local_txn();
+            let lock = d.lock();
+            let mut txn = d.local_txn(&lock);
             d.body.insert(&mut txn, 0, "Hi");
             d.body.format(&mut txn, 0, 1, bold().to_attrs());
             d.body.insert_with_attributes(
@@ -600,7 +648,8 @@ mod tests {
         let d = VeilDoc::new();
         assert_eq!(d.text(), "");
         {
-            let mut txn = d.local_txn();
+            let lock = d.lock();
+            let mut txn = d.local_txn(&lock);
             d.ensure_trailing_newline(&mut txn);
             d.ensure_trailing_newline(&mut txn);
         }
@@ -612,7 +661,8 @@ mod tests {
     fn missing_trailing_newline_is_a_paragraph() {
         let d = VeilDoc::new();
         {
-            let mut txn = d.local_txn();
+            let lock = d.lock();
+            let mut txn = d.local_txn(&lock);
             let len = d.body.len(&txn);
             d.body.remove_range(&mut txn, 0, len);
             d.body.insert(&mut txn, 0, "ab");
@@ -648,7 +698,8 @@ mod tests {
     fn doc_with_lines(lines: &[(&str, BlockAttrs)]) -> VeilDoc {
         let d = VeilDoc::new();
         {
-            let mut txn = d.local_txn();
+            let lock = d.lock();
+            let mut txn = d.local_txn(&lock);
             let mut pos = 0u32;
             for (text, attrs) in lines {
                 d.body
@@ -830,5 +881,48 @@ mod tests {
         let client = a.doc.client_id();
         assert_eq!(after.get(&client) - before.get(&client), 1);
         assert!(a.doc.transact().snapshot().delete_set.is_empty());
+    }
+
+    /// Installs a gap hook that, once, replaces the body with `text` + the
+    /// final `'\n'` through a remote-origin transaction.
+    fn replace_body_in_gap(d: &VeilDoc, text: &'static str) {
+        *d.edit_gap.lock().unwrap() = Some(Box::new(move |d: &VeilDoc| {
+            let mut txn = d.doc.transact_mut_with(REMOTE_ORIGIN);
+            let current = d.body.get_string(&txn);
+            if current != format!("{text}\n") {
+                d.body.remove_range(&mut txn, 0, current.len() as u32 - 1);
+                d.body.insert(&mut txn, 0, text);
+            }
+        }));
+    }
+
+    /// A remote change that commits between an op's first validation and
+    /// its transaction (the gap `begin_edit` re-validates) yields an error,
+    /// never an out-of-bounds or mid-char slice, and edits nothing.
+    #[test]
+    fn edit_revalidates_after_a_change_in_the_gap() {
+        // Offsets valid before the gap fall past the end after it.
+        let d = VeilDoc::new();
+        d.insert(0, "abcdef", Marks::default()).unwrap();
+        replace_body_in_gap(&d, "f");
+        assert_eq!(d.toggle_mark(2..6, Mark::Bold), Err(DocError::Range));
+        assert_eq!(d.delete(1..5), Err(DocError::Range));
+        assert_eq!(d.insert(4, "x", Marks::default()), Err(DocError::Range));
+        assert_eq!(d.text(), "f\n");
+
+        // Offsets on a char boundary before the gap land mid-char after it.
+        let d = VeilDoc::new();
+        d.insert(0, "xyz", Marks::default()).unwrap();
+        replace_body_in_gap(&d, "é");
+        assert_eq!(d.split_block(1), Err(DocError::Boundary));
+        assert_eq!(d.join_backward(1), Err(DocError::Boundary));
+        assert_eq!(
+            d.set_block_kind(1..1, BlockKind::Bullet),
+            Err(DocError::Boundary)
+        );
+        assert_eq!(d.insert_rule(1), Err(DocError::Boundary));
+        assert_eq!(d.toggle_task(1), Err(DocError::Boundary));
+        assert_eq!(d.text(), "é\n");
+        assert_eq!(d.snapshot()[0].attrs, BlockAttrs::default());
     }
 }

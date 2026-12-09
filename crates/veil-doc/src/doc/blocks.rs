@@ -128,7 +128,8 @@ impl VeilDoc {
     /// empty list line turns it into a paragraph, and on an empty quoted line
     /// removes the quote, without inserting anything.
     pub fn split_block(&self, at: usize) -> Result<usize, DocError> {
-        let (mut txn, s) = self.begin_edit(|s| check_offset(s, at))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
         let at = at.min(edit_limit(&s));
         let (_, line) = self.line_at(&txn, at);
         let cur = line.attrs.clone();
@@ -175,7 +176,8 @@ impl VeilDoc {
     /// at offset 0 does nothing. An `at` that is not a line start does
     /// nothing either.
     pub fn join_backward(&self, at: usize) -> Result<usize, DocError> {
-        let (mut txn, s) = self.begin_edit(|s| check_offset(s, at))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
         let (_, line) = self.line_at(&txn, at);
         if at != line.start {
             return Ok(at);
@@ -202,7 +204,8 @@ impl VeilDoc {
     /// Inserts a horizontal rule line after the line containing `at`, then an
     /// empty paragraph. Returns the caret in that paragraph.
     pub fn insert_rule(&self, at: usize) -> Result<usize, DocError> {
-        let (mut txn, s) = self.begin_edit(|s| check_offset(s, at))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_offset(s, at))?;
         let at = at.min(edit_limit(&s));
         let (_, line) = self.line_at(&txn, at);
 
@@ -231,7 +234,8 @@ impl VeilDoc {
         range: Range<usize>,
         update: impl FnOnce(&[Block]) -> Vec<BlockAttrs>,
     ) -> Result<(), DocError> {
-        let (mut txn, s) = self.begin_edit(|s| check_range(s, &range))?;
+        let lock = self.lock();
+        let (mut txn, s) = self.begin_edit(&lock, |s| check_range(s, &range))?;
 
         let blocks = self.blocks_in(&txn);
         let first = line_index(&blocks, range.start);
