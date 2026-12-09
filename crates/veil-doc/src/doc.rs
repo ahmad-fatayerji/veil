@@ -196,11 +196,13 @@ impl VeilDoc {
         }
     }
 
-    /// The underlying yrs document (for awareness and sync framing). Read it
-    /// only: write through [`Self::apply_update`], since every write
-    /// transaction must hold the undo lock.
-    pub fn yrs_doc(&self) -> &Doc {
-        &self.doc
+    /// This replica's yrs client id. The raw yrs document stays private
+    /// (every write transaction must hold the undo lock), so sync goes through
+    /// [`Self::state_vector`], [`Self::encode_diff`] and
+    /// [`Self::apply_update`]; awareness lives on a separate `yrs::Doc`
+    /// created with this same client id.
+    pub fn client_id(&self) -> u64 {
+        self.doc.client_id().get()
     }
 
     /// Opens a write transaction tagged with the local origin. Every local

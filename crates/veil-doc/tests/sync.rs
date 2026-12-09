@@ -122,12 +122,20 @@ fn observed_updates_replay_onto_a_peer() {
 }
 
 #[test]
-fn yrs_doc_is_the_underlying_document() {
-    use yrs::{GetString, Transact};
-    let d = VeilDoc::new();
-    d.insert(0, "x", Marks::default()).unwrap();
-    let body = d.yrs_doc().get_or_insert_text(veil_doc::DOCUMENT_TEXT);
-    assert_eq!(body.get_string(&d.yrs_doc().transact()), "x\n");
+fn client_id_is_the_yrs_client_id() {
+    let d = VeilDoc::with_client_id(42);
+    assert_eq!(d.client_id(), 42);
+    // veil-net builds awareness on a separate doc with the same id.
+    let awareness_doc = yrs::Doc::with_client_id(d.client_id());
+    assert_eq!(awareness_doc.client_id().get(), 42);
+
+    let fresh = VeilDoc::new();
+    assert_eq!(
+        yrs::Doc::with_client_id(fresh.client_id())
+            .client_id()
+            .get(),
+        fresh.client_id()
+    );
 }
 
 #[test]
@@ -197,14 +205,17 @@ fn fresh_docs_editing_before_sync_converge() {
 
 #[test]
 fn remote_body_without_final_newline_is_tolerated_not_repaired() {
-    use yrs::{Text, Transact};
+    use yrs::{ReadTxn, StateVector, Text, Transact};
     // A foreign peer writes raw text with no line ending at all.
-    let raw = VeilDoc::new();
-    let body = raw.yrs_doc().get_or_insert_text(veil_doc::DOCUMENT_TEXT);
-    body.insert(&mut raw.yrs_doc().transact_mut(), 0, "ab\ncd");
+    let raw = yrs::Doc::new();
+    let body = raw.get_or_insert_text(veil_doc::DOCUMENT_TEXT);
+    body.insert(&mut raw.transact_mut(), 0, "ab\ncd");
 
     let d = VeilDoc::new();
-    sync(&raw, &d);
+    let update = raw
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    d.apply_update(&update).unwrap();
     assert_eq!(d.text(), "ab\ncd"); // applying never repairs remote state
     let blocks = d.snapshot();
     assert_eq!(blocks.len(), 2);
