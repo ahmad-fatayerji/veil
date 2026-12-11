@@ -40,6 +40,18 @@ impl Default for AppPrefs {
     }
 }
 
+/// A valid accent choice: `veil`, `windows` or `#rrggbb` (lowercased).
+pub fn normalize_accent(value: &str) -> Option<String> {
+    match value {
+        "veil" | "windows" => Some(value.to_owned()),
+        _ => {
+            let digits = value.strip_prefix('#')?;
+            (digits.len() == 6 && digits.bytes().all(|c| c.is_ascii_hexdigit()))
+                .then(|| value.to_ascii_lowercase())
+        }
+    }
+}
+
 /// Missing or unreadable prefs give defaults; a damaged file is kept as
 /// `app-damaged-<stamp>.json` for manual recovery.
 pub fn load_prefs_from(dir: &Path) -> AppPrefs {
@@ -48,7 +60,11 @@ pub fn load_prefs_from(dir: &Path) -> AppPrefs {
         return AppPrefs::default();
     };
     match serde_json::from_slice::<AppPrefs>(&bytes) {
-        Ok(prefs) if prefs.version == 1 => prefs,
+        Ok(mut prefs) if prefs.version == 1 => {
+            // An accent the app cannot use follows Windows instead.
+            prefs.accent = prefs.accent.as_deref().and_then(normalize_accent);
+            prefs
+        }
         _ => {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -125,5 +141,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), r#"{"version":1,"theme":"neon"}"#).unwrap();
         assert_eq!(load_prefs_from(dir.path()), AppPrefs::default());
+    }
+
+    #[test]
+    fn unusable_stored_accent_follows_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(FILE),
+            r#"{"version":1,"theme":"dark","accent":"url(evil)"}"#,
+        )
+        .unwrap();
+        assert_eq!(load_prefs_from(dir.path()).accent, None);
+        std::fs::write(
+            dir.path().join(FILE),
+            r##"{"version":1,"theme":"dark","accent":"#0F62D6"}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            load_prefs_from(dir.path()).accent.as_deref(),
+            Some("#0f62d6")
+        );
+        assert_eq!(normalize_accent("veil").as_deref(), Some("veil"));
+        assert_eq!(normalize_accent("#0f62d"), None);
     }
 }

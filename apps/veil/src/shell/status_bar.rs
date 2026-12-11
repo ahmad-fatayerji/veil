@@ -1,13 +1,20 @@
 //! The status bar (`shell/StatusBar.tsx`).
 
-use gpui::{div, px, IntoElement, ParentElement, SharedString, Styled};
+use gpui::{
+    div, px, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window,
+};
 
 use crate::{
     theme::Theme,
     ui::{icon, IconName},
 };
 
-pub fn render(note: impl Into<SharedString>, theme: &Theme) -> impl IntoElement {
+pub fn render(
+    note: impl Into<SharedString>,
+    theme: &Theme,
+    on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div()
         .flex_shrink_0()
         .h(px(40.))
@@ -31,11 +38,18 @@ pub fn render(note: impl Into<SharedString>, theme: &Theme) -> impl IntoElement 
         )
         .child(
             div()
+                .id("settings-button")
+                .debug_selector(|| "settings-button".into())
                 .size(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .child(icon(IconName::Settings, 18., theme.fg_muted)),
+                .hover(|s| s.bg(theme.hover))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Settings").build(window, cx)
+                })
+                .child(icon(IconName::Settings, 18., theme.fg_muted))
+                .on_click(on_settings),
         )
 }

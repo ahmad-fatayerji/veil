@@ -28,7 +28,8 @@ use crate::{
     files::{self, FileError, FileStamp, RecoveryTab, RecoveryWorkspace},
     keybinds::{KeybindAction, Keybinds},
     screens,
-    shell::{toast, window_controls::WindowControls},
+    settings::{Section, SettingsView},
+    shell::{status_bar, toast, window_controls::WindowControls},
     theme::{self, Theme},
 };
 
@@ -131,6 +132,7 @@ pub struct Workspace {
     recovery_deadline: Option<Task<()>>,
     /// A close or quit is in progress.
     working: bool,
+    settings: Option<Entity<SettingsView>>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -165,6 +167,7 @@ impl Workspace {
             recovery_timer: None,
             recovery_deadline: None,
             working: false,
+            settings: None,
         };
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
@@ -1039,6 +1042,36 @@ impl Workspace {
         }
     }
 
+    /// Opens Settings at `section` (it keeps its state while open).
+    pub fn open_settings(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsView> {
+        let view = match &self.settings {
+            Some(view) => view.clone(),
+            None => {
+                let workspace = cx.entity().downgrade();
+                let view = cx.new(|cx| SettingsView::new(workspace, section, window, cx));
+                self.settings = Some(view.clone());
+                view
+            }
+        };
+        view.update(cx, |s, cx| s.set_section(section, cx));
+        cx.notify();
+        view
+    }
+
+    /// Closes Settings; unsaved hosting changes, credential included, are dropped.
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.settings.take() {
+            view.update(cx, |s, cx| s.discard_changes(window, cx));
+        }
+        self.focus_selected(window, cx);
+        cx.notify();
+    }
+
     pub fn toolbar_state(&self, cx: &App) -> Option<ToolbarState> {
         let tab = self.selected().filter(|t| t.kind == TabKind::Document)?;
         Some(ToolbarState::of(tab.editor.read(cx)))
@@ -1171,6 +1204,11 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        let note = self
+            .selected()
+            .filter(|t| t.kind == TabKind::Document)
+            .map(screens::document::note)
+            .unwrap_or_default();
         let body = match self.selected() {
             Some(tab) if tab.kind == TabKind::Document => {
                 screens::document::render(tab, &theme, window, cx).into_any_element()
@@ -1225,7 +1263,26 @@ impl Render for Workspace {
                     .child(WindowControls),
             )
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+            .child(status_bar::render(
+                note,
+                &theme,
+                cx.listener(|w, _, window, cx| {
+                    w.open_settings(crate::settings::Section::General, window, cx);
+                }),
+            ))
             .child(self.render_toasts(&theme, cx))
+            .children(self.settings.clone().map(|view| {
+                div()
+                    .id("settings-scrim")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme.scrim)
+                    .occlude()
+                    .child(view)
+            }))
             .children(
                 self.prompt
                     .as_ref()

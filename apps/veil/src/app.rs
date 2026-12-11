@@ -58,12 +58,30 @@ pub fn apply_theme(appearance: WindowAppearance, cx: &mut App) {
     Theme::new(dark, prefs.accent.as_deref(), palette.as_deref()).install(cx);
 }
 
+/// Changes prefs: saved to `app.json` first, then applied (theme at once).
+pub fn update_prefs(cx: &mut App, f: impl FnOnce(&mut AppPrefs)) -> Result<(), String> {
+    let mut prefs = cx.global::<Prefs>().0.clone();
+    f(&mut prefs);
+    if prefs == cx.global::<Prefs>().0 {
+        return Ok(());
+    }
+    let dir = cx.global::<AppDirs>().config.clone();
+    crate::prefs::save_prefs_to(&dir, &prefs).map_err(|_| "Could not save settings.".to_owned())?;
+    cx.set_global(Prefs(prefs));
+    apply_theme(cx.window_appearance(), cx);
+    cx.refresh_windows();
+    Ok(())
+}
+
 pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
     cx.set_global(dirs);
     gpui_component::init(cx);
     veil_editor::init(cx);
     cx.set_global(Prefs(prefs));
     cx.set_global(Keybinds::default());
+    cx.set_global(crate::hosting::Hosting(std::sync::Arc::new(
+        crate::hosting::NetHosting::new(),
+    )));
     apply_theme(cx.window_appearance(), cx);
 }
 
