@@ -27,12 +27,21 @@ impl EditorElement {
 /// A shaped glyph run and where to paint it.
 type Label = (Point<Pixels>, ShapedLine, Pixels);
 
+/// A collaborator's selection, caret and name label (document.css:310).
+struct RemotePaint {
+    color: Hsla,
+    rects: Vec<Bounds<Pixels>>,
+    caret: Bounds<Pixels>,
+    label: Option<(Bounds<Pixels>, ShapedLine)>,
+}
+
 pub(crate) struct Prepaint {
     layout: Arc<DocumentLayout>,
     selection: Vec<Bounds<Pixels>>,
     /// IME composition rows, underlined.
     marked: Vec<Bounds<Pixels>>,
     caret: Option<Bounds<Pixels>>,
+    remote: Vec<RemotePaint>,
     scroll_top: Pixels,
     markers: Vec<Label>,
     checks: Vec<Label>,
@@ -190,12 +199,43 @@ impl Element for EditorElement {
                 checks.push((point(x, area.top()), line, area.size.height));
             }
         }
+        let remote = self
+            .editor
+            .read(cx)
+            .remote_to_paint()
+            .into_iter()
+            .map(|cursor| {
+                let caret = layout.caret_bounds(cursor.head);
+                let label = cursor.label.then(|| {
+                    let line = shape(
+                        window,
+                        &cursor.name,
+                        style.font_family.clone(),
+                        px(11.),
+                        gpui::white(),
+                    );
+                    // 6 px side padding, 16 px line, 2 px above the caret,
+                    // at most 160 px wide.
+                    let width = (line.width() + px(12.)).min(px(160.));
+                    let top = (caret.top() - px(18.)).max(px(0.));
+                    let left = caret.left() - px(2.);
+                    (Bounds::new(point(left, top), size(width, px(16.))), line)
+                });
+                RemotePaint {
+                    color: cursor.color,
+                    rects: layout.selection_rects(cursor.range),
+                    caret,
+                    label,
+                }
+            })
+            .collect();
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         Prepaint {
             layout,
             selection,
             marked,
             caret,
+            remote,
             scroll_top,
             markers,
             checks,
@@ -274,6 +314,13 @@ impl Element for EditorElement {
         let layout = &prepaint.layout;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_groups(layout, style, &at, window);
+            for cursor in &prepaint.remote {
+                // index.tsx selectionRender: 22 % of the collaborator's color.
+                for rect in &cursor.rects {
+                    let color = cursor.color.opacity(0.22);
+                    window.paint_quad(fill(Bounds::new(at(rect.origin), rect.size), color));
+                }
+            }
             for rect in &prepaint.selection {
                 window.paint_quad(fill(
                     Bounds::new(at(rect.origin), rect.size),
@@ -295,6 +342,25 @@ impl Element for EditorElement {
                     let lh = block.line_height;
                     let _ = line.paint_background(top, lh, TextAlign::Left, None, window, cx);
                     let _ = line.paint(top, lh, TextAlign::Left, None, window, cx);
+                }
+            }
+            for cursor in &prepaint.remote {
+                window.paint_quad(fill(
+                    Bounds::new(at(cursor.caret.origin), cursor.caret.size),
+                    cursor.color,
+                ));
+                if let Some((bounds, line)) = &cursor.label {
+                    let bounds = Bounds::new(at(bounds.origin), bounds.size);
+                    window.paint_quad(fill(bounds, cursor.color).corner_radii(gpui::Corners {
+                        top_left: px(3.),
+                        top_right: px(3.),
+                        bottom_right: px(3.),
+                        bottom_left: px(0.),
+                    }));
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        let origin = bounds.origin + point(px(6.), px(0.));
+                        let _ = line.paint(origin, px(16.), TextAlign::Left, None, window, cx);
+                    });
                 }
             }
             for rect in &prepaint.marked {

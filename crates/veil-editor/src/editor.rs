@@ -12,6 +12,7 @@ use crate::{
     element::EditorElement,
     layout::{DocumentLayout, LayoutState},
     motion::Drag,
+    presence::Labels,
     selection::Selection,
     source::Source,
     style::EditorStyle,
@@ -52,6 +53,7 @@ pub struct Editor {
     pub(crate) mode: EditorMode,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) remote_cursors: Vec<RemoteCursor>,
+    pub(crate) labels: Labels,
     pub(crate) layout_state: LayoutState,
     /// The last painted layout and the element bounds it was painted in.
     pub(crate) last_layout: Arc<DocumentLayout>,
@@ -181,6 +183,7 @@ impl Editor {
             mode: EditorMode::Rich,
             focus_handle,
             remote_cursors: Vec::new(),
+            labels: Labels::default(),
             selection: StoredSelection {
                 anchor: Vec::new(),
                 head: Vec::new(),
@@ -263,11 +266,6 @@ impl Editor {
 
     pub fn set_style(&mut self, style: EditorStyle, cx: &mut Context<Self>) {
         self.style = style;
-        cx.notify();
-    }
-
-    pub fn set_remote_cursors(&mut self, cursors: Vec<RemoteCursor>, cx: &mut Context<Self>) {
-        self.remote_cursors = cursors;
         cx.notify();
     }
 

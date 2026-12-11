@@ -11,6 +11,7 @@ mod input;
 mod layout;
 pub mod markdown_format;
 mod motion;
+mod presence;
 mod selection;
 pub mod shortcut_key;
 mod source;
