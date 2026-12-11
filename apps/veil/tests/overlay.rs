@@ -249,3 +249,29 @@ fn restore_controls_turns_off_click_through(cx: &mut TestAppContext) {
     h.overlay
         .read_with(cx, |o, _| assert!(!o.settings().click_through));
 }
+
+#[gpui::test]
+fn dismiss_visibility_menu(cx: &mut TestAppContext) {
+    let (h, mut main) = open(cx);
+    h.overlay.update(&mut main, |o, cx| o.set_visible(true, cx));
+    let mut cx = VisualTestContext::from_window(h.overlay_window, &main);
+    cx.run_until_parked();
+    let center = cx.debug_bounds("overlay-surface").unwrap().center();
+    for escape in [true, false] {
+        cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("overlay-visibility-menu").is_some());
+        if escape {
+            cx.simulate_keystrokes("escape");
+        } else {
+            cx.simulate_click(
+                center - gpui::point(gpui::px(60.), gpui::px(60.)),
+                gpui::Modifiers::none(),
+            );
+        }
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("overlay-visibility-menu").is_none());
+        assert!(h.overlay.read_with(&cx, |o, _| o.settings().visible));
+    }
+}

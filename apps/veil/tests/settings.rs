@@ -248,3 +248,63 @@ fn recovery_switch_turns_recovery_on(cx: &mut TestAppContext) {
         "the choice is written first"
     );
 }
+
+#[gpui::test]
+fn settings_dismissal(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, _, cx) = open(&dir, cx);
+    let is_open =
+        |cx: &mut VisualTestContext| workspace.read_with(cx, |w, _| w.settings().is_some());
+    settings(&workspace, Section::General, cx);
+    click("settings-close", cx);
+    assert!(!is_open(cx));
+    settings(&workspace, Section::General, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_open(cx));
+    settings(&workspace, Section::General, cx);
+    let card = cx.debug_bounds("settings-card").unwrap();
+    cx.simulate_click(
+        gpui::point(card.center().x, card.top() + gpui::px(10.)),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(is_open(cx));
+    cx.simulate_click(gpui::point(gpui::px(4.), gpui::px(4.)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!is_open(cx));
+}
+
+#[gpui::test]
+fn text_opacity_previews_until_release(cx: &mut TestAppContext) {
+    use gpui::MouseButton::Left;
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, _, cx) = open(&dir, cx);
+    let overlay = cx.update(|_, cx| veil_app::overlay::Overlay::new(&workspace, cx));
+    settings(&workspace, Section::Overlay, cx);
+    let config = dir.path().join("config");
+    let bounds = cx.debug_bounds("overlay-text-opacity").unwrap();
+    let at = |ratio: f32| gpui::point(bounds.left() + bounds.size.width * ratio, bounds.center().y);
+    let opacity =
+        |cx: &mut VisualTestContext| overlay.read_with(cx, |o, _| o.settings().text_opacity);
+    cx.simulate_mouse_down(at(0.6), Left, Modifiers::none());
+    cx.run_until_parked();
+    let first = opacity(cx);
+    assert!(first < 1., "{bounds:?}");
+    // Cross GPUI's drag threshold before the first drag move.
+    cx.simulate_mouse_move(at(0.55), Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(at(0.3), Left, Modifiers::none());
+    cx.run_until_parked();
+    let last = opacity(cx);
+    assert!(last < first, "{first} -> {last}");
+    assert!(!config.join("overlay.json").exists());
+    cx.simulate_mouse_up(at(0.3), Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        veil_platform::overlay_settings::load(&config)
+            .unwrap()
+            .text_opacity,
+        last
+    );
+}

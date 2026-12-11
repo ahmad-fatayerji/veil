@@ -1188,6 +1188,7 @@ impl Workspace {
                 view
             }
         };
+        window.focus(&self.focus, cx);
         view.update(cx, |s, cx| s.set_section(section, cx));
         cx.notify();
         view
@@ -1215,6 +1216,28 @@ impl Workspace {
 
     /// App keybinds and tab shortcuts, ahead of the editor (capture phase).
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !event.is_held && event.keystroke.key == "escape" {
+            if self.prompt.is_some() {
+                self.resolve_prompt(Choice::Cancel, cx);
+            } else if self.share.capacity.is_some() {
+                self.resolve_capacity(false, false, window, cx);
+            } else if self.share.joining.is_some() {
+                self.cancel_join(cx);
+            } else if self.share.dialog.is_some() {
+                self.close_share_dialog(window, cx);
+            } else if let Some(view) = &self.settings {
+                if view.read(cx).recording().is_some() {
+                    return;
+                }
+                self.close_settings(window, cx);
+            } else if self.share.people_open {
+                self.toggle_people(false, cx);
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            return;
+        }
         if event.is_held
             || self.prompt.is_some()
             || self.settings.is_some()
@@ -1639,6 +1662,13 @@ impl Render for Workspace {
                     .justify_center()
                     .bg(theme.scrim)
                     .occlude()
+                    .child(
+                        div()
+                            .id("settings-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .on_click(cx.listener(|w, _, window, cx| w.close_settings(window, cx))),
+                    )
                     .child(view)
             }))
             .children(self.render_share_layers(&theme, cx))

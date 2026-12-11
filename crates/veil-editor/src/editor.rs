@@ -225,6 +225,8 @@ impl Editor {
     /// The style layout uses: the source style in Markdown mode.
     pub(crate) fn view_style(&self) -> EditorStyle {
         let mut style = self.style.clone();
+        // Opacity is applied at paint time so dragging keeps shaped lines cached.
+        style.text_opacity = 1.;
         if self.source.is_some() {
             style.font_family = style.mono_family.clone();
             style.source = true;
@@ -338,6 +340,7 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div()
+            .opacity(self.style.text_opacity)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full();

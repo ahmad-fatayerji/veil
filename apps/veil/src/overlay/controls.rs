@@ -66,12 +66,12 @@ impl ControlsState {
             subscriptions.push(cx.subscribe_in(
                 state,
                 window,
-                move |s: &mut SettingsView, _, event: &SliderEvent, window, cx| {
-                    let SliderEvent::Change(value) = event else {
-                        return;
-                    };
-                    s.overlay_controls_mut()
-                        .changed(range, value.start(), window, cx);
+                move |s: &mut SettingsView, _, event: &SliderEvent, _, cx| {
+                    let controls = s.overlay_controls_mut();
+                    match event {
+                        SliderEvent::Change(value) => controls.changed(range, value.start(), cx),
+                        SliderEvent::Release(_) => controls.finish_drag(cx),
+                    }
                 },
             ));
         }
@@ -86,6 +86,7 @@ impl ControlsState {
                     window,
                     cx,
                 );
+                cx.notify();
             }));
         }
         Self {
@@ -110,42 +111,52 @@ impl ControlsState {
         }
     }
 
-    fn changed(&mut self, range: Range, value: f32, window: &mut Window, cx: &mut App) {
+    fn changed(&self, range: Range, value: f32, cx: &mut App) {
         let Some(overlay) = Overlay::global(cx) else {
             return;
         };
-        let linked = overlay.read(cx).settings().opacity_linked;
-        let clamp = |v: f32| v.clamp(0., 100.);
-        let gap = self.gap;
-        let result = overlay.update(cx, |o, cx| match range {
-            Range::Font => o.update(|s| s.font_size = value.round() as u32, cx),
-            Range::Opacity if linked => o.update(
-                |s| {
-                    s.opacity = f64::from(value) / 100.;
-                    s.text_opacity = f64::from(clamp(value + gap)) / 100.;
-                },
-                cx,
-            ),
-            Range::Text if linked => o.update(
-                |s| {
-                    s.text_opacity = f64::from(value) / 100.;
-                    s.opacity = f64::from(clamp(value - gap)) / 100.;
-                },
-                cx,
-            ),
-            Range::Opacity => o.update(|s| s.opacity = f64::from(value) / 100., cx),
-            Range::Text => o.update(|s| s.text_opacity = f64::from(value) / 100., cx),
+        overlay.update(cx, |o, cx| {
+            let mut next = o.settings().clone();
+            let opacity = |v: f32| f64::from(v.round().clamp(0., 100.)) / 100.;
+            match range {
+                Range::Font => next.font_size = value.round().clamp(12., 48.) as u32,
+                Range::Opacity => {
+                    next.opacity = opacity(value);
+                    if next.opacity_linked {
+                        next.text_opacity = opacity(value + self.gap);
+                    }
+                }
+                Range::Text => {
+                    next.text_opacity = opacity(value);
+                    if next.opacity_linked {
+                        next.opacity = opacity(value - self.gap);
+                    }
+                }
+            }
+            if &next != o.settings() {
+                o.preview = Some(next);
+                cx.notify();
+            }
         });
-        if result.is_ok() && linked {
-            let s = overlay.read(cx).settings().clone();
-            self.show(
-                percent(s.opacity),
-                percent(s.text_opacity),
-                s.font_size as f32,
-                window,
-                cx,
-            );
-        }
+    }
+
+    // A drag can also end by leaving the page before mouse-up.
+    pub(crate) fn finish_drag(&self, cx: &mut App) {
+        let Some(overlay) = Overlay::global(cx) else {
+            return;
+        };
+        overlay.update(cx, |o, cx| {
+            let Some(preview) = o.preview.take() else {
+                return;
+            };
+            let mut next = o.settings.clone();
+            next.opacity = preview.opacity;
+            next.text_opacity = preview.text_opacity;
+            next.font_size = preview.font_size;
+            if next != o.settings {
+                let _ = o.update(|s| *s = next, cx);
+            }
+        });
     }
 
     fn toggle_link(&mut self, cx: &mut App) {

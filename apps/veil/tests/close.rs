@@ -250,3 +250,29 @@ fn leaving_a_guest_tab_closes_its_session(cx: &mut TestAppContext) {
     );
     assert_eq!(session.closed.load(Ordering::SeqCst), 1);
 }
+
+#[gpui::test]
+fn dismissing_a_prompt_preserves_the_draft(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, cx) = open(&dir, cx);
+    let id = draft(&workspace, "Keep", cx);
+    for escape in [true, false] {
+        workspace.update_in(cx, |w, window, cx| w.request_close(id, window, cx));
+        cx.run_until_parked();
+        assert!(prompt(&workspace, cx).is_some());
+        if escape {
+            cx.simulate_keystrokes("escape");
+        } else {
+            cx.simulate_click(
+                gpui::point(gpui::px(4.), gpui::px(4.)),
+                gpui::Modifiers::none(),
+            );
+        }
+        cx.run_until_parked();
+        assert!(prompt(&workspace, cx).is_none());
+        assert_eq!(
+            workspace.read_with(cx, |w, _| w.selected().unwrap().doc.text()),
+            "words\n"
+        );
+    }
+}

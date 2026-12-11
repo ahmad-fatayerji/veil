@@ -229,6 +229,9 @@ impl SettingsView {
     }
 
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.section == Section::Overlay && section != self.section {
+            self.overlay.finish_drag(cx);
+        }
         if section == Section::General {
             self.startup = veil_platform::startup::status();
             self.startup_error = None;
@@ -447,6 +450,7 @@ impl SettingsView {
 
     /// `discardHostingChanges`, when Settings closes.
     pub(crate) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.finish_drag(cx);
         self.clear_credential(window, cx);
         self.hosting.status = SharedString::default();
         if self.hosting.saved_server.is_empty() {
@@ -1203,9 +1207,12 @@ impl Render for SettingsView {
             Section::Overlay => crate::overlay::controls::render(self, &theme, window, cx),
             Section::Keybinds => self.keybinds(&theme, cx),
         };
+        let workspace = self.workspace.clone();
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
         div()
             .id("settings")
+            .occlude()
+            .debug_selector(|| "settings-card".into())
             .w(px(760.))
             .max_w(window.viewport_size().width - px(32.))
             .flex()
@@ -1229,6 +1236,7 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .id("settings-close")
+                            .debug_selector(|| "settings-close".into())
                             .size(px(32.))
                             .flex()
                             .items_center()
@@ -1236,10 +1244,9 @@ impl Render for SettingsView {
                             .rounded(px(6.))
                             .hover(|s| s.bg(theme.hover))
                             .child(icon(IconName::X, 18., theme.fg_muted))
-                            .on_click(cx.listener(|s, _, window, cx| {
-                                let _ =
-                                    s.workspace.update(cx, |w, cx| w.close_settings(window, cx));
-                            })),
+                            .on_click(move |_, window, cx| {
+                                let _ = workspace.update(cx, |w, cx| w.close_settings(window, cx));
+                            }),
                     ),
             )
             .child(

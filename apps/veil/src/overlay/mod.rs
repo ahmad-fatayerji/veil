@@ -94,6 +94,7 @@ impl CaptureStatus {
 /// The overlay's settings, native window and status.
 pub struct Overlay {
     settings: OverlaySettings,
+    preview: Option<OverlaySettings>,
     dir: PathBuf,
     workspace: WeakEntity<Workspace>,
     support: CaptureSupport,
@@ -135,6 +136,7 @@ impl Overlay {
         let workspace = workspace.downgrade();
         let overlay = cx.new(|_| Self {
             settings,
+            preview: None,
             dir,
             workspace,
             support: capture_support(),
@@ -158,7 +160,7 @@ impl Overlay {
     }
 
     pub fn settings(&self) -> &OverlaySettings {
-        &self.settings
+        self.preview.as_ref().unwrap_or(&self.settings)
     }
 
     pub fn capture(&self) -> &CaptureStatus {
@@ -596,6 +598,7 @@ pub struct OverlayView {
     mode: EditorMode,
     hovered: Option<Handle>,
     menu: Option<Point<Pixels>>,
+    menu_focus: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -633,6 +636,7 @@ impl OverlayView {
             cx.observe_global_in::<Theme>(window, |this, window, cx| this.restyle(window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.menu = None;
                     this.hovered = None;
                     cx.notify();
                 }
@@ -645,6 +649,7 @@ impl OverlayView {
             mode: EditorMode::Rich,
             hovered: None,
             menu: None,
+            menu_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         view.sync(window, cx);
@@ -1122,7 +1127,7 @@ fn resize_handles(cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
 }
 
 impl Render for OverlayView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let overlay = self.overlay.read(cx);
         let opacity = overlay.settings().opacity as f32;
@@ -1135,7 +1140,7 @@ impl Render for OverlayView {
         let menu = self
             .menu
             .filter(|_| interactive)
-            .map(|at| visibility_menu::render(at, &self.overlay, &theme, window, cx));
+            .map(|at| visibility_menu::render(at, &self.overlay, &theme, &self.menu_focus, cx));
         div()
             .id("overlay-surface")
             .debug_selector(|| "overlay-surface".into())
@@ -1153,8 +1158,9 @@ impl Render for OverlayView {
             .text_color(theme.fg)
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     if this.overlay.read(cx).interactive() {
+                        window.focus(&this.menu_focus, cx);
                         this.menu = Some(event.position);
                         this.overlay.update(cx, |o, cx| o.dismiss_error(cx));
                         cx.notify();

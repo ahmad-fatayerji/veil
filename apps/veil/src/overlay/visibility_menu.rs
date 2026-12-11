@@ -4,7 +4,7 @@
 
 use gpui::{
     anchored, deferred, div, prelude::*, px, AnyElement, Context, Entity, KeyDownEvent,
-    MouseButton, Pixels, Point, Window,
+    MouseButton, Pixels, Point,
 };
 
 use super::{Overlay, OverlayView};
@@ -17,7 +17,7 @@ pub(super) fn render(
     at: Point<Pixels>,
     overlay: &Entity<Overlay>,
     theme: &Theme,
-    _window: &mut Window,
+    focus: &gpui::FocusHandle,
     cx: &mut Context<OverlayView>,
 ) -> AnyElement {
     let overlay = overlay.clone();
@@ -33,6 +33,7 @@ pub(super) fn render(
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
                 .shadow_md()
+                .track_focus(focus)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if matches!(event.keystroke.key.as_str(), "escape" | "tab") {

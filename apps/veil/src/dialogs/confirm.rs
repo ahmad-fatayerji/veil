@@ -24,7 +24,7 @@ pub struct Prompt {
 pub fn modal(
     title: &str,
     body: AnyElement,
-    on_close: impl Fn(&mut Workspace, &mut gpui::Window, &mut Context<Workspace>) + 'static,
+    on_close: impl Fn(&mut Workspace, &mut gpui::Window, &mut Context<Workspace>) + Copy + 'static,
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
@@ -39,7 +39,15 @@ pub fn modal(
         .occlude()
         .child(
             div()
+                .id("modal-backdrop")
+                .absolute()
+                .inset_0()
+                .on_click(cx.listener(move |w, _, window, cx| on_close(w, window, cx))),
+        )
+        .child(
+            div()
                 .id("modal-card")
+                .occlude()
                 .w(px(480.))
                 .max_w_full()
                 .rounded(px(8.))
