@@ -1,16 +1,16 @@
 //! Application bootstrap: theme, the main window and its root view.
 
 use gpui::{
-    div, px, size, App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window, WindowAppearance, WindowBounds, WindowControlArea,
-    WindowDecorations, WindowOptions,
+    px, size, App, AppContext, Bounds, WindowAppearance, WindowBounds, WindowDecorations,
+    WindowOptions,
 };
 use gpui_component::{Root, TitleBar};
 
 use crate::{
+    keybinds::Keybinds,
     prefs::{AppPrefs, ThemeChoice},
-    shell::window_controls::WindowControls,
     theme::{self, Theme},
+    workspace::Workspace,
 };
 
 /// Prefs as loaded at startup, kept for theme resolution.
@@ -36,6 +36,7 @@ pub fn init(prefs: AppPrefs, cx: &mut App) {
     gpui_component::init(cx);
     veil_editor::init(cx);
     cx.set_global(Prefs(prefs));
+    cx.set_global(Keybinds::default());
     apply_theme(cx.window_appearance(), cx);
 }
 
@@ -52,56 +53,7 @@ pub fn open_main_window(cx: &mut App) -> gpui::Task<gpui::Result<gpui::WindowHan
         window
             .observe_window_appearance(|window, cx| apply_theme(window.appearance(), cx))
             .detach();
-        let view = cx.new(MainWindow::new);
+        let view = cx.new(|cx| Workspace::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     })
 }
-
-pub struct MainWindow {}
-
-impl MainWindow {
-    fn new(_cx: &mut Context<Self>) -> Self {
-        Self {}
-    }
-}
-
-impl Render for MainWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.bg)
-            .text_color(theme.fg)
-            .font_family(theme::FONT_UI)
-            .text_size(px(14.))
-            .child(
-                div()
-                    .h(px(40.))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .pl(px(16.))
-                            .window_control_area(WindowControlArea::Drag)
-                            .child(
-                                div()
-                                    .text_color(theme.fg_muted)
-                                    .text_size(px(13.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child("Veil"),
-                            ),
-                    )
-                    .child(WindowControls),
-            )
-            .child(div().flex_1())
-    }
-}
-
-pub type MainView = Entity<MainWindow>;

@@ -1,0 +1,275 @@
+//! Title bar tabs (`TabStrip` in apps/desktop/src/workspace.tsx).
+
+use gpui::{
+    div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled,
+};
+use gpui_component::{
+    button::{Button, ButtonVariants},
+    menu::{DropdownMenu, PopupMenuItem},
+    tooltip::Tooltip,
+};
+use veil_net::SessionStatus;
+
+use super::{Tab, TabKind, Workspace};
+use crate::{
+    keybinds::Keybinds,
+    theme::Theme,
+    ui::{icon, kbd, IconName},
+};
+
+/// `connectionStates`: the label and tone of a tab's connection.
+pub(crate) fn connection(tab: &Tab) -> Option<(&'static str, Tone)> {
+    match (&tab.session, &tab.status) {
+        (None, _) => None,
+        (Some(_), Some(SessionStatus::Connected)) => Some(("Connected", Tone::Success)),
+        (Some(_), Some(SessionStatus::Connecting) | None) => Some(("Connecting…", Tone::Warning)),
+        (Some(_), Some(SessionStatus::Disconnected | SessionStatus::Ended { .. })) => {
+            Some(("Disconnected", Tone::Danger))
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Success,
+    Warning,
+    Danger,
+}
+
+fn tab_icon(tab: &Tab, theme: &Theme) -> Option<gpui::AnyElement> {
+    if tab.kind != TabKind::Document {
+        return Some(icon(IconName::House, 14., theme.fg_muted).into_any_element());
+    }
+    let (_, tone) = connection(tab)?;
+    let color = match tone {
+        Tone::Success => theme.success,
+        Tone::Warning => theme.warning,
+        Tone::Danger => theme.danger,
+    };
+    Some(
+        div()
+            .flex_shrink_0()
+            .size(px(7.))
+            .rounded_full()
+            .bg(color)
+            .into_any_element(),
+    )
+}
+
+pub(super) fn render(
+    workspace: &Workspace,
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let only_home = workspace.tabs.len() == 1 && workspace.tabs[0].kind != TabKind::Document;
+    let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
+    let tabs = workspace.tabs.iter().enumerate().map(|(index, tab)| {
+        let id = tab.id;
+        let active = id == workspace.selected;
+        let dirty = tab.is_dirty();
+        let label: SharedString = tab.label().into();
+        let mut details: Vec<SharedString> = Vec::new();
+        if let Some(path) = &tab.file {
+            details.push(path.display().to_string().into());
+        }
+        if let Some((status, _)) = connection(tab) {
+            details.push(status.into());
+        }
+        if dirty {
+            details.push("Unsaved changes".into());
+        }
+        let group: SharedString = format!("tab-{}", id.0).into();
+        let tooltip_label = label.clone();
+        let tooltip_theme = theme.clone();
+        let close_slot = (!only_home).then(|| {
+            div()
+                .id(("tab-close", id.0))
+                .debug_selector(move || format!("tab-close-{index}"))
+                .relative()
+                .flex_shrink_0()
+                .size(px(22.))
+                .mr(px(4.))
+                .rounded(px(4.))
+                .text_color(theme.fg_muted)
+                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                .child(
+                    // ● for unsaved changes, replaced by × on hover.
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(dirty, |d| {
+                            d.child(div().size(px(8.)).rounded_full().bg(theme.fg_muted))
+                        })
+                        .group_hover(group.clone(), |s| s.opacity(0.)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .opacity(if active && !dirty { 1. } else { 0. })
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .child(icon(IconName::X, 14., theme.fg_muted)),
+                )
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    cx.stop_propagation();
+                    w.request_close(id, window, cx)
+                }))
+        });
+        div()
+            .id(("tab", id.0))
+            .debug_selector(move || format!("tab-{index}"))
+            .group(group.clone())
+            .relative()
+            .flex()
+            .items_center()
+            // flex: 0 1 200px (a width, so the strip's intrinsic size counts it).
+            .w(px(200.))
+            .flex_shrink(1.)
+            .min_w(px(96.))
+            .h(px(32.))
+            .rounded_tl(px(8.))
+            .rounded_tr(px(8.))
+            .text_color(if active { theme.fg } else { theme.fg_muted })
+            .when(active, |d| d.flex_shrink_0().bg(theme.bg))
+            .when(!active, |d| {
+                d.hover(|s| s.bg(theme.hover).text_color(theme.fg))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(12.))
+                    .pr(px(4.))
+                    .text_size(px(12.))
+                    .when(active, |d| d.font_weight(gpui::FontWeight::MEDIUM))
+                    .children(tab_icon(tab, theme))
+                    .child(div().flex_1().min_w_0().truncate().child(label)),
+            )
+            .children(close_slot)
+            .tooltip(move |window, cx| {
+                let theme = tooltip_theme.clone();
+                let label = tooltip_label.clone();
+                let details = details.clone();
+                Tooltip::element(move |_, _| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .max_w(px(360.))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(label.clone()),
+                        )
+                        .children(
+                            details
+                                .iter()
+                                .map(|d| div().text_color(theme.fg_muted).child(d.clone())),
+                        )
+                })
+                .build(window, cx)
+            })
+            .on_click(cx.listener(move |w, _, window, cx| {
+                w.select(id, cx);
+                w.focus_selected(window, cx);
+            }))
+            // Middle-click closes the tab.
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |w, _, window, cx| {
+                    if !only_home {
+                        w.request_close(id, window, cx);
+                    }
+                }),
+            )
+    });
+    let entity = cx.entity().downgrade();
+    let join_shortcut = keybinds.join_document.clone();
+    let open_shortcut = keybinds.open_document.clone();
+    let menu_theme = theme.clone();
+    div()
+        .flex()
+        .items_end()
+        .min_w_0()
+        .flex_shrink(1.)
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(2.))
+                .min_w_0()
+                .children(tabs),
+        )
+        .child(
+            // + creates a document; the chevron offers Open and Join.
+            div()
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .flex_shrink_0()
+                .ml(px(4.))
+                .child(
+                    Button::new("new-document")
+                        .ghost()
+                        .icon(icon(IconName::Plus, 16., theme.fg))
+                        .tooltip(format!("New document ({})", keybinds.new_document))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.new_document(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("open-or-join")
+                        .ghost()
+                        .compact()
+                        .icon(icon(IconName::ChevronDown, 14., theme.fg_muted))
+                        .tooltip("Open or join")
+                        .dropdown_menu(move |menu, _, _| {
+                            let join = entity.clone();
+                            let row = |label: &'static str, shortcut: String, theme: Theme| {
+                                move |_: &mut gpui::Window, _: &mut gpui::App| {
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(16.))
+                                        .child(label)
+                                        .child(kbd(shortcut.clone(), &theme))
+                                }
+                            };
+                            menu.item(
+                                PopupMenuItem::element(row(
+                                    "Open file…",
+                                    open_shortcut.clone(),
+                                    menu_theme.clone(),
+                                ))
+                                .icon(gpui_component::Icon::new(IconName::FolderOpen)),
+                            )
+                            .item(
+                                PopupMenuItem::element(row(
+                                    "Join with link…",
+                                    join_shortcut.clone(),
+                                    menu_theme.clone(),
+                                ))
+                                .icon(gpui_component::Icon::new(IconName::Link2))
+                                .on_click(move |_, window, cx| {
+                                    let _ = join.update(cx, |w, cx| {
+                                        w.join_tab(window, cx);
+                                    });
+                                }),
+                            )
+                        }),
+                ),
+        )
+}

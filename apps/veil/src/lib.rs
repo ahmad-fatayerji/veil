@@ -1,9 +1,15 @@
 //! Veil 2.0 control panel.
 
 pub mod app;
+pub mod assets;
+pub mod document;
+pub mod keybinds;
 pub mod prefs;
 pub mod runtime;
+pub mod screens;
 pub mod shell;
 pub mod theme;
+pub mod ui;
+pub mod workspace;
 
 pub use runtime::runtime;
