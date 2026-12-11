@@ -158,11 +158,13 @@ document.
   with no restart.
 - Saved 1.x keybind strings (`Ctrl+W`) keep their meaning; no migration.
 
-Implementation note: GPUI's `Keystroke` does not portably expose the physical key.
-Verify which field its Windows backend derives from the virtual key and which from
-the scan code, and map from the virtual key (plus `key_char` for typed text). If the
-pinned GPUI only gives positional keys, resolve the letter in `veil-platform` with
-`ToUnicodeEx`/`MapVirtualKeyEx` for the foreground thread's layout. Unit tests cover
+Implementation note: the pinned `gpui-pre` 0.3.16 Windows backend derives
+`Keystroke.key` from the virtual key (`gpui-pre-windows` `keyboard.rs`
+`get_key_from_vkey`: `MapVirtualKeyW(vkey, MAPVK_VK_TO_CHAR)`, lowercased). It uses
+the scan code only for shifted punctuation. Letters therefore already follow the
+active layout, and non-Latin layouts yield the `VK_A`–`VK_Z` letter: pass
+`Keystroke.key` as `virtual_letter` and `key_char` as `typed`. No `ToUnicodeEx`
+fallback is needed. Re-check this if `gpui-pre` is upgraded. Unit tests cover
 the pure mapping; manual acceptance switches Windows between US, French AZERTY,
 German QWERTZ and Russian while Veil runs.
 
