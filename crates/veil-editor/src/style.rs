@@ -19,6 +19,8 @@ pub struct EditorStyle {
     /// Opacity of the document text (overlay setting); 1.0 is opaque.
     pub text_opacity: f32,
     pub padding: Edges<Pixels>,
+    /// Markdown source mode: no gaps between lines.
+    pub(crate) source: bool,
 }
 
 /// Semantic colors of one theme (`packages/ui/src/styles/tokens.css`).
@@ -87,6 +89,7 @@ impl EditorStyle {
                 bottom: px(56.),
                 left: px(56.),
             },
+            source: false,
         }
     }
 

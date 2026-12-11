@@ -767,7 +767,11 @@ impl LayoutState {
             let block_style = BlockStyle::new(attrs, style);
             let lh = block_style.line_height;
 
-            let gap = gap_before(prev.as_ref(), attrs, em);
+            let gap = if style.source {
+                0.
+            } else {
+                gap_before(prev.as_ref(), attrs, em)
+            };
             let origin_y = pad.top + px(y + gap);
             let code = matches!(attrs.kind, BlockKind::CodeBlock { .. }).then(|| CodeEdges {
                 first: !prev.as_ref().is_some_and(|p| same_code(p, attrs)),

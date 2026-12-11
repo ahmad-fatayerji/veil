@@ -113,6 +113,9 @@ fn input_rule(marker: &str) -> Option<(BlockKind, bool)> {
 impl Editor {
     /// Runs a formatting or history command on the selection.
     pub fn run(&mut self, command: Command, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_in_source(&command, cx) {
+            return;
+        }
         let selection = self.selection();
         let range = selection.range();
         let doc = self.doc.clone();
@@ -202,6 +205,7 @@ impl Editor {
 
     /// Emits the events for a local edit and schedules a repaint.
     pub(crate) fn edited(&mut self, typing: bool, cx: &mut Context<Self>) {
+        self.sync_to_rich();
         self.autoscroll = true;
         self.caret_visible = true;
         cx.emit(EditorEvent::Edited);
@@ -249,7 +253,7 @@ impl Editor {
         if pending {
             self.pending_marks = Some((at, marks));
         }
-        if text == " " {
+        if text == " " && self.source.is_none() {
             self.space_rule(at);
         }
         self.edited(true, cx);
@@ -324,7 +328,12 @@ impl Editor {
 
     fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
         let at = self.delete_selection();
-        let caret = match self.enter_rule(at) {
+        let rule = if self.source.is_some() {
+            None
+        } else {
+            self.enter_rule(at)
+        };
+        let caret = match rule {
             Some(caret) => caret,
             None => self.doc.split_block(at).unwrap_or(at),
         };

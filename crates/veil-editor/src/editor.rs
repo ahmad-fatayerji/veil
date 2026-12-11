@@ -13,6 +13,7 @@ use crate::{
     layout::{DocumentLayout, LayoutState},
     motion::Drag,
     selection::Selection,
+    source::Source,
     style::EditorStyle,
 };
 
@@ -41,7 +42,12 @@ pub enum EditorEvent {
 }
 
 pub struct Editor {
+    /// The document being edited: the real one, or in Markdown mode the
+    /// source view.
     pub(crate) doc: Arc<VeilDoc>,
+    /// The real document.
+    pub(crate) rich: Arc<VeilDoc>,
+    pub(crate) source: Option<Source>,
     pub(crate) style: EditorStyle,
     pub(crate) mode: EditorMode,
     pub(crate) focus_handle: FocusHandle,
@@ -109,6 +115,26 @@ impl Editor {
     }
 }
 
+/// Re-renders when `doc` changes. veil-doc calls observers under its edit
+/// lock, possibly off the UI thread: forward a wake-up and notify on the
+/// foreground executor.
+fn watch(doc: &VeilDoc, cx: &mut Context<Editor>) -> (UpdateSubscription, Task<()>) {
+    let (changed, mut changes) = mpsc::unbounded::<()>();
+    let subscription = doc.observe_changes(move |_| {
+        let _ = changed.unbounded_send(());
+    });
+    let task = cx.spawn(async move |this, cx| {
+        while changes.next().await.is_some() {
+            // Coalesce a burst of changes into one notify.
+            while changes.try_recv().is_ok() {}
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        }
+    });
+    (subscription, task)
+}
+
 const BLINK: Duration = Duration::from_millis(500);
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -126,21 +152,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // veil-doc calls observers under its edit lock, possibly off the UI
-        // thread: forward a wake-up and re-render on the foreground executor.
-        let (changed, mut changes) = mpsc::unbounded::<()>();
-        let doc_changes = doc.observe_changes(move |_| {
-            let _ = changed.unbounded_send(());
-        });
-        let doc_task = cx.spawn(async move |this, cx| {
-            while changes.next().await.is_some() {
-                // Coalesce a burst of changes into one notify.
-                while changes.try_recv().is_ok() {}
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        });
+        let (doc_changes, doc_task) = watch(&doc, cx);
         let blink = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(BLINK).await;
             if this.update(cx, |editor, cx| editor.blink(cx)).is_err() {
@@ -162,6 +174,8 @@ impl Editor {
             layout_state: LayoutState::new(&doc, &style),
             last_layout: Arc::default(),
             last_bounds: None,
+            rich: doc.clone(),
+            source: None,
             doc,
             style,
             mode: EditorMode::Rich,
@@ -186,8 +200,46 @@ impl Editor {
         }
     }
 
+    /// Blocks shaped since the editor was created (for performance tests).
+    #[doc(hidden)]
+    pub fn shaped_block_count(&self) -> usize {
+        self.layout_state.shaped_blocks
+    }
+
+    /// The real document (also in Markdown mode, where the `doc` field is
+    /// the source view).
+    #[allow(clippy::misnamed_getters)]
     pub fn doc(&self) -> &Arc<VeilDoc> {
-        &self.doc
+        &self.rich
+    }
+
+    /// The style layout uses: the source style in Markdown mode.
+    pub(crate) fn view_style(&self) -> EditorStyle {
+        let mut style = self.style.clone();
+        if self.source.is_some() {
+            style.font_family = style.mono_family.clone();
+            style.source = true;
+        }
+        style
+    }
+
+    /// Edits `doc` from now on, with a fresh layout and selection.
+    pub(crate) fn switch_doc(&mut self, doc: Arc<VeilDoc>, cx: &mut Context<Self>) {
+        let (changes, task) = watch(&doc, cx);
+        self._doc_changes = changes;
+        self._doc_task = task;
+        self.layout_state = LayoutState::new(&doc, &self.view_style());
+        self.last_layout = Arc::default();
+        self.doc = doc;
+        self.marked = None;
+        self.pending_marks = None;
+        self.goal_x = None;
+        self.selection = StoredSelection {
+            anchor: Vec::new(),
+            head: Vec::new(),
+            fallback: Selection::default(),
+        };
+        self.select(Selection::default(), cx);
     }
 
     pub fn mode(&self) -> EditorMode {
@@ -197,6 +249,10 @@ impl Editor {
     pub fn set_mode(&mut self, mode: EditorMode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.mode = mode;
+            match mode {
+                EditorMode::Markdown => self.enter_source(cx),
+                EditorMode::Rich => self.leave_source(cx),
+            }
             cx.notify();
         }
     }
@@ -216,7 +272,11 @@ impl Editor {
     }
 
     /// The local selection as encoded sticky indexes, for presence.
+    /// `None` in Markdown mode, whose offsets are not the document's.
     pub fn local_cursor(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        if self.source.is_some() {
+            return None;
+        }
         let StoredSelection { anchor, head, .. } = &self.selection;
         (!anchor.is_empty() && !head.is_empty()).then(|| (anchor.clone(), head.clone()))
     }

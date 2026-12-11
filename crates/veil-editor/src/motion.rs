@@ -32,7 +32,7 @@ impl Editor {
         };
         let layout = Arc::new(self.layout_state.layout(
             &self.doc,
-            &self.style,
+            &self.view_style(),
             bounds.size.width,
             bounds.size.height,
             window.text_system(),

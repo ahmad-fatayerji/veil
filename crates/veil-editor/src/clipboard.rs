@@ -228,6 +228,12 @@ impl Editor {
         if range.is_empty() {
             return false;
         }
+        if self.source.is_some() {
+            let text = self.doc.text();
+            let end = range.end.min(text.len());
+            cx.write_to_clipboard(ClipboardItem::new_string(text[range.start..end].to_owned()));
+            return true;
+        }
         let blocks = fragment(&self.doc, range);
         let item =
             ClipboardItem::new_string_with_metadata(write_blocks("", &blocks), encode(&blocks));
@@ -276,7 +282,12 @@ impl Editor {
         // An empty line takes the first pasted block's attributes.
         let empty_line = line.start == line.end;
         let in_code = matches!(line.attrs.kind, BlockKind::CodeBlock { .. });
-        if in_code && !(empty_line && fragment.is_some()) {
+        let fragment = if self.source.is_some() {
+            None
+        } else {
+            fragment
+        };
+        if self.source.is_some() || (in_code && !(empty_line && fragment.is_some())) {
             // Literal lines; a Veil fragment gives its blocks' text.
             let raw = match &fragment {
                 Some(blocks) => blocks

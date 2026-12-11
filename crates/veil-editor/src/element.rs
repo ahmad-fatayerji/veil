@@ -112,7 +112,7 @@ impl Element for EditorElement {
                 let lay_out = |editor: &mut Editor| {
                     Arc::new(editor.layout_state.layout(
                         &editor.doc,
-                        &editor.style,
+                        &editor.view_style(),
                         bounds.size.width,
                         viewport,
                         &text_system,
@@ -152,7 +152,7 @@ impl Element for EditorElement {
                 (
                     layout,
                     editor.layout_state.scroll_top(),
-                    editor.style.clone(),
+                    editor.view_style(),
                     selection,
                     marked,
                     caret,

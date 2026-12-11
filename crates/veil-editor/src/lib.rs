@@ -9,9 +9,11 @@ mod element;
 mod heights;
 mod input;
 mod layout;
+pub mod markdown_format;
 mod motion;
 mod selection;
 pub mod shortcut_key;
+mod source;
 mod style;
 
 pub use actions::{init, KEY_CONTEXT};
