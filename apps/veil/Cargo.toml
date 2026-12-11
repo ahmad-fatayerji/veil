@@ -1,0 +1,33 @@
+[package]
+name = "veil"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+name = "veil_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "veil"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+gpui-component = "=0.13.0"
+veil-doc = { path = "../../crates/veil-doc" }
+veil-net = { path = "../../crates/veil-net" }
+veil-editor = { path = "../../crates/veil-editor" }
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
+[dev-dependencies]
+tempfile = "3"
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
