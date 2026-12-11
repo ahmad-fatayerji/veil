@@ -1,8 +1,8 @@
 //! The status bar (`shell/StatusBar.tsx`).
 
 use gpui::{
-    div, px, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder as _, px, App, ClickEvent, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use crate::{
@@ -40,6 +40,7 @@ impl ConnectionNote {
 pub fn render(
     connection: Option<ConnectionNote>,
     note: impl Into<SharedString>,
+    overlay: Option<gpui::AnyElement>,
     theme: &Theme,
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -100,18 +101,73 @@ pub fn render(
         )
         .child(
             div()
-                .id("settings-button")
-                .debug_selector(|| "settings-button".into())
-                .size(px(28.))
                 .flex()
                 .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .hover(|s| s.bg(theme.hover))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Settings").build(window, cx)
-                })
-                .child(icon(IconName::Settings, 18., theme.fg_muted))
-                .on_click(on_settings),
+                .gap(px(4.))
+                .children(overlay)
+                .child(
+                    div()
+                        .id("settings-button")
+                        .debug_selector(|| "settings-button".into())
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .hover(|s| s.bg(theme.hover))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new("Settings").build(window, cx)
+                        })
+                        .child(icon(IconName::Settings, 18., theme.fg_muted))
+                        .on_click(on_settings),
+                ),
         )
+}
+
+/// `OverlayStatus`: whether the overlay is shown, what capture exclusion
+/// achieves, and the show/hide shortcut. Opens Settings → Overlay.
+pub fn overlay(
+    shown: bool,
+    capture: &'static str,
+    shortcut: Option<String>,
+    theme: &Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let problem = capture.starts_with("Capture exclusion");
+    div()
+        .id("statusbar-overlay")
+        .debug_selector(|| "statusbar-overlay".into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .text_color(theme.fg_muted)
+        .hover(|s| s.bg(theme.hover))
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new("Overlay settings").build(window, cx)
+        })
+        .child(div().size(px(7.)).rounded_full().bg(if problem {
+            theme.danger
+        } else if shown {
+            theme.success
+        } else {
+            theme.fg_muted
+        }))
+        .child(if shown {
+            "Overlay shown"
+        } else {
+            "Overlay hidden"
+        })
+        .child("·")
+        .child(
+            div()
+                .when(problem, |d| d.text_color(theme.danger))
+                .child(capture),
+        )
+        .children(shortcut.map(|s| crate::ui::kbd(s, theme)))
+        .on_click(on_click)
+        .into_any_element()
 }

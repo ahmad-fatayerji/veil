@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures::{future::BoxFuture, StreamExt};
 use gpui::{AppContext as _, Context, Entity, SharedString, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
-use veil_editor::{EditorEvent, RemoteCursor};
+use veil_editor::EditorEvent;
 use veil_net::{Activity, JoinMode, LocalPresence, SessionEvent, SessionStatus, ShareConfig};
 
 use super::{Choice, TabId, TabKind, Workspace};
@@ -446,24 +446,10 @@ impl Workspace {
             SessionEvent::Status(status) => tab.status = Some(status),
             SessionEvent::Participants(list) => {
                 tab.participants = list;
-                let local = tab.doc.peer_id();
-                let cursors = tab
-                    .participants
-                    .iter()
-                    .filter(|p| p.peer_id != local)
-                    .filter_map(|p| {
-                        let (anchor, head) = p.cursor.clone()?;
-                        Some(RemoteCursor {
-                            peer_id: p.peer_id,
-                            name: p.name.clone(),
-                            color: crate::theme::hex(&p.color)?,
-                            anchor,
-                            head,
-                        })
-                    })
-                    .collect();
+                let cursors = tab.remote_cursors();
                 tab.editor
                     .update(cx, |e, cx| e.set_remote_cursors(cursors, cx));
+                cx.emit(super::WorkspaceEvent::PresenceChanged(id));
             }
             SessionEvent::Pending(list) => session.pending = list,
             SessionEvent::Link(link) => {

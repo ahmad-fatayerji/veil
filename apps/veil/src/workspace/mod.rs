@@ -79,6 +79,25 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Collaborators' selections, for an editor showing this tab's document.
+    pub fn remote_cursors(&self) -> Vec<veil_editor::RemoteCursor> {
+        let local = self.doc.peer_id();
+        self.participants
+            .iter()
+            .filter(|p| p.peer_id != local)
+            .filter_map(|p| {
+                let (anchor, head) = p.cursor.clone()?;
+                Some(veil_editor::RemoteCursor {
+                    peer_id: p.peer_id,
+                    name: p.name.clone(),
+                    color: crate::theme::hex(&p.color)?,
+                    anchor,
+                    head,
+                })
+            })
+            .collect()
+    }
+
     /// Unsaved changes: the content differs from what was last saved (an
     /// empty document for a new one).
     pub fn is_dirty(&self) -> bool {
@@ -120,6 +139,8 @@ pub enum Choice {
 pub enum WorkspaceEvent {
     SelectedChanged(TabId),
     TabsChanged,
+    /// A tab's participants (and their cursors) changed.
+    PresenceChanged(TabId),
     QuitResolved,
 }
 
@@ -1102,6 +1123,31 @@ impl Workspace {
     }
 
     /// Opens Settings at `section` (it keeps its state while open).
+    fn render_overlay_status(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let overlay = crate::overlay::Overlay::global(cx)?;
+        let o = overlay.read(cx);
+        let settings = o.settings();
+        let shortcut = o.toggle_available().then(|| {
+            cx.try_global::<crate::keybinds::Keybinds>()
+                .cloned()
+                .unwrap_or_default()
+                .toggle_overlay
+        });
+        Some(status_bar::overlay(
+            settings.visible,
+            o.capture().label(settings.capture_exclusion),
+            shortcut,
+            theme,
+            cx.listener(|w, _, window, cx| {
+                w.open_settings(crate::settings::Section::Overlay, window, cx);
+            }),
+        ))
+    }
+
     pub fn open_settings(
         &mut self,
         section: Section,
@@ -1550,6 +1596,7 @@ impl Render for Workspace {
             .child(status_bar::render(
                 connection,
                 note,
+                self.render_overlay_status(&theme, cx),
                 &theme,
                 cx.listener(|w, _, window, cx| {
                     w.open_settings(crate::settings::Section::General, window, cx);

@@ -111,6 +111,8 @@ pub fn open_main_window(
             workspace.open_paths(&paths, window, cx);
             workspace
         });
+        let overlay = crate::overlay::Overlay::new(&view, cx);
+        crate::overlay::Overlay::open_window(&overlay, true, cx).detach();
         // Closing the window is a quit: unsaved tabs are resolved first.
         let quitting = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {

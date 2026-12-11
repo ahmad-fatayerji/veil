@@ -140,6 +140,32 @@ impl NativeWindow {
         imp::set_tool_window(self.0, on)
     }
 
+    /// A plain popup frame: no caption or sizing border, so the client
+    /// area is the whole window (resizing goes through [`Self::run_gesture`]).
+    pub fn set_frameless(&self) -> Result<(), PlatformError> {
+        imp::set_frameless(self.0)
+    }
+
+    /// Shows the window without activating it, or hides it. The window and
+    /// its state stay alive while hidden.
+    pub fn set_visible(&self, on: bool) -> Result<(), PlatformError> {
+        imp::set_visible(self.0, on)
+    }
+
+    pub fn is_visible(&self) -> bool {
+        imp::is_visible(self.0)
+    }
+
+    /// Brings a shown window to the front with keyboard focus.
+    pub fn focus(&self) {
+        imp::focus(self.0)
+    }
+
+    /// The window's DPI scale (1.0 at 96 DPI).
+    pub fn scale(&self) -> f32 {
+        imp::scale(self.0)
+    }
+
     /// The window rectangle in physical pixels.
     pub fn bounds(&self) -> Result<Rect, PlatformError> {
         imp::bounds(self.0)
@@ -340,6 +366,86 @@ mod imp {
         .map_err(PlatformError::native)
     }
 
+    pub fn set_frameless(raw: isize) -> Result<(), PlatformError> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_POPUP, WS_SYSMENU,
+            WS_THICKFRAME,
+        };
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd(raw), GWL_STYLE);
+            let remove = (WS_CAPTION.0
+                | WS_BORDER.0
+                | WS_DLGFRAME.0
+                | WS_THICKFRAME.0
+                | WS_SYSMENU.0
+                | WS_MAXIMIZEBOX.0) as isize;
+            SetLastError(WIN32_ERROR(0));
+            let previous = SetWindowLongPtrW(
+                hwnd(raw),
+                GWL_STYLE,
+                (style & !remove) | WS_POPUP.0 as isize,
+            );
+            if previous == 0 && GetLastError().0 != 0 {
+                return Err(PlatformError::native(windows::core::Error::from_thread()));
+            }
+            SetWindowPos(
+                hwnd(raw),
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+            .map_err(PlatformError::native)
+        }
+    }
+
+    pub fn set_visible(raw: isize, on: bool) -> Result<(), PlatformError> {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+        unsafe {
+            let _ = ShowWindow(hwnd(raw), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+        if is_visible(raw) == on {
+            Ok(())
+        } else {
+            Err(PlatformError::native(
+                "Windows did not change the window's visibility.",
+            ))
+        }
+    }
+
+    pub fn is_visible(raw: isize) -> bool {
+        unsafe { IsWindowVisible(hwnd(raw)) }.as_bool()
+    }
+
+    pub fn focus(raw: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+        unsafe {
+            let handle = hwnd(raw);
+            let _ = ShowWindow(
+                handle,
+                if IsIconic(handle).as_bool() {
+                    SW_RESTORE
+                } else {
+                    SW_SHOW
+                },
+            );
+            let _ = SetForegroundWindow(handle);
+        }
+    }
+
+    pub fn scale(raw: isize) -> f32 {
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd(raw)) };
+        if dpi == 0 {
+            1.0
+        } else {
+            dpi as f32 / 96.0
+        }
+    }
+
     static GESTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
     struct GestureGuard;
@@ -490,6 +596,19 @@ mod imp {
     }
     pub fn bounds(_: isize) -> Result<Rect, PlatformError> {
         unsupported()
+    }
+    pub fn set_visible(_: isize, _: bool) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn set_frameless(_: isize) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn is_visible(_: isize) -> bool {
+        false
+    }
+    pub fn focus(_: isize) {}
+    pub fn scale(_: isize) -> f32 {
+        1.0
     }
     pub fn set_bounds(_: isize, _: Rect) -> Result<(), PlatformError> {
         unsupported()

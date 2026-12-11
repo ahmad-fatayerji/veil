@@ -9,9 +9,11 @@ gpui_kit_assets::icon_assets!(
     pub VeilIcons,
     [
         ArrowLeft, Bold, Check, ChevronDown, ChevronRight, Code, Copy, Ellipsis, ExternalLink, Eye, EyeOff,
-        FilePlusCorner, FolderOpen, Globe, House, Italic, Keyboard, Link, Link2, List, ListOrdered,
-        ListTodo, LogOut, Minus, Monitor, Pencil, Plus, Quote, Radio, RefreshCw, Save, Server, Settings,
-        Share2, SquareCode, Strikethrough, UserPlus, Users, X,
+        FileCode, FilePlusCorner, FolderOpen, Globe, House, Italic, Keyboard, Link, Link2, List,
+        ListOrdered, ListTodo, LogOut, Minus, Monitor, Move, MoveDiagonal, MoveDiagonal2,
+        MoveHorizontal, MoveVertical, Pencil, PictureInPicture2, Plus, Quote, Radio, RefreshCw,
+        RotateCcw, Save, Server, Settings, Share2, SquareCode, Strikethrough, Unlink2, UserPlus,
+        Users, X,
     ]
 );
 

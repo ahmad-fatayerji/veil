@@ -7,6 +7,7 @@ pub mod document;
 pub mod files;
 pub mod hosting;
 pub mod keybinds;
+pub mod overlay;
 pub mod overlay_file;
 pub mod prefs;
 pub mod runtime;

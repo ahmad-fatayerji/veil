@@ -50,13 +50,15 @@ const BAD_ACCENT: &str = "Enter a color like #0f62d6.";
 pub enum Section {
     General,
     Sharing,
+    Overlay,
     Keybinds,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, IconName); 3] = [
+    const ALL: [(Section, &'static str, IconName); 4] = [
         (Section::General, "General", IconName::Monitor),
         (Section::Sharing, "Sharing", IconName::Share2),
+        (Section::Overlay, "Overlay", IconName::PictureInPicture2),
         (Section::Keybinds, "Keybinds", IconName::Keyboard),
     ];
 }
@@ -91,6 +93,7 @@ pub struct SettingsView {
     colors_open: bool,
     pub hosting: HostingState,
     keys: keybinds::KeybindState,
+    overlay: crate::overlay::controls::ControlsState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -178,6 +181,7 @@ impl SettingsView {
                 }
             }),
         ];
+        let overlay = crate::overlay::controls::ControlsState::new(window, cx);
         Self {
             workspace,
             section,
@@ -186,6 +190,7 @@ impl SettingsView {
             accent_error: None,
             colors_open: false,
             keys,
+            overlay,
             hosting: HostingState {
                 server,
                 credential,
@@ -203,6 +208,14 @@ impl SettingsView {
             },
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(crate) fn overlay_controls(&self) -> &crate::overlay::controls::ControlsState {
+        &self.overlay
+    }
+
+    pub(crate) fn overlay_controls_mut(&mut self) -> &mut crate::overlay::controls::ControlsState {
+        &mut self.overlay
     }
 
     pub fn section(&self) -> Section {
@@ -443,7 +456,7 @@ impl SettingsView {
 
 // Rendering ------------------------------------------------------------------
 
-fn group(title: &'static str, theme: &Theme) -> gpui::Div {
+pub(crate) fn group(title: &'static str, theme: &Theme) -> gpui::Div {
     div().flex().flex_col().gap(px(8.)).child(
         div()
             .text_size(px(14.))
@@ -453,7 +466,7 @@ fn group(title: &'static str, theme: &Theme) -> gpui::Div {
     )
 }
 
-fn card(theme: &Theme) -> gpui::Div {
+pub(crate) fn card(theme: &Theme) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -463,7 +476,7 @@ fn card(theme: &Theme) -> gpui::Div {
         .bg(theme.surface_raised.blend(theme.fg.opacity(0.02)))
 }
 
-fn row(
+pub(crate) fn row(
     label: &'static str,
     description: Option<&'static str>,
     control: impl IntoElement,
@@ -495,7 +508,7 @@ fn row(
         .child(control)
 }
 
-fn muted(text: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
+pub(crate) fn muted(text: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
     div()
         .text_size(px(13.))
         .line_height(px(20.))
@@ -1080,6 +1093,7 @@ impl Render for SettingsView {
         let content = match self.section {
             Section::General => self.general(&theme, window, cx),
             Section::Sharing => self.sharing(&theme, cx),
+            Section::Overlay => crate::overlay::controls::render(self, &theme, window, cx),
             Section::Keybinds => self.keybinds(&theme, cx),
         };
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
