@@ -76,4 +76,4 @@ pub fn acquire(args: &[String]) -> Instance; // mutex name "Local\\dev.veil.desk
 ### Task 5: PR
 
 - [x] `cargo fmt --check`, `cargo clippy -p veil -p veil-platform -- -D warnings`, `cargo test -p veil -p veil-platform` → pass.
-- [ ] PR `feat(app): updates, Discord and link handling for the GPUI client` into `develop`. "No server contract change." Note the end-to-end update from 1.x is verified in plan 7, not here.
+- [x] [Draft PR #102](https://github.com/ahmad-fatayerji/veil/pull/102) `feat(app): updates, Discord and link handling for the GPUI client` into `develop`. "No server contract change." Note the end-to-end update from 1.x is verified in plan 7, not here.
