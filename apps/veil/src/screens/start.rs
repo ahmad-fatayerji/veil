@@ -160,14 +160,23 @@ fn field(
         }))
 }
 
-pub fn render(tab: &Tab, theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
+pub fn render(
+    tab: &Tab,
+    theme: &Theme,
+    window: &gpui::Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
     let id = tab.id;
     let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
     let busy = tab.start.busy;
     let content = if !tab.start.join_open {
         div()
             .grid()
-            .grid_cols(2)
+            .grid_cols(if window.viewport_size().width <= px(700.) {
+                1
+            } else {
+                2
+            })
             .gap(px(16.))
             .child(
                 card(
@@ -264,11 +273,11 @@ pub fn render(tab: &Tab, theme: &Theme, cx: &mut Context<Workspace>) -> impl Int
     div()
         .relative()
         .size_full()
-        .overflow_hidden()
+        .id("start-scroll")
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
         .px(px(20.))
         .pt(px(24.))
         .pb(px(16.))
@@ -276,6 +285,8 @@ pub fn render(tab: &Tab, theme: &Theme, cx: &mut Context<Workspace>) -> impl Int
         .child(
             div()
                 .w_full()
+                .flex_none()
+                .my_auto()
                 .max_w(px(640.))
                 .child(
                     div()

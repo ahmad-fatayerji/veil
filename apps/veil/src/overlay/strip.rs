@@ -1,5 +1,4 @@
-//! The overlay header's compact participant strip (`OverlayPeople`, static
-//! form): up to two avatars, a summary and one person's activity.
+//! The overlay header's participant strip and live people list.
 
 use gpui::{div, prelude::*, px, AnyElement};
 use veil_net::{Activity, Participant};
@@ -25,7 +24,12 @@ pub fn summary(others: &[&Participant]) -> String {
 }
 
 /// Nothing when nobody else is in the document.
-pub fn render(people: &[Participant], local: u64, theme: &Theme) -> Option<AnyElement> {
+pub fn render(
+    people: &[Participant],
+    local: u64,
+    theme: &Theme,
+    interactive: bool,
+) -> Option<AnyElement> {
     let others: Vec<&Participant> = people.iter().filter(|p| p.peer_id != local).collect();
     if others.is_empty() {
         return None;
@@ -41,30 +45,93 @@ pub fn render(people: &[Participant], local: u64, theme: &Theme) -> Option<AnyEl
             })
             .child(people::activity_label(a))
     });
+    let preview = div()
+        .id("overlay-people")
+        .debug_selector(|| "overlay-people".into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(6.))
+        .h(px(26.))
+        .min_w_0()
+        .text_size(px(12.))
+        .child(
+            div()
+                .flex()
+                .children(others.iter().take(2).enumerate().map(|(i, p)| {
+                    people::avatar(p, true, theme)
+                        .size(px(20.))
+                        .when(i > 0, |d| d.ml(px(-6.)))
+                        .border_1()
+                        .border_color(theme.surface)
+                })),
+        )
+        .child(div().truncate().child(summary(&others)))
+        .children(activity);
+    if !interactive {
+        return Some(preview.into_any_element());
+    }
+    use gpui_component::{
+        button::{Button, ButtonVariants},
+        popover::Popover,
+    };
+    let mut participants = people.to_vec();
+    participants.sort_by_key(|p| p.peer_id == local);
+    let theme = theme.clone();
     Some(
         div()
-            .id("overlay-people")
-            .debug_selector(|| "overlay-people".into())
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(6.))
-            .h(px(26.))
-            .min_w_0()
-            .text_size(px(12.))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                div()
-                    .flex()
-                    .children(others.iter().take(2).enumerate().map(|(i, p)| {
-                        people::avatar(p, true, theme)
-                            .size(px(20.))
-                            .when(i > 0, |d| d.ml(px(-6.)))
-                            .border_1()
-                            .border_color(theme.surface)
-                    })),
+                Popover::new("presence-popover")
+                    .trigger(
+                        Button::new("show-overlay-people")
+                            .ghost()
+                            .tooltip("People in this document")
+                            .child(preview),
+                    )
+                    .content(move |_, window, _| {
+                        div()
+                            .id("presence-list")
+                            .debug_selector(|| "overlay-participants".into())
+                            .w(px(224.))
+                            .max_h((window.viewport_size().height - px(64.)).min(px(300.)))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .p(px(8.))
+                            .text_color(theme.fg)
+                            .text_size(px(13.))
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(format!("In this document ({})", participants.len())),
+                            )
+                            .children(participants.iter().map(|person| {
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(people::avatar(person, true, &theme))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .child(div().truncate().child(person.name.clone()))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(theme.fg_muted)
+                                                    .child(people::activity_label(person.activity)),
+                                            ),
+                                    )
+                                    .when(person.peer_id == local, |d| d.child("You"))
+                            }))
+                    }),
             )
-            .child(div().truncate().child(summary(&others)))
-            .children(activity)
             .into_any_element(),
     )
 }

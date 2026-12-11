@@ -133,7 +133,9 @@ selection, mouse click/drag/double/triple-click, copy/cut/paste (rich paste from
 our own clipboard format, plain text and Markdown otherwise), Markdown-style input
 shortcuts as in 1.x (`# `, `- `, `[ ] `, `> `, ` ``` `), formatting shortcuts
 (Ctrl+B/I/E, Ctrl+Shift+X). Two modes on the same doc: rich and Markdown source.
-The overlay uses the same view with no toolbar and overlay appearance settings.
+The overlay uses the same editor with its own appearance settings. Its formatting
+preference selects a compact toolbar, a floating selection toolbar or shortcuts only.
+Click-through mode hides formatting controls.
 
 ### Collaboration and networking (`veil-protocol`, `veil-net`)
 

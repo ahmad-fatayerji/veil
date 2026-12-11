@@ -299,9 +299,9 @@ impl Workspace {
         }
     }
 
-    /// The Share dialog's "Change": Settings → Sharing.
+    /// Reuse the hosting form inside Share and resume on successful save.
     pub fn change_hosting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.share.dialog = None;
+        self.share.pending_share = self.share.dialog.take();
         self.open_settings(Section::Sharing, window, cx);
     }
 

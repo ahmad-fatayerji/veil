@@ -60,8 +60,8 @@ impl Section {
         (Section::General, "General", IconName::Monitor),
         (Section::Sharing, "Sharing", IconName::Share2),
         (Section::Overlay, "Overlay", IconName::PictureInPicture2),
-        (Section::Updates, "App updates", IconName::RefreshCw),
         (Section::Keybinds, "Keybinds", IconName::Keyboard),
+        (Section::Updates, "About & updates", IconName::Info),
     ];
 }
 
@@ -87,6 +87,7 @@ pub struct HostingState {
 }
 
 pub struct SettingsView {
+    pub(crate) share_setup: bool,
     workspace: WeakEntity<Workspace>,
     section: Section,
     name: Entity<InputState>,
@@ -153,6 +154,7 @@ impl SettingsView {
                     this.update_prefs(cx, |p| {
                         p.display_name = (!next.is_empty()).then_some(next);
                     });
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(
@@ -189,6 +191,7 @@ impl SettingsView {
         Self {
             workspace,
             section,
+            share_setup: false,
             name,
             custom_accent,
             accent_error: None,
@@ -550,7 +553,7 @@ impl SettingsView {
         Self::choices(theme, current, &options, Self::set_theme, cx)
     }
 
-    fn choices<T: Copy + Eq + 'static>(
+    pub(crate) fn choices<T: Copy + Eq + 'static>(
         theme: &Theme,
         current: T,
         options: &[(T, &'static str, &'static str)],
@@ -868,7 +871,7 @@ impl SettingsView {
                         .children(self.accent_rows(theme, window, cx)),
                 ),
             )
-            .children(self.discord(theme,cx))
+
             .child(group("Documents", theme).child(card(theme).child(row(
                 "Reopen tabs and unsaved drafts",
                 Some(
@@ -1132,13 +1135,17 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(heading("Sharing"))
+            .when(!self.share_setup, |d| d.child(heading("Sharing")))
+            .when(self.share_setup, |d| d
+                .child(muted("Invite people you trust. Everyone who joins can read and edit this document.", theme))
+                .child(group("Your name", theme).debug_selector(|| "share-setup-name".into()).child(Input::new(&self.name).disabled(busy))
+                    .child(muted("Shown to people who join.", theme))))
             .child(
-                group("Hosting server", theme)
-                    .child(muted(
+                group(if self.share_setup { "Where to host" } else { "Hosting server" }, theme)
+                    .when(!self.share_setup, |d| d.child(muted(
                         "Choose where your shared documents are hosted. Guests only need your link.",
                         theme,
-                    ))
+                    )))
                     .child(
                         div()
                             .flex()
@@ -1154,21 +1161,27 @@ impl SettingsView {
                         div()
                             .flex()
                             .gap(px(8.))
+                            .when(self.share_setup, |d| {
+                                let workspace = self.workspace.clone();
+                                d.justify_end().child(Button::new("share-cancel").label("Cancel").on_click(move |_, window, cx| {
+                                    let _ = workspace.update(cx, |w,cx| w.close_settings(window,cx));
+                                }))
+                            })
                             .child(
                                 div()
                                     .debug_selector(|| "hosting-save".into())
                                     .child(
                                         Button::new("hosting-save")
                                             .primary()
-                                            .label("Save settings")
+                                            .label(if self.share_setup { "Create invite link" } else { "Save settings" })
                                             .loading(self.hosting.saving)
-                                            .disabled(busy || !has_server)
+                                            .disabled(busy || !has_server || (self.share_setup && self.name.read(cx).value().trim().is_empty()))
                                             .on_click(cx.listener(|s, _, window, cx| {
                                                 s.save_hosting(window, cx)
                                             })),
                                     ),
                             )
-                            .when(self.hosting.mode == HostingMode::Custom, |d| {
+                            .when(!self.share_setup && self.hosting.mode == HostingMode::Custom, |d| {
                                 d.child(
                                     Button::new("hosting-forget")
                                         .ghost()
@@ -1181,10 +1194,11 @@ impl SettingsView {
                             }),
                     )
                     .child(muted(
-                        "Changes apply when you start sharing a new document.",
+                        if self.share_setup { "You can change this anytime in Settings." } else { "Changes apply when you start sharing a new document." },
                         theme,
                     )),
             )
+            .when(!self.share_setup, |d| d.children(self.discord(theme, cx)))
             .into_any_element()
     }
 }
@@ -1208,12 +1222,13 @@ impl Render for SettingsView {
             Section::Keybinds => self.keybinds(&theme, cx),
         };
         let workspace = self.workspace.clone();
+        let narrow = window.viewport_size().width <= px(700.);
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
         div()
             .id("settings")
             .occlude()
             .debug_selector(|| "settings-card".into())
-            .w(px(760.))
+            .w(px(if self.share_setup { 550. } else { 760. }))
             .max_w(window.viewport_size().width - px(32.))
             .flex()
             .flex_col()
@@ -1232,7 +1247,11 @@ impl Render for SettingsView {
                     .px(px(24.))
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(heading("Settings"))
+                    .child(heading(if self.share_setup {
+                        "Share document"
+                    } else {
+                        "Settings"
+                    }))
                     .child(
                         div()
                             .id("settings-close")
@@ -1253,63 +1272,73 @@ impl Render for SettingsView {
                 div()
                     .flex()
                     .h(px(height))
-                    .child(
-                        div()
-                            .w(px(204.))
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .p(px(12.))
-                            .border_r_1()
-                            .border_color(theme.border)
-                            .children(Section::ALL.into_iter().map(|(section, label, glyph)| {
-                                let current = section == self.section;
-                                div()
-                                    .id(label)
-                                    .relative()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(12.))
-                                    .h(px(36.))
-                                    .px(px(12.))
-                                    .rounded(px(6.))
-                                    .text_size(px(14.))
-                                    .hover(|s| s.bg(theme.hover))
-                                    .when(current, |d| {
-                                        d.bg(theme.hover).font_weight(FontWeight::MEDIUM).child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(px(10.))
-                                                .w(px(3.))
-                                                .h(px(16.))
-                                                .rounded_full()
-                                                .bg(theme.accent),
-                                        )
-                                    })
-                                    .child(icon(glyph, 16., theme.fg_muted))
-                                    .child(label)
-                                    .when(
-                                        section == Section::Updates
-                                            && crate::updates::attention(cx),
-                                        |d| {
-                                            d.child(
-                                                div().size(px(7.)).rounded_full().bg(theme.accent),
+                    .when(narrow, |d| d.flex_col())
+                    .when(!self.share_setup, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .when(!narrow, |d| d.flex_col().w(px(204.)).border_r_1())
+                                .when(narrow, |d| d.flex_wrap().w_full().border_b_1())
+                                .gap(px(2.))
+                                .p(px(if narrow { 6. } else { 12. }))
+                                .border_color(theme.border)
+                                .children(Section::ALL.into_iter().map(
+                                    |(section, label, glyph)| {
+                                        let current = section == self.section;
+                                        div()
+                                            .id(label)
+                                            .relative()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(12.))
+                                            .h(px(36.))
+                                            .px(px(12.))
+                                            .rounded(px(6.))
+                                            .text_size(px(14.))
+                                            .hover(|s| s.bg(theme.hover))
+                                            .when(current, |d| {
+                                                d.bg(theme.hover)
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .left_0()
+                                                            .top(px(10.))
+                                                            .w(px(3.))
+                                                            .h(px(16.))
+                                                            .rounded_full()
+                                                            .bg(theme.accent),
+                                                    )
+                                            })
+                                            .child(icon(glyph, 16., theme.fg_muted))
+                                            .child(label)
+                                            .when(
+                                                section == Section::Updates
+                                                    && crate::updates::attention(cx),
+                                                |d| {
+                                                    d.child(
+                                                        div()
+                                                            .size(px(7.))
+                                                            .rounded_full()
+                                                            .bg(theme.accent),
+                                                    )
+                                                },
                                             )
-                                        },
-                                    )
-                                    .on_click(
-                                        cx.listener(move |s, _, _, cx| s.set_section(section, cx)),
-                                    )
-                            })),
-                    )
+                                            .on_click(cx.listener(move |s, _, _, cx| {
+                                                s.set_section(section, cx)
+                                            }))
+                                    },
+                                )),
+                        )
+                    })
                     .child(
                         div()
-                            .id("settings-content")
+                            .id(("settings-content", self.section as usize))
                             .debug_selector(|| "settings-content".into())
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
                             .overflow_y_scroll()
                             .pt(px(16.))
                             .px(px(24.))

@@ -171,6 +171,24 @@ impl Element for EditorElement {
         let muted = style.muted.opacity(style.text_opacity);
         let mut markers = Vec::new();
         let mut checks = Vec::new();
+        // Paint the hint without inserting it into the document or its selection.
+        if let [block] = layout.blocks.as_slice() {
+            let editor = self.editor.read(cx);
+            if editor.mode() == crate::EditorMode::Rich
+                && block.block.start == block.block.end
+                && editor.doc().line_count() == 1
+                && block.block.attrs == veil_doc::BlockAttrs::default()
+            {
+                let hint = shape(
+                    window,
+                    "Start writing\u{2026}",
+                    style.font_family.clone(),
+                    block.font_size,
+                    muted,
+                );
+                markers.push((block.text_origin, hint, block.line_height));
+            }
+        }
         for block in &layout.blocks {
             let Some(area) = block.marker_bounds else {
                 continue;

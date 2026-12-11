@@ -439,13 +439,13 @@ fn share_dialog_takes_the_keyboard(cx: &mut TestAppContext) {
 
 /// Review Focus 3.
 #[gpui::test]
-fn missing_hosting_opens_settings_and_resumes(cx: &mut TestAppContext) {
+fn missing_hosting_shows_inline_setup_and_resumes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let hosting = Arc::new(FakeHosting::default());
     let sharing = Arc::new(RecordingSharing::default());
     let (workspace, cx) = open(&dir, "Alex", hosting.clone(), sharing.clone(), cx);
 
-    // Cancel: Settings closes, the document stays local and editable.
+    // Cancel leaves the document local and editable.
     let first = workspace.update_in(cx, |w, window, cx| {
         let id = w.new_document(window, cx);
         w.request_share(id, window, cx);
@@ -453,14 +453,15 @@ fn missing_hosting_opens_settings_and_resumes(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     workspace.read_with(cx, |w, cx| {
-        let settings = w.settings().expect("Settings opens");
+        let settings = w.settings().expect("Share uses the shared hosting form");
         assert_eq!(
             settings.read(cx).section(),
             veil_app::settings::Section::Sharing
         );
         assert_eq!(w.pending_share(), Some(first));
     });
-    workspace.update_in(cx, |w, window, cx| w.close_settings(window, cx));
+    assert!(cx.debug_bounds("share-setup-name").is_some());
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     workspace.update(cx, |w, _| {
         assert!(w.settings().is_none());

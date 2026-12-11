@@ -594,6 +594,7 @@ pub struct OverlayView {
     overlay: Entity<Overlay>,
     workspace: WeakEntity<Workspace>,
     bound: Option<(TabId, Entity<Editor>)>,
+    editor_observer: Option<Subscription>,
     /// The overlay keeps its own Rich/Markdown choice across documents.
     mode: EditorMode,
     hovered: Option<Handle>,
@@ -646,6 +647,7 @@ impl OverlayView {
             overlay,
             workspace: workspace.downgrade(),
             bound: None,
+            editor_observer: None,
             mode: EditorMode::Rich,
             hovered: None,
             menu: None,
@@ -667,7 +669,7 @@ impl OverlayView {
 
     /// The backdrop's alpha: the window opacity setting.
     pub fn background_opacity(&self, cx: &App) -> f32 {
-        self.overlay.read(cx).settings.opacity as f32
+        self.overlay.read(cx).settings().opacity as f32
     }
 
     /// Follows the selected tab: its own document, or the empty state.
@@ -691,6 +693,7 @@ impl OverlayView {
                     editor.set_mode(mode, cx);
                     editor
                 });
+                self.editor_observer = Some(cx.observe(&editor, |_, _, cx| cx.notify()));
                 self.bound = Some((id, editor));
                 self.sync_cursors(cx);
             }
@@ -896,7 +899,14 @@ impl OverlayView {
             }))
             .children(info.as_ref().and_then(|(_, connection, people, _)| {
                 (*connection != Connection::Local && !capture_test)
-                    .then(|| strip::render(people, tab_local_peer(&workspace, tab, cx), theme))
+                    .then(|| {
+                        strip::render(
+                            people,
+                            tab_local_peer(&workspace, tab, cx),
+                            theme,
+                            interactive,
+                        )
+                    })
                     .flatten()
             }))
             .when(info.is_some() && !capture_test && interactive, |d| {
@@ -957,7 +967,7 @@ impl OverlayView {
             .child(right)
     }
 
-    fn body(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn body(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.overlay.read(cx);
         let recover = cx
             .try_global::<Keybinds>()
@@ -966,7 +976,25 @@ impl OverlayView {
         let content = if overlay.capture_test() {
             capture_card().into_any_element()
         } else if let Some((_, editor)) = &self.bound {
-            div().size_full().child(editor.clone()).into_any_element()
+            use crate::document::toolbar;
+            use veil_platform::overlay_settings::Formatting;
+            let controls = if overlay.interactive() {
+                overlay.settings().formatting
+            } else {
+                Formatting::None
+            };
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(controls == Formatting::Toolbar, |d| {
+                    d.child(toolbar::toolbar(editor, theme, window, cx, true))
+                })
+                .child(div().flex_1().min_h_0().child(editor.clone()))
+                .when(controls == Formatting::Bubble, |d| {
+                    d.children(toolbar::bubble(editor, theme, window, cx))
+                })
+                .into_any_element()
         } else {
             div()
                 .flex()
@@ -1127,7 +1155,7 @@ fn resize_handles(cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
 }
 
 impl Render for OverlayView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let overlay = self.overlay.read(cx);
         let opacity = overlay.settings().opacity as f32;
@@ -1168,7 +1196,7 @@ impl Render for OverlayView {
                 }),
             )
             .child(self.header(&theme, cx))
-            .child(self.body(&theme, cx))
+            .child(self.body(&theme, window, cx))
             .children(error.map(|message| {
                 div()
                     .px(px(16.))

@@ -275,3 +275,36 @@ fn dismiss_visibility_menu(cx: &mut TestAppContext) {
         assert!(h.overlay.read_with(&cx, |o, _| o.settings().visible));
     }
 }
+
+#[gpui::test]
+fn overlay_formatting_follows_preference_and_selection(cx: &mut TestAppContext) {
+    use veil_platform::overlay_settings::Formatting;
+    let (h, mut main) = open(cx);
+    new_document(&h, &mut main);
+    h.overlay.update(&mut main, |o, cx| o.set_visible(true, cx));
+    let mut cx = VisualTestContext::from_window(h.overlay_window, &main);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toolbar-Bold").is_some());
+    let editor = h
+        .view
+        .read_with(&cx, |view, _| view.editor().unwrap().clone());
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
+    cx.simulate_input("select me");
+    h.overlay
+        .update(&mut cx, |o, cx| {
+            o.update(|s| s.formatting = Formatting::Bubble, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toolbar-Bold").is_none());
+    cx.simulate_keystrokes("ctrl-a");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("selection-toolbar").is_some());
+    h.overlay
+        .update(&mut cx, |o, cx| {
+            o.update(|s| s.formatting = Formatting::None, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toolbar-Bold").is_none());
+}

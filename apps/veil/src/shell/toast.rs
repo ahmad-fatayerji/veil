@@ -21,6 +21,7 @@ pub fn render(
     text: SharedString,
     tone: Tone,
     theme: &Theme,
+    action: Option<gpui::AnyElement>,
     on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let (bg, border) = match tone {
@@ -43,6 +44,7 @@ pub fn render(
         .shadow_md()
         .text_size(px(13.))
         .child(div().flex_1().child(text))
+        .children(action)
         .child(
             div()
                 .id(id)

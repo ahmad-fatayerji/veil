@@ -30,8 +30,7 @@ pub enum CloseBehavior {
     Quit,
 }
 
-/// How the 1.x overlay offered formatting. Veil 2's overlay has no
-/// formatting toolbar; the value is kept so 1.x still reads it back.
+/// How the overlay offers formatting in both desktop clients.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Formatting {

@@ -1,6 +1,4 @@
 //! Settings → Overlay (`OverlayControls` in 1.x `overlay/Controls.tsx`).
-//! The formatting choice is not offered: Veil 2's overlay has no
-//! formatting toolbar (shortcuts and Markdown typing still work).
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
@@ -11,7 +9,7 @@ use gpui_component::{
     switch::Switch,
     Disableable as _,
 };
-use veil_platform::CaptureSupport;
+use veil_platform::{overlay_settings::Formatting, CaptureSupport};
 
 use super::Overlay;
 use crate::{
@@ -359,6 +357,41 @@ pub fn render(
                         &state.font,
                         "overlay-font-size",
                         theme,
+                    )),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .py(px(12.))
+                    .px(px(16.))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Formatting controls"),
+                    )
+                    .child(muted("Shortcuts and Markdown typing always work.", theme))
+                    .child(SettingsView::choices(
+                        theme,
+                        settings.formatting,
+                        &[
+                            (Formatting::Bubble, "On selection", "format-bubble"),
+                            (Formatting::Toolbar, "Toolbar", "format-toolbar"),
+                            (Formatting::None, "Shortcuts only", "format-none"),
+                        ],
+                        |_, choice, cx| {
+                            if let Some(overlay) = Overlay::global(cx) {
+                                overlay.update(cx, |o, cx| {
+                                    let _ = o.update(|s| s.formatting = choice, cx);
+                                });
+                            }
+                        },
+                        cx,
                     )),
             ),
     );

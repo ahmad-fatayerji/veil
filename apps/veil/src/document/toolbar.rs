@@ -176,6 +176,7 @@ fn tool_button(
     pressed: bool,
     editor: &Entity<Editor>,
     theme: &Theme,
+    small: bool,
 ) -> impl IntoElement {
     let editor = editor.clone();
     let (bg, fg) = if pressed {
@@ -192,7 +193,7 @@ fn tool_button(
         .id(tool.label)
         .debug_selector(|| format!("toolbar-{}", tool.label))
         .flex_shrink_0()
-        .size(px(32.))
+        .size(px(if small { 26. } else { 32. }))
         .flex()
         .items_center()
         .justify_center()
@@ -210,9 +211,9 @@ fn tool_button(
         .on_click(move |_, window, cx| run(&editor, (tool.command)(), window, cx))
 }
 
-/// `@container (max-width: 520px)`: narrow toolbars fold the block
+/// Narrow toolbars fold the block
 /// commands into the ⋯ menu.
-const COMPACT_WIDTH: f32 = 520.;
+const COMPACT_WIDTH: f32 = 720.;
 
 pub fn render(
     editor: &Entity<Editor>,
@@ -220,7 +221,19 @@ pub fn render(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    let compact = f32::from(window.viewport_size().width) <= COMPACT_WIDTH;
+    toolbar(editor, theme, window, cx, false)
+}
+
+pub(crate) fn toolbar(
+    editor: &Entity<Editor>,
+    theme: &Theme,
+    window: &Window,
+    cx: &App,
+    overlay: bool,
+) -> impl IntoElement {
+    let width = f32::from(window.viewport_size().width);
+    let compact = width <= if overlay { 420. } else { COMPACT_WIDTH };
+    let narrow = if overlay { width < 330. } else { width < 560. };
     let state = ToolbarState::of(editor.read(cx));
     let level = state.level();
     let mode = editor.read(cx).mode();
@@ -229,10 +242,20 @@ pub fn render(
     let menu_theme = theme.clone();
     let style_button = Button::new("text-style")
         .ghost()
-        .w(px(128.))
+        .w(px(if narrow {
+            84.
+        } else if overlay {
+            102.
+        } else {
+            128.
+        }))
         .justify_between()
         .text_size(px(13.))
-        .label(state.style)
+        .label(if narrow && level != 0 {
+            format!("H{level}")
+        } else {
+            state.style.to_owned()
+        })
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
             for (value, label, shortcut) in TEXT_STYLES {
@@ -301,7 +324,7 @@ pub fn render(
                     .id(id)
                     .debug_selector(|| format!("editor-mode-{id}"))
                     .h(px(26.))
-                    .px(px(12.))
+                    .px(px(if narrow { 5. } else { 12. }))
                     .flex()
                     .items_center()
                     .rounded(px(4.))
@@ -318,33 +341,98 @@ pub fn render(
         );
     div()
         .flex_shrink_0()
-        .min_h(px(44.))
-        .py(px(6.))
-        .px(px(12.))
+        .min_h(px(if overlay { 34. } else { 44. }))
+        .py(px(if overlay { 2. } else { 6. }))
+        .px(px(if overlay { 6. } else { 12. }))
         .border_b_1()
         .border_color(theme.border)
-        .bg(theme.surface)
+        .when(!overlay, |d| d.bg(theme.surface))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .px(px(48.))
+                .justify_center()
                 .child(style_button)
-                .child(separator(theme, 20.))
-                .children(
-                    INLINE
-                        .iter()
-                        .map(|tool| tool_button(tool, state.is_pressed(tool.label), editor, theme)),
-                )
+                .when(!narrow, |d| d.child(separator(theme, 20.)))
+                .children(INLINE.iter().map(|tool| {
+                    tool_button(tool, state.is_pressed(tool.label), editor, theme, overlay)
+                }))
                 .when(!compact, |d| {
-                    d.child(separator(theme, 20.)).children(
-                        BLOCK.iter().map(|tool| {
-                            tool_button(tool, state.is_pressed(tool.label), editor, theme)
-                        }),
-                    )
+                    d.child(separator(theme, 20.))
+                        .children(BLOCK.iter().map(|tool| {
+                            tool_button(tool, state.is_pressed(tool.label), editor, theme, overlay)
+                        }))
                 })
                 .when(compact, |d| d.child(div().ml_auto().child(more)))
-                .child(mode_switch),
+                .when(!overlay, |d| d.child(mode_switch)),
         )
+}
+
+/// Selection actions float above the text and stay inside the overlay.
+pub(crate) fn bubble(
+    editor: &Entity<Editor>,
+    theme: &Theme,
+    window: &Window,
+    cx: &App,
+) -> Option<gpui::AnyElement> {
+    let e = editor.read(cx);
+    let selection = e.selection();
+    if selection.is_caret() || e.mode() == EditorMode::Markdown {
+        return None;
+    }
+    let start = e.window_point_for_offset(selection.range().start);
+    let end = e.window_point_for_offset(selection.range().end);
+    if end.y < px(32.) || start.y > window.viewport_size().height {
+        return None;
+    }
+    let below = start.y < px(76.);
+    let x = if start.y == end.y {
+        (start.x + end.x) / 2.
+    } else {
+        start.x
+    };
+    let y = if below {
+        end.y + e.style().font_size * 1.6
+    } else {
+        start.y - px(6.)
+    };
+    let state = ToolbarState::of(e);
+    let buttons = div()
+        .id("selection-toolbar")
+        .debug_selector(|| "selection-toolbar".into())
+        .occlude()
+        .flex()
+        .items_center()
+        .p(px(4.))
+        .rounded(px(7.))
+        .shadow_md()
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border)
+        .children(
+            INLINE
+                .iter()
+                .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
+        )
+        .child(separator(theme, 18.))
+        .children(
+            BLOCK[..4]
+                .iter()
+                .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
+        );
+    Some(
+        gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(x - px(116.), y))
+                .anchor(if below {
+                    gpui::Anchor::TopLeft
+                } else {
+                    gpui::Anchor::BottomLeft
+                })
+                .snap_to_window()
+                .child(buttons),
+        )
+        .into_any_element(),
+    )
 }

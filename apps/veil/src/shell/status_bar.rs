@@ -116,8 +116,13 @@ pub fn render(
                         .justify_center()
                         .rounded(px(6.))
                         .hover(|s| s.bg(theme.hover))
-                        .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Settings").build(window, cx)
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(if attention {
+                                "About & updates"
+                            } else {
+                                "Settings"
+                            })
+                            .build(window, cx)
                         })
                         .relative()
                         .child(icon(IconName::Settings, 18., theme.fg_muted))

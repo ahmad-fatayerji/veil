@@ -46,6 +46,7 @@ pub struct UpdateService {
     pub candidate: Option<UpdateInfo>,
     pub completion: Option<receipt::Completion>,
     pub message: String,
+    pub progress: Option<f32>,
     cancel: Option<watch::Sender<bool>>,
     ready: Option<Installer>,
 }
@@ -109,6 +110,7 @@ impl UpdateService {
             } else {
                 Stage::Failed
             },
+            progress: None,
             message: channel.as_ref().err().cloned().unwrap_or_default(),
             channel: channel.unwrap_or_default(),
             candidate: None,
@@ -224,9 +226,10 @@ impl UpdateService {
         let (send, cancel) = watch::channel(false);
         self.cancel = Some(send);
         self.stage = Stage::Downloading;
+        self.progress = None;
         self.message = "Downloading update...".into();
         self.changed(cx);
-        let (progress, mut rx) = watch::channel(String::new());
+        let (progress, mut rx) = watch::channel((String::new(), None));
         let work = crate::runtime().spawn(async move {
             let path = fetch(&info, cancel, |n, total, attempt, retry| {
                 let text = if let Some(at) = retry {
@@ -239,9 +242,12 @@ impl UpdateService {
                 } else {
                     format!("Downloading {} KiB", n / 1024)
                 };
+                let fraction = total
+                    .filter(|s| *s > 0)
+                    .map(|size| (n as f32 / size as f32).min(1.));
                 progress.send_if_modified(|old| {
-                    if *old != text {
-                        *old = text;
+                    if old.0 != text {
+                        *old = (text, fraction);
                         true
                     } else {
                         false
@@ -253,8 +259,9 @@ impl UpdateService {
         });
         cx.spawn(async move |this, cx| {
             while rx.changed().await.is_ok() {
-                let text = rx.borrow_and_update().clone();
+                let (text, fraction) = rx.borrow_and_update().clone();
                 let _ = this.update(cx, |s, cx| {
+                    s.progress = fraction;
                     s.message = text;
                     s.changed(cx);
                 });

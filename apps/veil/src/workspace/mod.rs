@@ -147,6 +147,7 @@ pub enum WorkspaceEvent {
 pub struct Workspace {
     tabs: Vec<Tab>,
     selected: TabId,
+    tab_scroll: gpui::ScrollHandle,
     next_id: u64,
     focus: FocusHandle,
     prompt: Option<Prompt>,
@@ -187,6 +188,7 @@ impl Workspace {
         let mut workspace = Self {
             tabs: Vec::new(),
             selected: TabId(0),
+            tab_scroll: gpui::ScrollHandle::new(),
             next_id: 1,
             focus: cx.focus_handle(),
             prompt: None,
@@ -418,7 +420,8 @@ impl Workspace {
     }
 
     pub fn select(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if self.selected != id && self.tab(id).is_some() {
+        if let Some(index) = self.index_of(id).filter(|_| self.selected != id) {
+            self.tab_scroll.scroll_to_item(index);
             self.selected = id;
             cx.emit(WorkspaceEvent::SelectedChanged(id));
         }
@@ -705,7 +708,9 @@ impl Workspace {
             self.tabs.push(home);
         }
         if self.selected == id {
-            self.selected = self.tabs[index.min(self.tabs.len() - 1)].id;
+            let next = index.min(self.tabs.len() - 1);
+            self.selected = self.tabs[next].id;
+            self.tab_scroll.scroll_to_item(next);
             cx.emit(WorkspaceEvent::SelectedChanged(self.selected));
         }
         cx.emit(WorkspaceEvent::TabsChanged);
@@ -1189,7 +1194,10 @@ impl Workspace {
             }
         };
         window.focus(&self.focus, cx);
-        view.update(cx, |s, cx| s.set_section(section, cx));
+        view.update(cx, |s, cx| {
+            s.share_setup = section == Section::Sharing && self.share.pending_share.is_some();
+            s.set_section(section, cx);
+        });
         cx.notify();
         view
     }
@@ -1333,12 +1341,14 @@ fn physical_digit(keystroke: &gpui::Keystroke) -> Option<u8> {
 
 impl Workspace {
     fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_component::Sizable as _;
         let notice = self.notice.clone().map(|text| {
             toast::render(
                 "dismiss-notice",
                 text,
                 toast::Tone::Info,
                 theme,
+                None,
                 cx.listener(|w, _, _, cx| {
                     w.notice = None;
                     cx.notify();
@@ -1346,11 +1356,23 @@ impl Workspace {
             )
         });
         let error = self.error.clone().map(|text| {
+            let lower = text.to_ascii_lowercase();
+            let action = (lower.contains("protocol") || lower.contains("update")).then(|| {
+                gpui_component::button::Button::new("open-updates")
+                    .small()
+                    .label("Open updates")
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        w.error = None;
+                        w.open_settings(Section::Updates, window, cx);
+                    }))
+                    .into_any_element()
+            });
             toast::render(
                 "dismiss-error",
                 text,
                 toast::Tone::Danger,
                 theme,
+                action,
                 cx.listener(|w, _, _, cx| {
                     w.error = None;
                     cx.notify();
@@ -1576,7 +1598,7 @@ impl Render for Workspace {
                     .children(people)
                     .into_any_element()
             }
-            Some(tab) => screens::start::render(tab, &theme, cx).into_any_element(),
+            Some(tab) => screens::start::render(tab, &theme, window, cx).into_any_element(),
             None => div().into_any_element(),
         };
         div()
@@ -1648,7 +1670,12 @@ impl Render for Workspace {
                 crate::updates::attention(cx),
                 &theme,
                 cx.listener(|w, _, window, cx| {
-                    w.open_settings(crate::settings::Section::General, window, cx);
+                    let section = if crate::updates::attention(cx) {
+                        Section::Updates
+                    } else {
+                        Section::General
+                    };
+                    w.open_settings(section, window, cx);
                 }),
             ))
             .child(self.render_toasts(&theme, cx))

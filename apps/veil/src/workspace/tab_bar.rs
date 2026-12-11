@@ -213,6 +213,18 @@ pub(super) fn render(
                 .items_end()
                 .gap(px(2.))
                 .min_w_0()
+                .id("tab-strip")
+                .overflow_x_scroll()
+                .track_scroll(&workspace.tab_scroll)
+                .on_scroll(cx.listener(|w, event: &gpui::ScrollEvent, _, cx| {
+                    let delta = event.delta.pixel_delta(px(36.));
+                    if delta.x == px(0.) && delta.y != px(0.) {
+                        let scroll = &w.tab_scroll;
+                        let x = (scroll.offset().x + delta.y).clamp(-scroll.max_offset().x, px(0.));
+                        scroll.set_offset(gpui::point(x, px(0.)));
+                        cx.notify();
+                    }
+                }))
                 .children(tabs),
         )
         .child(

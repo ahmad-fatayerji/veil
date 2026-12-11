@@ -308,3 +308,11 @@ fn text_opacity_previews_until_release(cx: &mut TestAppContext) {
         last
     );
 }
+
+#[gpui::test]
+fn about_is_available_without_the_updater(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, _, cx) = open(&dir, cx);
+    settings(&workspace, Section::Updates, cx);
+    assert!(cx.debug_bounds("about-veil").is_some());
+}
