@@ -1,3 +1,5 @@
+import { shortcutLetter } from './shortcut-key';
+
 /** Formatting commands for the Markdown source view, mirroring the rich text toolbar. */
 export type MarkdownCommand =
   | 'bold'
@@ -164,24 +166,27 @@ export function formatMarkdown(
 
 /** Keyboard shortcuts matching the rich text editor's formatting shortcuts. */
 export function markdownShortcut(
-  event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+  event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
 ): [MarkdownCommand, number?] | null {
   if (!(event.ctrlKey || event.metaKey)) return null;
   const { code, altKey: alt, shiftKey: shift } = event;
+  // Letters follow the active layout; the number row stays physical because
+  // Shift or the layout (AZERTY) turns digits into punctuation.
+  const letter = shortcutLetter(event);
   if (!alt && !shift) {
-    if (code === 'KeyB') return ['bold'];
-    if (code === 'KeyI') return ['italic'];
-    if (code === 'KeyE') return ['code'];
+    if (letter === 'B') return ['bold'];
+    if (letter === 'I') return ['italic'];
+    if (letter === 'E') return ['code'];
   }
   if (!alt && shift) {
-    if (code === 'KeyX') return ['strike'];
+    if (letter === 'X') return ['strike'];
     if (code === 'Digit8') return ['bulletList'];
     if (code === 'Digit7') return ['orderedList'];
     if (code === 'Digit9') return ['taskList'];
-    if (code === 'KeyB') return ['blockquote'];
+    if (letter === 'B') return ['blockquote'];
   }
   if (alt && !shift) {
-    if (code === 'KeyC') return ['codeBlock'];
+    if (letter === 'C') return ['codeBlock'];
     const heading = /^Digit([0-3])$/.exec(code);
     if (heading) return ['heading', Number(heading[1])];
   }
