@@ -2,12 +2,16 @@ use std::sync::Arc;
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{
-    div, App, Context, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Subscription, Task, Window,
+    div, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Task, Window,
 };
 use veil_doc::{UpdateSubscription, VeilDoc};
 
-use crate::{element::EditorElement, style::EditorStyle};
+use crate::{
+    element::EditorElement,
+    layout::{DocumentLayout, LayoutState},
+    style::EditorStyle,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EditorMode {
@@ -39,6 +43,10 @@ pub struct Editor {
     pub(crate) mode: EditorMode,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) remote_cursors: Vec<RemoteCursor>,
+    pub(crate) layout_state: LayoutState,
+    /// The last painted layout and the element bounds it was painted in.
+    pub(crate) last_layout: Arc<DocumentLayout>,
+    pub(crate) last_bounds: Option<Bounds<Pixels>>,
     _doc_changes: UpdateSubscription,
     _doc_task: Task<()>,
     _focus: [Subscription; 2],
@@ -86,6 +94,9 @@ impl Editor {
             }),
         ];
         Self {
+            layout_state: LayoutState::new(&doc, &style),
+            last_layout: Arc::default(),
+            last_bounds: None,
             doc,
             style,
             mode: EditorMode::Rich,

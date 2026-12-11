@@ -10,6 +10,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 veil-doc = { path = "../veil-doc" }
 veil-net = { path = "../veil-net" }
 futures = "0.3"
+sum_tree = { package = "gpui-pre-sum-tree", version = "=0.3.16" }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

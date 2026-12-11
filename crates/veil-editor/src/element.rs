@@ -1,12 +1,19 @@
+use std::sync::Arc;
+
 use gpui::{
-    point, relative, App, Bounds, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
-    LayoutId, Pixels, ShapedLine, SharedString, Style, TextAlign, TextRun, Window,
+    fill, point, px, quad, relative, size, App, BorderStyle, Bounds, ContentMask, DispatchPhase,
+    Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    LayoutId, Pixels, Point, ScrollEvent, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    Window,
 };
 
-use crate::editor::Editor;
+use crate::{
+    editor::Editor,
+    layout::{BlockLayout, DocumentLayout, Marker, CODE_PAD_X, QUOTE_BAR},
+    style::EditorStyle,
+};
 
-/// Paints an [`Editor`]'s document. Render-only stub: every block as one plain
-/// line (block layout, wrapping and decorations come with the layout cache).
+/// Paints an [`Editor`]'s document: only the laid-out window, scrolled.
 pub(crate) struct EditorElement {
     editor: Entity<Editor>,
 }
@@ -17,9 +24,46 @@ impl EditorElement {
     }
 }
 
+/// A shaped glyph run and where to paint it.
+type Label = (Point<Pixels>, ShapedLine, Pixels);
+
 pub(crate) struct Prepaint {
-    lines: Vec<ShapedLine>,
-    line_height: Pixels,
+    layout: Arc<DocumentLayout>,
+    scroll_top: Pixels,
+    markers: Vec<Label>,
+    checks: Vec<Label>,
+    hitbox: Hitbox,
+    style: EditorStyle,
+}
+
+fn shape(
+    window: &Window,
+    text: &str,
+    family: SharedString,
+    size: Pixels,
+    color: Hsla,
+) -> ShapedLine {
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::font(family),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text.to_owned()), size, &[run], None)
+}
+
+/// document.css:224 markers use the muted color; nested bullets alternate
+/// disc, circle and square like the browser default.
+fn marker_text(marker: &Marker) -> Option<String> {
+    match marker {
+        Marker::Bullet(level) => Some(["•", "◦", "▪"][usize::from(*level) % 3].to_owned()),
+        Marker::Number(n) => Some(format!("{n}.")),
+        _ => None,
+    }
 }
 
 impl Element for EditorElement {
@@ -51,42 +95,68 @@ impl Element for EditorElement {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let editor = self.editor.read(cx);
-        let style = &editor.style;
-        let font = gpui::font(style.font_family.clone());
-        let color = style.text.opacity(style.text_opacity);
-        let doc = &editor.doc;
-        let lines = doc
-            .blocks(0..doc.line_count())
-            .into_iter()
-            .map(|block| {
-                let text: SharedString = block
-                    .spans
-                    .iter()
-                    .map(|span| span.text.as_str())
-                    .collect::<String>()
-                    .into();
-                let run = TextRun {
-                    len: text.len(),
-                    font: font.clone(),
-                    color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                window
-                    .text_system()
-                    .shape_line(text, style.font_size, &[run], None)
-            })
-            .collect();
+        let text_system = window.text_system().clone();
+        let (layout, scroll_top, style) = self.editor.update(cx, |editor, _| {
+            let layout = Arc::new(editor.layout_state.layout(
+                &editor.doc,
+                &editor.style,
+                bounds.size.width,
+                bounds.size.height,
+                &text_system,
+            ));
+            editor.last_layout = layout.clone();
+            editor.last_bounds = Some(bounds);
+            (
+                layout,
+                editor.layout_state.scroll_top(),
+                editor.style.clone(),
+            )
+        });
+
+        let muted = style.muted.opacity(style.text_opacity);
+        let mut markers = Vec::new();
+        let mut checks = Vec::new();
+        for block in &layout.blocks {
+            let Some(area) = block.marker_bounds else {
+                continue;
+            };
+            if let Some(text) = marker_text(&block.marker) {
+                let line = shape(
+                    window,
+                    &text,
+                    style.font_family.clone(),
+                    block.font_size,
+                    muted,
+                );
+                // Right-aligned against the text, like an outside list marker.
+                let x = area.right() - line.width() - px(6.);
+                markers.push((point(x, area.top()), line, block.line_height));
+            }
+            if block.marker == Marker::Checkbox(true) {
+                let line = shape(
+                    window,
+                    "✓",
+                    style.font_family.clone(),
+                    area.size.height * 0.8,
+                    gpui::white(),
+                );
+                let x = area.left() + (area.size.width - line.width()) / 2.;
+                checks.push((point(x, area.top()), line, area.size.height));
+            }
+        }
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         Prepaint {
-            lines,
-            line_height: style.line_height_for(style.font_size),
+            layout,
+            scroll_top,
+            markers,
+            checks,
+            hitbox,
+            style,
         }
     }
 
@@ -100,19 +170,167 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let padding = self.editor.read(cx).style.padding;
-        let mut y = bounds.top() + padding.top;
-        for line in &prepaint.lines {
-            let origin = point(bounds.left() + padding.left, y);
-            let _ = line.paint(
-                origin,
-                prepaint.line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
-            y += prepaint.line_height;
+        let editor = self.editor.clone();
+        let hitbox = prepaint.hitbox.clone();
+        let line_height = prepaint.style.line_height_for(prepaint.style.font_size);
+        let viewport = bounds.size.height;
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                let dy = event.delta.pixel_delta(line_height).y;
+                editor.update(cx, |editor, cx| {
+                    let top = editor.layout_state.scroll_top() - dy;
+                    editor.layout_state.scroll_to(top, viewport);
+                    cx.notify();
+                });
+            }
+        });
+
+        let origin = bounds.origin - point(px(0.), prepaint.scroll_top);
+        let at = |p: Point<Pixels>| p + origin;
+        let style = &prepaint.style;
+        let layout = &prepaint.layout;
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            paint_groups(layout, style, &at, window);
+            for (point, line, height) in &prepaint.markers {
+                let _ = line.paint(at(*point), *height, TextAlign::Left, None, window, cx);
+            }
+            for block in &layout.blocks {
+                paint_block_decoration(block, style, &at, window);
+            }
+            for (point, line, height) in &prepaint.checks {
+                let _ = line.paint(at(*point), *height, TextAlign::Left, None, window, cx);
+            }
+            for block in &layout.blocks {
+                for (k, line) in block.lines.iter().enumerate() {
+                    let top = at(point(block.text_origin.x, block.segment_top(k)));
+                    let lh = block.line_height;
+                    let _ = line.paint_background(top, lh, TextAlign::Left, None, window, cx);
+                    let _ = line.paint(top, lh, TextAlign::Left, None, window, cx);
+                }
+            }
+        });
+    }
+}
+
+/// Backgrounds of code groups and bars of quote runs, joined across the gaps
+/// between consecutive blocks of the same group.
+fn paint_groups(
+    layout: &DocumentLayout,
+    style: &EditorStyle,
+    at: &impl Fn(Point<Pixels>) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    let mut code: Option<Bounds<Pixels>> = None;
+    let mut quote: Option<Bounds<Pixels>> = None;
+    for block in &layout.blocks {
+        let bottom = block.origin_y + block.height;
+        match (&mut code, block.code) {
+            (Some(group), Some(edges)) if !edges.first => {
+                group.size.height = bottom - group.top();
+            }
+            (group, Some(_)) => {
+                if let Some(group) = group.take() {
+                    paint_code(group, style, at, window);
+                }
+                let left = block.text_origin.x - px(CODE_PAD_X);
+                let right = block.text_origin.x + block.wrap_width + px(CODE_PAD_X);
+                code = Some(Bounds::from_corners(
+                    point(left, block.origin_y),
+                    point(right, bottom),
+                ));
+            }
+            (group, None) => {
+                if let Some(group) = group.take() {
+                    paint_code(group, style, at, window);
+                }
+            }
         }
+        match (&mut quote, block.block.attrs.quote) {
+            (Some(bar), true) => bar.size.height = bottom - bar.top(),
+            (_, true) => {
+                quote = Some(Bounds::new(
+                    point(style.padding.left, block.origin_y),
+                    size(px(QUOTE_BAR), block.height),
+                ));
+            }
+            (bar, false) => {
+                if let Some(bar) = bar.take() {
+                    paint_bar(bar, style, at, window);
+                }
+            }
+        }
+    }
+    if let Some(group) = code {
+        paint_code(group, style, at, window);
+    }
+    if let Some(bar) = quote {
+        paint_bar(bar, style, at, window);
+    }
+}
+
+fn paint_bar(
+    bar: Bounds<Pixels>,
+    style: &EditorStyle,
+    at: &impl Fn(Point<Pixels>) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    window.paint_quad(fill(Bounds::new(at(bar.origin), bar.size), style.quote_bar));
+}
+
+/// document.css:273 `border-radius: var(--radius-md)` (6 px).
+fn paint_code(
+    group: Bounds<Pixels>,
+    style: &EditorStyle,
+    at: &impl Fn(Point<Pixels>) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    window.paint_quad(quad(
+        Bounds::new(at(group.origin), group.size),
+        px(6.),
+        style.code_background,
+        px(0.),
+        gpui::transparent_black(),
+        BorderStyle::default(),
+    ));
+}
+
+fn paint_block_decoration(
+    block: &BlockLayout,
+    style: &EditorStyle,
+    at: &impl Fn(Point<Pixels>) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    match block.marker {
+        Marker::Rule => {
+            // document.css:293 a 1 px `--border-strong` line centered in the band.
+            let y = block.origin_y + block.height / 2.;
+            window.paint_quad(fill(
+                Bounds::new(
+                    at(point(block.text_origin.x, y)),
+                    size(block.wrap_width, px(1.)),
+                ),
+                style.quote_bar,
+            ));
+        }
+        Marker::Checkbox(checked) => {
+            let Some(square) = block.marker_bounds else {
+                return;
+            };
+            let bounds = Bounds::new(at(square.origin), square.size);
+            let (background, border) = if checked {
+                (style.accent, style.accent)
+            } else {
+                (gpui::transparent_black(), style.muted)
+            };
+            window.paint_quad(quad(
+                bounds,
+                px(3.),
+                background,
+                px(1.5),
+                border,
+                BorderStyle::default(),
+            ));
+        }
+        _ => {}
     }
 }

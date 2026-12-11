@@ -3,6 +3,8 @@
 
 mod editor;
 mod element;
+mod heights;
+mod layout;
 mod style;
 
 pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor};

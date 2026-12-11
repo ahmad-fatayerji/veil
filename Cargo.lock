@@ -10134,6 +10134,7 @@ dependencies = [
  "futures",
  "gpui-pre",
  "gpui-pre-platform",
+ "gpui-pre-sum-tree",
  "veil-doc",
  "veil-net",
 ]

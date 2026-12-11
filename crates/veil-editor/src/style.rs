@@ -1,7 +1,7 @@
 use gpui::{px, rgb, Edges, Hsla, Pixels, SharedString};
 
 /// Typography and colors of one editor view.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EditorStyle {
     pub font_family: SharedString,
     pub mono_family: SharedString,
