@@ -113,6 +113,24 @@ fn closing_selected_tab_rebinds_overlay(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn editor_title_bar_toggles_overlay_without_opening_settings(cx: &mut TestAppContext) {
+    let (h, mut main) = open(cx);
+    assert!(main.debug_bounds("document-overlay-toggle").is_none());
+    new_document(&h, &mut main);
+    let initial = h.overlay.read_with(&main, |o, _| o.settings().visible);
+    for expected in [!initial, initial] {
+        let button = main.debug_bounds("document-overlay-toggle").unwrap();
+        main.simulate_click(button.center(), gpui::Modifiers::none());
+        main.run_until_parked();
+        assert_eq!(
+            h.overlay.read_with(&main, |o, _| o.settings().visible),
+            expected
+        );
+        assert!(h.workspace.read_with(&main, |w, _| w.settings().is_none()));
+    }
+}
+
+#[gpui::test]
 fn window_opacity_controls_the_painted_backdrop(cx: &mut TestAppContext) {
     let (h, mut main) = open(cx);
     new_document(&h, &mut main);

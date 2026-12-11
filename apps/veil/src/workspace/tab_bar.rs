@@ -71,7 +71,7 @@ pub(super) fn render(
     let tabs = workspace.tabs.iter().enumerate().map(|(index, tab)| {
         let id = tab.id;
         let active = id == workspace.selected;
-        let dirty = tab.is_dirty();
+        let dirty = tab.display_dirty();
         let label: SharedString = tab.label().into();
         let mut details: Vec<SharedString> = Vec::new();
         if let Some(path) = &tab.file {

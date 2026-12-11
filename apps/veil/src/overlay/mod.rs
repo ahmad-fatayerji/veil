@@ -151,6 +151,11 @@ impl Overlay {
             gesture: None,
             save_geometry: None,
         });
+        let owner = overlay.read(cx).workspace.clone();
+        cx.subscribe(&overlay, move |_, _: &OverlayEvent, cx| {
+            let _ = owner.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         cx.set_global(OverlayGlobal(overlay.clone()));
         overlay
     }
@@ -185,6 +190,15 @@ impl Overlay {
 
     pub fn toggle_available(&self) -> bool {
         self.toggle_available
+    }
+
+    pub(crate) fn toggle_shortcut(&self, cx: &App) -> Option<String> {
+        self.toggle_available().then(|| {
+            cx.try_global::<Keybinds>()
+                .cloned()
+                .unwrap_or_default()
+                .toggle_overlay
+        })
     }
 
     pub fn capture_test(&self) -> bool {
@@ -428,6 +442,9 @@ impl Overlay {
             is_minimizable: false,
             focus: false,
             show: false,
+            // Input belongs to the Settings window while its sliders drive
+            // this one. Don't throttle those previews as inactive animation.
+            inactive_frame_interval: None,
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
@@ -633,7 +650,15 @@ impl OverlayView {
                 },
             ),
             cx.observe_in(&overlay, window, |this, _, window, cx| {
-                this.restyle(window, cx);
+                let overlay = this.overlay.read(cx);
+                let settings = overlay.settings();
+                if this.editor().is_some_and(|editor| {
+                    let style = editor.read(cx).style();
+                    style.font_size != px(settings.font_size as f32)
+                        || style.text_opacity != settings.text_opacity as f32
+                }) {
+                    this.restyle(window, cx);
+                }
                 if !this.overlay.read(cx).interactive() {
                     this.hovered = None;
                     this.menu = None;
@@ -783,7 +808,7 @@ impl OverlayView {
                 w.tabs()
                     .iter()
                     .filter(|t| t.kind == TabKind::Document)
-                    .map(|t| (t.id, t.doc.title().trim().to_owned(), t.is_dirty()))
+                    .map(|t| (t.id, t.doc.title().trim().to_owned(), t.display_dirty()))
                     .collect::<Vec<_>>(),
             ))
         });
@@ -996,7 +1021,13 @@ impl OverlayView {
                 .when(controls == Formatting::Toolbar, |d| {
                     d.child(toolbar::toolbar(editor, theme, window, cx, true))
                 })
-                .child(div().flex_1().min_h_0().child(editor.clone()))
+                .child(
+                    div().flex_1().min_h_0().child(
+                        editor
+                            .clone()
+                            .cached(gpui::StyleRefinement::default().size_full()),
+                    ),
+                )
                 .when(controls == Formatting::Bubble, |d| {
                     d.children(toolbar::bubble(editor, theme, window, cx))
                 })

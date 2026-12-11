@@ -17,7 +17,7 @@ pub fn note(tab: &Tab) -> String {
         .as_ref()
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned());
-    if tab.is_dirty() {
+    if tab.display_dirty() {
         "Unsaved changes".to_string()
     } else if let Some(name) = file_name {
         format!("Saved · {name}")

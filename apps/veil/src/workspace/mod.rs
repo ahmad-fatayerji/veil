@@ -63,7 +63,8 @@ pub struct Tab {
     pub editor: Entity<Editor>,
     pub title_input: Entity<InputState>,
     pub file: Option<PathBuf>,
-    pub saved_fingerprint: String,
+    saved_fingerprint: String,
+    displayed_dirty: std::cell::RefCell<Option<(Vec<u8>, bool)>>,
     pub session: Option<crate::sharing::Session>,
     pub status: Option<SessionStatus>,
     pub participants: Vec<Participant>,
@@ -102,6 +103,28 @@ impl Tab {
     /// empty document for a new one).
     pub fn is_dirty(&self) -> bool {
         self.kind == TabKind::Document && self.doc.fingerprint() != self.saved_fingerprint
+    }
+
+    // Drawing the tab strip, status bar and overlay should not serialize the
+    // whole document on every frame. Close and recovery still check directly.
+    pub(crate) fn display_dirty(&self) -> bool {
+        if self.kind != TabKind::Document {
+            return false;
+        }
+        let version = self.doc.version();
+        if let Some((previous, dirty)) = self.displayed_dirty.borrow().as_ref() {
+            if previous == &version {
+                return *dirty;
+            }
+        }
+        let dirty = self.is_dirty();
+        self.displayed_dirty.replace(Some((version, dirty)));
+        dirty
+    }
+
+    fn set_saved_fingerprint(&mut self, fingerprint: String) {
+        self.saved_fingerprint = fingerprint;
+        self.displayed_dirty.get_mut().take();
     }
 
     /// `tabLabel`.
@@ -291,6 +314,7 @@ impl Workspace {
             id,
             kind,
             saved_fingerprint: doc.fingerprint(),
+            displayed_dirty: Default::default(),
             doc,
             editor,
             title_input,
@@ -766,7 +790,7 @@ impl Workspace {
         let (text, stamp) = files::read_markdown(&path)?;
         let mut tab = self.make_tab(TabKind::Document, window, cx);
         veil_doc::load_markdown(&tab.doc, &text, &path.to_string_lossy());
-        tab.saved_fingerprint = tab.doc.fingerprint();
+        tab.set_saved_fingerprint(tab.doc.fingerprint());
         tab.file = Some(path);
         tab.file_stamp = Some(stamp);
         let id = self.insert_tab(tab, window, cx);
@@ -941,7 +965,7 @@ impl Workspace {
         tab.file = Some(path);
         tab.file_stamp = Some(stamp);
         tab.external_change = false;
-        tab.saved_fingerprint = fingerprint;
+        tab.set_saved_fingerprint(fingerprint);
         if tab.is_dirty() {
             self.show_notice("Saved. Newer changes are still unsaved.", cx);
         }
@@ -1130,7 +1154,7 @@ impl Workspace {
                     veil_doc::load_markdown(&saved, disk, &name);
                     let source = if entry.dirty { &entry.markdown } else { disk };
                     veil_doc::load_markdown(&tab.doc, source, &name);
-                    tab.saved_fingerprint = saved.fingerprint();
+                    tab.set_saved_fingerprint(saved.fingerprint());
                     tab.external_change = entry.dirty
                         && entry
                             .baseline
@@ -1162,7 +1186,45 @@ impl Workspace {
         }
     }
 
-    /// Opens Settings at `section` (it keeps its state while open).
+    fn render_overlay_toggle(&self, theme: &Theme, cx: &App) -> Option<gpui::AnyElement> {
+        use crate::ui::{icon, IconName};
+        let overlay = crate::overlay::Overlay::global(cx)?;
+        let state = overlay.read(cx);
+        let visible = state.settings().visible;
+        let (glyph, label) = if visible {
+            (IconName::Eye, "Hide overlay")
+        } else {
+            (IconName::EyeOff, "Show overlay")
+        };
+        let tooltip = if let Some(shortcut) = state.toggle_shortcut(cx) {
+            format!("{label} ({shortcut})")
+        } else {
+            label.to_owned()
+        };
+        Some(
+            div()
+                .id("document-overlay-toggle")
+                .debug_selector(|| "document-overlay-toggle".into())
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .hover(|s| s.bg(theme.hover))
+                .child(icon(
+                    glyph,
+                    18.,
+                    if visible { theme.accent } else { theme.fg },
+                ))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                })
+                .on_click(move |_, _, cx| overlay.update(cx, |o, cx| o.toggle_visible(cx)))
+                .into_any_element(),
+        )
+    }
+
     fn render_overlay_status(
         &self,
         theme: &Theme,
@@ -1171,12 +1233,7 @@ impl Workspace {
         let overlay = crate::overlay::Overlay::global(cx)?;
         let o = overlay.read(cx);
         let settings = o.settings();
-        let shortcut = o.toggle_available().then(|| {
-            cx.try_global::<crate::keybinds::Keybinds>()
-                .cloned()
-                .unwrap_or_default()
-                .toggle_overlay
-        });
+        let shortcut = o.toggle_shortcut(cx);
         Some(status_bar::overlay(
             settings.visible,
             o.capture().label(settings.capture_exclusion),
@@ -1188,6 +1245,7 @@ impl Workspace {
         ))
     }
 
+    /// Opens Settings at `section` (it keeps its state while open).
     pub fn open_settings(
         &mut self,
         section: Section,
@@ -1657,6 +1715,7 @@ impl Render for Workspace {
                                             cx,
                                         )
                                     }))
+                                    .children(self.render_overlay_toggle(&theme, cx))
                                     .children(self.render_share_button(t, &theme, cx))
                                     .child(document_menu::render(
                                         t.id,
