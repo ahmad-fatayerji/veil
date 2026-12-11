@@ -11150,6 +11150,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "veil-platform"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "veil-protocol"
 version = "0.1.0"
 dependencies = [
