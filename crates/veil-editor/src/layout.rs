@@ -323,7 +323,6 @@ impl DocumentLayout {
     }
 
     /// Start offset of the task line whose checkbox contains `p`.
-    #[allow(dead_code)] // Used by checkbox clicks (Task 4).
     pub fn checkbox_at(&self, p: Point<Pixels>) -> Option<usize> {
         self.blocks.iter().find_map(|block| {
             let square = block.marker_bounds?;

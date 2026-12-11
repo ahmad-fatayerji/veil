@@ -69,7 +69,7 @@ impl Editor {
         }
     }
 
-    fn word_right(&self, at: usize) -> usize {
+    pub(crate) fn word_right_of(&self, at: usize) -> usize {
         let (line, block) = self.doc.block_at(at);
         let text = block_text(&block);
         let rel = at - block.start;
@@ -83,7 +83,7 @@ impl Editor {
         block.start + next_word(&text, rel)
     }
 
-    fn word_left(&self, at: usize) -> usize {
+    pub(crate) fn word_left_of(&self, at: usize) -> usize {
         let (line, block) = self.doc.block_at(at);
         let rel = at - block.start;
         if rel == 0 {
@@ -118,8 +118,8 @@ impl Editor {
         let head = match (right, word) {
             (true, false) => self.char_right(current.head),
             (false, false) => self.char_left(current.head),
-            (true, true) => self.word_right(current.head),
-            (false, true) => self.word_left(current.head),
+            (true, true) => self.word_right_of(current.head),
+            (false, true) => self.word_left_of(current.head),
         };
         self.move_head(head, extend, cx);
     }
@@ -227,6 +227,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        if click_count <= 1 && !shift && self.click_checkbox(position, cx) {
+            self.drag = Drag::None;
+            return;
+        }
         self.goal_x = None;
         let layout = self.fresh_layout(window);
         let at = layout.offset_for_point(self.doc_point(position));

@@ -2,15 +2,19 @@
 //! [`veil_doc::VeilDoc`]. No networking, file IO or platform APIs.
 
 mod actions;
+mod commands;
 mod editor;
 mod element;
 mod heights;
+mod input;
 mod layout;
 mod motion;
 mod selection;
+pub mod shortcut_key;
 mod style;
 
 pub use actions::{init, KEY_CONTEXT};
+pub use commands::{command_for, ActiveFormat, Command};
 pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor};
 pub use selection::Selection;
 pub use style::EditorStyle;

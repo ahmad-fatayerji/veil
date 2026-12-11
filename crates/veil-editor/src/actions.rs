@@ -33,6 +33,12 @@ actions!(
         SelectPageUp,
         SelectPageDown,
         SelectAll,
+        Newline,
+        HardBreak,
+        Backspace,
+        Delete,
+        DeleteWordLeft,
+        DeleteWordRight,
     ]
 );
 
@@ -65,5 +71,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-pageup", SelectPageUp, context),
         KeyBinding::new("shift-pagedown", SelectPageDown, context),
         KeyBinding::new("ctrl-a", SelectAll, context),
+        KeyBinding::new("enter", Newline, context),
+        KeyBinding::new("shift-enter", HardBreak, context),
+        KeyBinding::new("backspace", Backspace, context),
+        KeyBinding::new("shift-backspace", Backspace, context),
+        KeyBinding::new("delete", Delete, context),
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, context),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, context),
     ]);
 }

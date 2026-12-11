@@ -5,7 +5,7 @@ use gpui::{
     div, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, Styled, Subscription, Task, Window,
 };
-use veil_doc::{UpdateSubscription, VeilDoc};
+use veil_doc::{Marks, UpdateSubscription, VeilDoc};
 
 use crate::{
     actions::KEY_CONTEXT,
@@ -57,6 +57,9 @@ pub struct Editor {
     /// Scroll the caret into view at the next paint.
     pub(crate) autoscroll: bool,
     pub(crate) drag: Drag,
+    /// Marks for the next typed text, toggled on a caret; valid only while
+    /// the caret stays at that offset.
+    pub(crate) pending_marks: Option<(usize, Marks)>,
     pub(crate) caret_visible: bool,
     /// A selection change in the current blink period keeps the caret lit.
     blink_hold: bool,
@@ -139,6 +142,7 @@ impl Editor {
             goal_x: None,
             autoscroll: false,
             drag: Drag::None,
+            pending_marks: None,
             caret_visible: true,
             blink_hold: false,
             _doc_changes: doc_changes,
@@ -202,6 +206,12 @@ impl Editor {
     /// Replaces the local selection. Offsets must be on character boundaries.
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         let changed = selection != self.selection();
+        if self
+            .pending_marks
+            .is_some_and(|(at, _)| selection != Selection::caret(at))
+        {
+            self.pending_marks = None;
+        }
         self.selection = StoredSelection {
             anchor: self.doc.cursor_at(selection.anchor, true),
             head: self.doc.cursor_at(selection.head, true),
@@ -233,6 +243,7 @@ impl Render for Editor {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full();
+        let root = Self::editing_listeners(root, cx);
         Self::motion_listeners(root, cx).child(EditorElement::new(cx.entity()))
     }
 }
