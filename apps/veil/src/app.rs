@@ -13,6 +13,32 @@ use crate::{
     workspace::Workspace,
 };
 
+/// Where Veil keeps its files: `%APPDATA%\\veil` (settings) and
+/// `%LOCALAPPDATA%\\veil` (recovery), both shared with 1.x.
+#[derive(Clone, Debug)]
+pub struct AppDirs {
+    pub config: std::path::PathBuf,
+    pub data: std::path::PathBuf,
+}
+
+impl gpui::Global for AppDirs {}
+
+impl AppDirs {
+    /// The real folders, or `VEIL_CONFIG_DIR` / `VEIL_DATA_DIR` when set.
+    pub fn from_env() -> Self {
+        let pick = |var: &str, base: Option<std::path::PathBuf>| {
+            std::env::var_os(var).map_or_else(
+                || base.unwrap_or_else(std::env::temp_dir).join("veil"),
+                std::path::PathBuf::from,
+            )
+        };
+        Self {
+            config: pick("VEIL_CONFIG_DIR", dirs::config_dir()),
+            data: pick("VEIL_DATA_DIR", dirs::data_local_dir()),
+        }
+    }
+}
+
 /// Prefs as loaded at startup, kept for theme resolution.
 pub struct Prefs(pub AppPrefs);
 impl gpui::Global for Prefs {}
@@ -32,7 +58,8 @@ pub fn apply_theme(appearance: WindowAppearance, cx: &mut App) {
     Theme::new(dark, prefs.accent.as_deref(), palette.as_deref()).install(cx);
 }
 
-pub fn init(prefs: AppPrefs, cx: &mut App) {
+pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
+    cx.set_global(dirs);
     gpui_component::init(cx);
     veil_editor::init(cx);
     cx.set_global(Prefs(prefs));
@@ -40,8 +67,12 @@ pub fn init(prefs: AppPrefs, cx: &mut App) {
     apply_theme(cx.window_appearance(), cx);
 }
 
-/// Opens the main window; the task resolves once it exists.
-pub fn open_main_window(cx: &mut App) -> gpui::Task<gpui::Result<gpui::WindowHandle<Root>>> {
+/// Opens the main window, restores recovery, then opens `paths` (from the
+/// command line); the task resolves once the window exists.
+pub fn open_main_window(
+    paths: Vec<std::path::PathBuf>,
+    cx: &mut App,
+) -> gpui::Task<gpui::Result<gpui::WindowHandle<Root>>> {
     let bounds = Bounds::centered(None, size(px(1180.), px(860.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -49,11 +80,16 @@ pub fn open_main_window(cx: &mut App) -> gpui::Task<gpui::Result<gpui::WindowHan
         window_decorations: Some(WindowDecorations::Client),
         ..TitleBar::window_options()
     };
-    cx.open_window(options, |window, cx| {
+    cx.open_window(options, move |window, cx| {
         window
             .observe_window_appearance(|window, cx| apply_theme(window.appearance(), cx))
             .detach();
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| {
+            let mut workspace = Workspace::new(window, cx);
+            workspace.restore(window, cx);
+            workspace.open_paths(&paths, window, cx);
+            workspace
+        });
         cx.new(|cx| Root::new(view, window, cx))
     })
 }

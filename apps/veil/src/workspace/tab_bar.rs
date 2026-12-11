@@ -236,6 +236,7 @@ pub(super) fn render(
                         .tooltip("Open or join")
                         .dropdown_menu(move |menu, _, _| {
                             let join = entity.clone();
+                            let open = entity.clone();
                             let row = |label: &'static str, shortcut: String, theme: Theme| {
                                 move |_: &mut gpui::Window, _: &mut gpui::App| {
                                     div()
@@ -254,7 +255,10 @@ pub(super) fn render(
                                     open_shortcut.clone(),
                                     menu_theme.clone(),
                                 ))
-                                .icon(gpui_component::Icon::new(IconName::FolderOpen)),
+                                .icon(gpui_component::Icon::new(IconName::FolderOpen))
+                                .on_click(move |_, window, cx| {
+                                    let _ = open.update(cx, |w, cx| w.open(window, cx));
+                                }),
                             )
                             .item(
                                 PopupMenuItem::element(row(

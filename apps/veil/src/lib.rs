@@ -2,7 +2,9 @@
 
 pub mod app;
 pub mod assets;
+pub mod dialogs;
 pub mod document;
+pub mod files;
 pub mod keybinds;
 pub mod prefs;
 pub mod runtime;

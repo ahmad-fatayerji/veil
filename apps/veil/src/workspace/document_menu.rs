@@ -56,6 +56,8 @@ pub(super) fn render(
         .dropdown_menu(move |menu, _, _| {
             let rename = workspace.clone();
             let close = workspace.clone();
+            let save = workspace.clone();
+            let save_as = workspace.clone();
             menu.item(
                 PopupMenuItem::element(row(
                     "Save",
@@ -63,14 +65,22 @@ pub(super) fn render(
                     theme.fg,
                     theme.clone(),
                 ))
-                .icon(gpui_component::Icon::new(IconName::Save)),
+                .icon(gpui_component::Icon::new(IconName::Save))
+                .on_click(move |_, window, cx| {
+                    let _ = save.update(cx, |w, cx| w.save(id, false, window, cx));
+                }),
             )
-            .item(PopupMenuItem::element(row(
-                "Save As…",
-                Some(keybinds.save_document_as.clone()),
-                theme.fg,
-                theme.clone(),
-            )))
+            .item(
+                PopupMenuItem::element(row(
+                    "Save As…",
+                    Some(keybinds.save_document_as.clone()),
+                    theme.fg,
+                    theme.clone(),
+                ))
+                .on_click(move |_, window, cx| {
+                    let _ = save_as.update(cx, |w, cx| w.save(id, true, window, cx));
+                }),
+            )
             .separator()
             .item(
                 PopupMenuItem::element(row("Rename", None, theme.fg, theme.clone()))

@@ -4,25 +4,37 @@
 mod document_menu;
 mod tab_bar;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
+use futures::{channel::oneshot, StreamExt};
 use gpui::{
-    div, px, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Styled, Subscription,
-    Window,
+    div, px, App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    Styled, Subscription, Task, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use veil_doc::VeilDoc;
+use veil_doc::{UpdateSubscription, VeilDoc};
 use veil_editor::{Editor, EditorEvent, EditorStyle};
 use veil_net::{Participant, SessionHandle, SessionStatus};
 
 pub use crate::document::toolbar::ToolbarState;
 use crate::{
+    app::AppDirs,
+    dialogs::confirm::{self, Prompt},
+    files::{self, FileError, FileStamp, RecoveryTab, RecoveryWorkspace},
     keybinds::{KeybindAction, Keybinds},
     screens,
-    shell::window_controls::WindowControls,
+    shell::{toast, window_controls::WindowControls},
     theme::{self, Theme},
 };
+
+/// Recovery writes 700 ms after the last change, and at least every 5 s.
+const RECOVERY_DELAY: Duration = Duration::from_millis(700);
+const RECOVERY_DEADLINE: Duration = Duration::from_secs(5);
 
 /// `TITLE_MAX_LENGTH` in packages/editor/src/title.tsx.
 pub const TITLE_MAX_LENGTH: usize = 120;
@@ -50,8 +62,15 @@ pub struct Tab {
     pub session: Option<Arc<SessionHandle>>,
     pub status: Option<SessionStatus>,
     pub participants: Vec<Participant>,
+    /// The file as Veil last read or wrote it.
+    pub file_stamp: Option<FileStamp>,
+    /// Recovery found the file changed since its draft was saved.
+    pub external_change: bool,
+    pub(crate) recovery_id: String,
     pub(crate) start: screens::start::StartState,
     _subscriptions: Vec<Subscription>,
+    _doc_changes: UpdateSubscription,
+    _watch: Task<()>,
 }
 
 impl Tab {
@@ -81,6 +100,17 @@ impl Tab {
     }
 }
 
+/// A prompt's answer (`Choice` in workspace.tsx).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Save,
+    Discard,
+    Cancel,
+    Overwrite,
+    SaveAs,
+    Close,
+}
+
 pub enum WorkspaceEvent {
     SelectedChanged(TabId),
     TabsChanged,
@@ -92,6 +122,13 @@ pub struct Workspace {
     selected: TabId,
     next_id: u64,
     focus: FocusHandle,
+    prompt: Option<Prompt>,
+    error: Option<SharedString>,
+    notice: Option<SharedString>,
+    notice_timer: Option<Task<()>>,
+    recovery: bool,
+    recovery_timer: Option<Task<()>>,
+    recovery_deadline: Option<Task<()>>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -118,6 +155,13 @@ impl Workspace {
             selected: TabId(0),
             next_id: 1,
             focus: cx.focus_handle(),
+            prompt: None,
+            error: None,
+            notice: None,
+            notice_timer: None,
+            recovery: false,
+            recovery_timer: None,
+            recovery_deadline: None,
         };
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
@@ -135,7 +179,7 @@ impl Workspace {
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
         let subscriptions = vec![
             cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
-                if matches!(event, EditorEvent::Edited | EditorEvent::SelectionChanged) {
+                if matches!(event, EditorEvent::SelectionChanged) {
                     cx.notify();
                 }
             }),
@@ -147,6 +191,19 @@ impl Workspace {
                 },
             ),
         ];
+        // Every body change, local or a collaborator's, refreshes the tab
+        // and schedules recovery.
+        let (changed, mut changes) = futures::channel::mpsc::unbounded::<()>();
+        let doc_changes = doc.observe_changes(move |_| {
+            let _ = changed.unbounded_send(());
+        });
+        let watch = cx.spawn(async move |this, cx| {
+            while changes.next().await.is_some() {
+                if this.update(cx, |w, cx| w.changed(cx)).is_err() {
+                    break;
+                }
+            }
+        });
         Tab {
             id,
             kind,
@@ -158,8 +215,13 @@ impl Workspace {
             session: None,
             status: None,
             participants: Vec::new(),
+            file_stamp: None,
+            external_change: false,
+            recovery_id: format!("tab-{}", id.0),
             start: screens::start::StartState::new(kind == TabKind::Join, window, cx),
             _subscriptions: subscriptions,
+            _doc_changes: doc_changes,
+            _watch: watch,
         }
     }
 
@@ -184,7 +246,7 @@ impl Workspace {
                 if next != value.as_ref() {
                     input.update(cx, |input, cx| input.set_value(next, window, cx));
                 }
-                cx.notify();
+                self.changed(cx);
             }
             InputEvent::PressEnter { .. } => {
                 let handle = tab.editor.focus_handle(cx);
@@ -227,7 +289,12 @@ impl Workspace {
     /// `add`: a new tab, replacing the selected Home tab if it is blank.
     fn add(&mut self, kind: TabKind, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let tab = self.make_tab(kind, window, cx);
+        self.insert_tab(tab, window, cx)
+    }
+
+    fn insert_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let id = tab.id;
+        let kind = tab.kind;
         let replace = kind != TabKind::Home
             && self
                 .selected()
@@ -239,6 +306,7 @@ impl Workspace {
         cx.emit(WorkspaceEvent::TabsChanged);
         self.select(id, cx);
         self.focus_selected(window, cx);
+        self.changed(cx);
         id
     }
 
@@ -335,12 +403,421 @@ impl Workspace {
         }
         cx.emit(WorkspaceEvent::TabsChanged);
         self.focus_selected(window, cx);
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Resolves every tab, then emits `QuitResolved` (prompts: Task 4).
     pub fn request_quit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         cx.emit(WorkspaceEvent::QuitResolved);
+    }
+
+    // Files ---------------------------------------------------------------
+
+    /// Opens a Markdown file, or selects its tab if it is already open.
+    pub fn open_path(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TabId, FileError> {
+        let result = self.try_open(path, window, cx);
+        if let Err(error) = &result {
+            self.fail(error.to_string(), cx);
+        }
+        result
+    }
+
+    fn try_open(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TabId, FileError> {
+        files::markdown_path(path)?;
+        let path = path.canonicalize().map_err(|_| FileError::Unavailable)?;
+        if let Some(id) = self
+            .tabs
+            .iter()
+            .find(|t| t.file.as_deref() == Some(&path))
+            .map(|t| t.id)
+        {
+            self.select(id, cx);
+            self.focus_selected(window, cx);
+            return Ok(id);
+        }
+        // Read before adding a tab, so a bad file cannot disrupt the workspace.
+        let (text, stamp) = files::read_markdown(&path)?;
+        let mut tab = self.make_tab(TabKind::Document, window, cx);
+        veil_doc::load_markdown(&tab.doc, &text, &path.to_string_lossy());
+        tab.saved_fingerprint = tab.doc.fingerprint();
+        tab.file = Some(path);
+        tab.file_stamp = Some(stamp);
+        let id = self.insert_tab(tab, window, cx);
+        self.refresh_title(id, window, cx);
+        Ok(id)
+    }
+
+    /// The Open file… command: a dialog, then [`Self::open_path`].
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = files::open_dialog(window);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(path) = dialog.await {
+                let _ = this.update_in(cx, |w, window, cx| w.open_path(&path, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Opens files passed on the command line.
+    pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths {
+            let _ = self.open_path(path, window, cx);
+        }
+    }
+
+    /// Save (or Save As) a document, asking first if its file changed.
+    pub fn save(&mut self, id: TabId, save_as: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_task(id, save_as, window, cx).detach();
+    }
+
+    /// Resolves to whether the document was saved.
+    pub(crate) fn save_task(
+        &mut self,
+        id: TabId,
+        save_as: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        cx.spawn_in(window, async move |this, cx| {
+            Self::save_flow(this, id, save_as, cx)
+                .await
+                .unwrap_or(false)
+        })
+    }
+
+    async fn save_flow(
+        this: WeakEntity<Self>,
+        id: TabId,
+        mut save_as: bool,
+        cx: &mut AsyncWindowContext,
+    ) -> anyhow::Result<bool> {
+        let mut overwrite = false;
+        loop {
+            let needs_dialog = this.read_with(cx, |w, _| {
+                save_as || w.tab(id).is_some_and(|t| t.file.is_none())
+            })?;
+            let target = if needs_dialog {
+                let dialog = this.update_in(cx, |w, window, _| w.save_dialog(id, window))?;
+                match dialog.await {
+                    Some(path) => Some(path),
+                    None => return Ok(false),
+                }
+            } else {
+                None
+            };
+            match this.update(cx, |w, cx| w.write(id, target, overwrite, cx))? {
+                Ok(()) => return Ok(true),
+                Err(FileError::ChangedOnDisk) => {
+                    let reply = this.update(cx, |w, cx| {
+                        w.ask(
+                            "File changed outside Veil",
+                            "Overwrite the external changes, or save your document to another file?",
+                            vec![
+                                (Choice::Cancel, "Cancel"),
+                                (Choice::SaveAs, "Save As…"),
+                                (Choice::Overwrite, "Overwrite"),
+                            ],
+                            cx,
+                        )
+                    })?;
+                    match reply.await {
+                        Ok(Choice::Overwrite) => {
+                            overwrite = true;
+                            save_as = false;
+                        }
+                        Ok(Choice::SaveAs) => save_as = true,
+                        _ => return Ok(false),
+                    }
+                }
+                Err(error) => {
+                    this.update(cx, |w, cx| w.fail(error.to_string(), cx))?;
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    fn save_dialog(
+        &self,
+        id: TabId,
+        window: &Window,
+    ) -> impl std::future::Future<Output = Option<PathBuf>> + use<> {
+        let tab = self.tab(id);
+        let suggested =
+            veil_doc::suggested_filename(&tab.map(|t| t.doc.title()).unwrap_or_default());
+        let directory = tab.and_then(|t| t.file.as_ref()?.parent().map(Path::to_owned));
+        files::save_dialog(window, &suggested, directory.as_deref())
+    }
+
+    /// Writes a document to its file, or to `target` (Save As).
+    fn write(
+        &mut self,
+        id: TabId,
+        target: Option<PathBuf>,
+        overwrite: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), FileError> {
+        let Some(index) = self.index_of(id) else {
+            return Ok(());
+        };
+        let tab = &self.tabs[index];
+        let (path, expected) = match target {
+            Some(path) => {
+                files::markdown_path(&path)?;
+                let path = files::canonical(&path)?;
+                if self
+                    .tabs
+                    .iter()
+                    .any(|t| t.id != id && t.file.as_deref() == Some(&path))
+                {
+                    return Err(FileError::AlreadyOpen);
+                }
+                (path, None)
+            }
+            None => {
+                if tab.external_change && !overwrite {
+                    return Err(FileError::ChangedOnDisk);
+                }
+                let path = tab.file.clone().ok_or(FileError::Folder)?;
+                (path, tab.file_stamp.filter(|_| !overwrite))
+            }
+        };
+        let fingerprint = tab.doc.fingerprint();
+        let text = veil_doc::save_markdown(&tab.doc);
+        let stamp = files::write_markdown(&path, &text, expected)?;
+        let tab = &mut self.tabs[index];
+        tab.file = Some(path);
+        tab.file_stamp = Some(stamp);
+        tab.external_change = false;
+        tab.saved_fingerprint = fingerprint;
+        if tab.is_dirty() {
+            self.show_notice("Saved. Newer changes are still unsaved.", cx);
+        }
+        self.changed(cx);
+        Ok(())
+    }
+
+    // Prompts and messages --------------------------------------------------
+
+    /// Shows a prompt; the receiver gets the choice (Cancel when dismissed).
+    pub(crate) fn ask(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        choices: Vec<(Choice, &'static str)>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Choice> {
+        let (reply, receiver) = oneshot::channel();
+        if let Some(previous) = self.prompt.take() {
+            if let Some(reply) = previous.reply {
+                let _ = reply.send(Choice::Cancel);
+            }
+        }
+        self.prompt = Some(Prompt {
+            title: title.into(),
+            message: message.into(),
+            choices,
+            reply: Some(reply),
+        });
+        cx.notify();
+        receiver
+    }
+
+    /// The open prompt's title and message.
+    pub fn prompt(&self) -> Option<(&str, &str)> {
+        self.prompt
+            .as_ref()
+            .map(|p| (p.title.as_str(), p.message.as_str()))
+    }
+
+    pub fn resolve_prompt(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        if let Some(reply) = self.prompt.take().and_then(|p| p.reply) {
+            let _ = reply.send(choice);
+        }
+        cx.notify();
+    }
+
+    /// Errors stay until dismissed.
+    pub(crate) fn fail(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.error = Some(message.into());
+        cx.notify();
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Notices are transient: they go after 5 s.
+    pub(crate) fn show_notice(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.notice = Some(message.into());
+        self.notice_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |w, cx| {
+                w.notice = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    // Recovery --------------------------------------------------------------
+
+    /// Something changed: repaint, and schedule recovery if it is on.
+    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if !self.recovery {
+            return;
+        }
+        self.recovery_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RECOVERY_DELAY).await;
+            let _ = this.update(cx, |w, cx| w.persist(cx));
+        }));
+        if self.recovery_deadline.is_none() {
+            self.recovery_deadline = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RECOVERY_DEADLINE).await;
+                let _ = this.update(cx, |w, cx| w.persist(cx));
+            }));
+        }
+    }
+
+    fn recovery_workspace(&self) -> RecoveryWorkspace {
+        RecoveryWorkspace {
+            active_id: self
+                .selected()
+                .map(|t| t.recovery_id.clone())
+                .unwrap_or_default(),
+            tabs: self
+                .tabs
+                .iter()
+                .filter(|t| t.kind == TabKind::Document)
+                .map(|t| RecoveryTab {
+                    id: t.recovery_id.clone(),
+                    path: t.file.as_deref().map(files::display_path),
+                    markdown: veil_doc::save_markdown(&t.doc),
+                    dirty: t.is_dirty(),
+                    baseline: Some(t.saved_fingerprint.clone()),
+                })
+                .collect(),
+        }
+    }
+
+    /// Writes recovery now.
+    pub(crate) fn persist(&mut self, cx: &mut Context<Self>) {
+        self.recovery_timer = None;
+        self.recovery_deadline = None;
+        let dir = cx.global::<AppDirs>().data.clone();
+        let workspace = self.recovery.then(|| self.recovery_workspace());
+        if let Err(error) = files::store_workspace(&dir, self.recovery, workspace.as_ref()) {
+            self.fail(error, cx);
+        }
+    }
+
+    pub fn recovery_enabled(&self) -> bool {
+        self.recovery
+    }
+
+    /// Settings: turns recovery on or off, writing the choice first.
+    pub fn set_recovery(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let dir = cx.global::<AppDirs>().data.clone();
+        let workspace = enabled.then(|| self.recovery_workspace());
+        match files::store_workspace(&dir, enabled, workspace.as_ref()) {
+            Ok(()) => self.recovery = enabled,
+            Err(error) => self.fail(error, cx),
+        }
+        self.recovery_timer = None;
+        self.recovery_deadline = None;
+        cx.notify();
+    }
+
+    /// Reopens the recovered workspace, if recovery is on: saved files from
+    /// disk and unsaved drafts. Sessions are never restored.
+    pub fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = cx.global::<AppDirs>().data.clone();
+        let snapshot = files::load_workspace(&dir);
+        self.recovery = snapshot.enabled;
+        if let Some(warning) = snapshot.warning {
+            self.fail(warning, cx);
+        }
+        let Some(workspace) = snapshot.workspace.filter(|_| snapshot.enabled) else {
+            return;
+        };
+        let mut active = None;
+        for entry in workspace.tabs {
+            if self.tabs.iter().any(|t| t.recovery_id == entry.id) {
+                self.fail("A damaged recovery tab could not be reopened.", cx);
+                continue;
+            }
+            let file = entry.path.as_deref().and_then(|path| {
+                let path = Path::new(path).canonicalize().ok()?;
+                let (text, stamp) = files::read_markdown(&path).ok()?;
+                Some((path, text, stamp))
+            });
+            if file.is_none() && !entry.dirty {
+                if let Some(path) = &entry.path {
+                    self.fail(format!("A saved file could not be reopened: {path}"), cx);
+                }
+                continue;
+            }
+            if let Some((path, _, _)) = &file {
+                if self.tabs.iter().any(|t| t.file.as_ref() == Some(path)) {
+                    continue;
+                }
+            }
+            let mut tab = self.make_tab(TabKind::Document, window, cx);
+            tab.recovery_id = entry.id.clone();
+            let name = entry.path.clone().unwrap_or_default();
+            match &file {
+                Some((path, disk, stamp)) => {
+                    // The saved state is the file on disk; a dirty tab
+                    // reopens its draft over it.
+                    let saved = VeilDoc::new();
+                    veil_doc::load_markdown(&saved, disk, &name);
+                    let source = if entry.dirty { &entry.markdown } else { disk };
+                    veil_doc::load_markdown(&tab.doc, source, &name);
+                    tab.saved_fingerprint = saved.fingerprint();
+                    tab.external_change = entry.dirty
+                        && entry
+                            .baseline
+                            .as_ref()
+                            .is_some_and(|b| *b != tab.saved_fingerprint);
+                    tab.file = Some(path.clone());
+                    tab.file_stamp = Some(*stamp);
+                }
+                None => {
+                    veil_doc::load_markdown(&tab.doc, &entry.markdown, &name);
+                    if entry.path.is_some() {
+                        self.fail(
+                            "A missing file was recovered as an unsaved draft. Use Save As to choose a location.",
+                            cx,
+                        );
+                    }
+                }
+            }
+            let id = tab.id;
+            if entry.id == workspace.active_id {
+                active = Some(id);
+            }
+            self.insert_tab(tab, window, cx);
+            self.refresh_title(id, window, cx);
+        }
+        if let Some(id) = active {
+            self.select(id, cx);
+            self.focus_selected(window, cx);
+        }
     }
 
     pub fn toolbar_state(&self, cx: &App) -> Option<ToolbarState> {
@@ -350,7 +827,7 @@ impl Workspace {
 
     /// App keybinds and tab shortcuts, ahead of the editor (capture phase).
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.is_held {
+        if event.is_held || self.prompt.is_some() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -386,6 +863,17 @@ impl Workspace {
                     self.new_document(window, cx);
                     true
                 }
+                Some(KeybindAction::OpenDocument) => {
+                    self.open(window, cx);
+                    true
+                }
+                Some(action @ (KeybindAction::SaveDocument | KeybindAction::SaveDocumentAs)) => {
+                    if let Some(tab) = self.selected().filter(|t| t.kind == TabKind::Document) {
+                        let id = tab.id;
+                        self.save(id, action == KeybindAction::SaveDocumentAs, window, cx);
+                    }
+                    true
+                }
                 Some(KeybindAction::JoinDocument) => {
                     self.join_tab(window, cx);
                     true
@@ -415,6 +903,52 @@ fn physical_digit(keystroke: &gpui::Keystroke) -> Option<u8> {
     }
 }
 
+impl Workspace {
+    fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let notice = self.notice.clone().map(|text| {
+            toast::render(
+                "dismiss-notice",
+                text,
+                toast::Tone::Info,
+                theme,
+                cx.listener(|w, _, _, cx| {
+                    w.notice = None;
+                    cx.notify();
+                }),
+            )
+        });
+        let error = self.error.clone().map(|text| {
+            toast::render(
+                "dismiss-error",
+                text,
+                toast::Tone::Danger,
+                theme,
+                cx.listener(|w, _, _, cx| {
+                    w.error = None;
+                    cx.notify();
+                }),
+            )
+        });
+        // `.toast-region`: centred above the status bar.
+        div()
+            .absolute()
+            .bottom(px(56.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(480.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(notice)
+                    .children(error),
+            )
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
@@ -430,6 +964,7 @@ impl Render for Workspace {
             .key_context("VeilWorkspace")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_key_down))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -468,5 +1003,11 @@ impl Render for Workspace {
                     .child(WindowControls),
             )
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+            .child(self.render_toasts(&theme, cx))
+            .children(
+                self.prompt
+                    .as_ref()
+                    .map(|prompt| confirm::render(prompt, &theme, cx)),
+            )
     }
 }

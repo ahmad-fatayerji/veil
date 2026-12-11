@@ -176,14 +176,17 @@ pub fn render(tab: &Tab, theme: &Theme, cx: &mut Context<Workspace>) -> impl Int
                 )
                 .on_click(cx.listener(move |w, _, window, cx| w.start_document(id, window, cx))),
             )
-            .child(card(
-                "open",
-                "Open document",
-                "Open a Markdown file from your computer",
-                keybinds.open_document.clone(),
-                IconName::FolderOpen,
-                theme,
-            ))
+            .child(
+                card(
+                    "open",
+                    "Open document",
+                    "Open a Markdown file from your computer",
+                    keybinds.open_document.clone(),
+                    IconName::FolderOpen,
+                    theme,
+                )
+                .on_click(cx.listener(|w, _, window, cx| w.open(window, cx))),
+            )
             .child(
                 card(
                     "join",

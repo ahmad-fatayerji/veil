@@ -4,7 +4,12 @@ use gpui::{AppContext as _, Entity, Focusable, Modifiers, TestAppContext, Visual
 use veil_app::workspace::{TabKind, Workspace};
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    cx.update(|cx| veil_app::app::init(veil_app::prefs::AppPrefs::default(), cx));
+    // Never the real settings folders; these tests do not write files.
+    let dirs = veil_app::app::AppDirs {
+        config: std::env::temp_dir().join("veil-test-unused"),
+        data: std::env::temp_dir().join("veil-test-unused"),
+    };
+    cx.update(|cx| veil_app::app::init(veil_app::prefs::AppPrefs::default(), dirs, cx));
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| Workspace::new(window, cx));

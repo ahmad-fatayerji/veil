@@ -40,24 +40,6 @@ impl Default for AppPrefs {
     }
 }
 
-/// `%APPDATA%\veil`, or `VEIL_CONFIG_DIR` when set (development and tests).
-pub fn config_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("VEIL_CONFIG_DIR") {
-        return PathBuf::from(dir);
-    }
-    dirs::config_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("veil")
-}
-
-pub fn load_prefs() -> AppPrefs {
-    load_prefs_from(&config_dir())
-}
-
-pub fn save_prefs(prefs: &AppPrefs) -> io::Result<()> {
-    save_prefs_to(&config_dir(), prefs)
-}
-
 /// Missing or unreadable prefs give defaults; a damaged file is kept as
 /// `app-damaged-<stamp>.json` for manual recovery.
 pub fn load_prefs_from(dir: &Path) -> AppPrefs {
