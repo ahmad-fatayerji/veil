@@ -19,6 +19,7 @@ pub mod shell;
 pub mod shortcuts;
 pub mod theme;
 pub mod ui;
+pub mod updates;
 pub mod workspace;
 
 pub use runtime::runtime;
