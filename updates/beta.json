@@ -1,11 +1,11 @@
 {
-  "version": "1.0.1",
-  "notes": "# Veil 1.0.1\n\n## Other changes\n\n- docs: link the promo video from the README\n- chore: advance beta feed to 1.0.0\n- docs: refresh README features and app media\n\n## Fixes\n\n- fix: recover dropped joins and stalled peer connections\n- fix(overlay): refine collaborator cursors and participant presence\n- fix(desktop): make quitting reliable with unsaved tabs, sessions and joins (#77)\n- fix(ci): find the release PR head for dispatched publication (#71)\n- fix: keep the display name current across tabs and pending join requests\n\n## Features\n\n- feat(desktop): choose the hosting server inside the Share dialog (#75)\n- feat(dev): launch multiple isolated test clients with one command\n",
-  "pub_date": "2026-10-23T13:40:15.493Z",
+  "version": "1.0.2",
+  "notes": "# Veil 1.0.2\n\n## Fixes\n\n- fix(keybinds): match shortcuts by the active keyboard layout\n- fix(keybinds): respect the active keyboard layout for letters\n\n## Other changes\n\n- chore: advance beta feed to 1.0.1\n",
+  "pub_date": "2026-12-11T13:24:16.251Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDFQTXFJM1F5NGZCY2pFeEpFajhxT2pBb1FOa3Q3MjIyMDd4MjZsWmNka2x1eDhoUkU3THV2MWtycER0RnIwVGtBZC9DVTNHekh4WS8veitIODVWd1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkyNzYyODE0CWZpbGU6VmVpbF8xLjAuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4wLjEKc0tpSzFCaWJ6TC9NRkpNeHNqeGdHTDdlb1ExQjg2RmlTY011NHFPR0NXekhLMHJFLzdNMDM4YjFBVnkxNm9YY2JFYkwzNUI5MFRLT0c5VUdUTnl2Q1E9PQo=",
-      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v1.0.1/Veil_1.0.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDRtSEl5WG1iYkZkWmpocW4xcEMzSW5rR0VKeklwM0hsRW9YUS9uRXhXOEJ3QWY5aW1LaG1JTU9MeWZycDBvamJkVDZUKzI3OVFrUHdwenpvT055R0FNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTk1NDU1CWZpbGU6VmVpbF8xLjAuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4wLjIKMjZmbkM2RWNhTjdnVTFjUjI4NllHR21jWnN2L0ZhMjE1b2JaREIvVElHaUVZVDV5YWF3bGx3RHMvMjN0UmZYYXlTNW5KOFRnYjM1djViZU56cHhLQkE9PQo=",
+      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v1.0.2/Veil_1.0.2_x64-setup.exe"
     }
   }
 }
