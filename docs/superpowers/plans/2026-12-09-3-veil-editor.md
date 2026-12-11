@@ -19,6 +19,7 @@
 - Crate `crates/veil-editor`; no networking, no file IO, no Windows APIs.
 - All positions passed to `veil-doc` are UTF-8 byte offsets on char boundaries; IME (`EntityInputHandler`) ranges arrive in UTF-16 and must be converted.
 - Shortcuts (rich and Markdown mode alike): Ctrl+B bold, Ctrl+I italic, Ctrl+E inline code, Ctrl+Shift+X strike, Ctrl+Shift+8 bullet, Ctrl+Shift+7 ordered, Ctrl+Shift+9 task, Ctrl+Shift+B quote, Ctrl+Alt+C code block, Ctrl+Alt+0..3 paragraph/heading 1–3, Tab / Shift+Tab indent/outdent in lists, Ctrl+Z undo, Ctrl+Y and Ctrl+Shift+Z redo, Ctrl+A select all, Ctrl+C/X/V clipboard.
+- Shortcuts follow the active keyboard layout per the spec's _Keyboard layouts for shortcuts_ (issue #91): AZERTY Ctrl+Z undoes, Russian Ctrl+Z (`я`) undoes, number-row shortcuts stay physical, AltGr text is not a shortcut. This crate owns the shared mapping that plan 4 reuses: `pub mod shortcut_key` with `pub fn shortcut_letter(typed: Option<&str>, virtual_letter: Option<char>, ctrl: bool, alt: bool) -> Option<char>`. It is a port of `packages/editor/src/shortcut-key.ts`: `typed` is the character the key produces, and `virtual_letter` is the layout's Latin letter for that key (Windows `VK_A`–`VK_Z`).
 - Rich-mode input rules at the start of a paragraph after typing the space: `# `/`## `/`### ` → heading, `- `/`* `/`+ ` → bullet, `1. ` → ordered, `[ ] `/`- [ ] `/`[x] ` → task, `> ` → quote; ` ``` ` + Enter → code block; `---` + Enter → rule. The typed marker characters are removed (one undo step restores them).
 - No toolbar in this crate; it exposes commands and the active format for plan 4's toolbar. The overlay (plan 5) uses the same view with overlay styling.
 - Never log text content.
@@ -139,7 +140,14 @@ impl Editor {
 
 Key handling: printable input inserts with "pending marks" (marks at caret, toggled by Ctrl+B etc. on a caret), replacing the selection; Enter → `split_block`; Shift+Enter → insert `HARD_BREAK`; Backspace at line start → `join_backward`, otherwise delete grapheme/selection; Delete; Ctrl+Backspace/Delete by word; Tab/Shift+Tab → indent in lists. Clicking a checkbox → `toggle_task` without moving the caret. Input rules per Global Constraints. Emit `Edited` and `Activity::Typing` on each edit.
 
-- [ ] **Step 1:** Tests (drive with `cx.simulate_keystrokes` / `simulate_input`): `typing_with_pending_bold`, `enter_in_list_continues_list`, `enter_on_empty_item_exits`, `backspace_at_heading_start_makes_paragraph`, `shift_enter_hard_break`, `input_rule_heading` (type `## Hi` → Heading(2) "Hi"), `input_rule_undo_restores_marker`, `checkbox_click_toggles_without_moving_caret`, `ctrl_z_undoes_only_local`, every shortcut in Global Constraints maps to the right `Command` (table-driven).
+- [ ] **Step 1:** Tests (drive with `cx.simulate_keystrokes` / `simulate_input`): `typing_with_pending_bold`, `enter_in_list_continues_list`, `enter_on_empty_item_exits`, `backspace_at_heading_start_makes_paragraph`, `shift_enter_hard_break`, `input_rule_heading` (type `## Hi` → Heading(2) "Hi"), `input_rule_undo_restores_marker`, `checkbox_click_toggles_without_moving_caret`, `ctrl_z_undoes_only_local`, every shortcut in Global Constraints maps to the right `Command` (table-driven). Plus `shortcut_letter` table tests ported from `packages/editor/src/shortcut-key.test.ts` and `markdown-format.test.ts`:
+  - AZERTY: `z`/VK_Z → Z, `w`/VK_W → W, `,` → none.
+  - QWERTZ: `y` → Y. Dvorak: `b` → B, so bold.
+  - Russian: `я`/VK_Z → Z, `и`/VK_B → B, so bold.
+  - Greek: `ς`/VK_W → W.
+  - Polish AltGr: `ą` with Ctrl+Alt → none.
+  - Number row: Shift+8 producing `*` or `8` → bullet; Ctrl+Alt+2 producing `é` → heading 2.
+  - Manual: undo and bold with Windows switched to AZERTY and to Russian, without restarting.
 - [ ] **Steps 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5:** Commit `feat(editor): editing, formatting commands and input rules`.
 

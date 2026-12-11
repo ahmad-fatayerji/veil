@@ -135,6 +135,37 @@ shortcuts as in 1.x (`# `, `- `, `[ ] `, `> `, ` ``` `), formatting shortcuts
 (Ctrl+B/I/E, Ctrl+Shift+X). Two modes on the same doc: rich and Markdown source.
 The overlay uses the same view with no toolbar and overlay appearance settings.
 
+### Keyboard layouts for shortcuts
+
+Every shortcut (editor formatting and undo, app keybinds, keybind recording and global
+shortcuts) follows the **active keyboard layout**, as 1.0.2 does (issue #91; reference
+`packages/editor/src/shortcut-key.ts` and its tests). In 1.0.1, shortcuts matched
+physical keys, so pressing Ctrl+Z on French AZERTY triggered Ctrl+W and closed the
+document.
+
+- **Letters:** if the key types a Latin letter on the active layout, that letter is
+  the shortcut key (AZERTY Z → Z, QWERTZ Y → Y, Dvorak B → B).
+- **Non-Latin layouts** (Russian, Greek, Arabic…): the key's Latin letter in the
+  QWERTY position is used, so Ctrl+Z on Russian (`я`) is Ctrl+Z. On Windows this is
+  the letter virtual-key code (`VK_A`–`VK_Z`).
+- **AltGr:** Ctrl+Alt plus a key that types a non-ASCII character is text, not a
+  shortcut (Polish AltGr+A types `ą`). Windows reports AltGr as Ctrl+Alt, so on
+  non-Latin layouts in-app Ctrl+Alt+letter shortcuts are not recognized (as in 1.0.2).
+  Global shortcuts are unaffected because they register by virtual key.
+- **Number row:** keeps its physical digit (Ctrl+Shift+8 on both QWERTY and AZERTY);
+  punctuation keys are never shortcuts. F1–F12 are unchanged.
+- Read the layout per key event: switching layouts applies on the next key press,
+  with no restart.
+- Saved 1.x keybind strings (`Ctrl+W`) keep their meaning; no migration.
+
+Implementation note: GPUI's `Keystroke` does not portably expose the physical key.
+Verify which field its Windows backend derives from the virtual key and which from
+the scan code, and map from the virtual key (plus `key_char` for typed text). If the
+pinned GPUI only gives positional keys, resolve the letter in `veil-platform` with
+`ToUnicodeEx`/`MapVirtualKeyEx` for the foreground thread's layout. Unit tests cover
+the pure mapping; manual acceptance switches Windows between US, French AZERTY,
+German QWERTZ and Russian while Veil runs.
+
 ### Collaboration and networking (`veil-protocol`, `veil-net`)
 
 - Port signaling, admission, invitation and compatibility logic from TypeScript to
