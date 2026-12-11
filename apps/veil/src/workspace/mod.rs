@@ -770,7 +770,32 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens files passed on the command line.
+    /// Route one launch batch in order. Invitations always require an explicit join.
+    pub fn receive_launch(&mut self, args: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        for arg in args {
+            if arg.starts_with("veil://join/") {
+                self.join_tab(window, cx);
+                if let Some(tab) = self.selected() {
+                    tab.start
+                        .invitation
+                        .update(cx, |field, cx| field.set_value(arg.clone(), window, cx));
+                    tab.start
+                        .name
+                        .update(cx, |field, cx| field.focus(window, cx));
+                }
+            } else {
+                let path = Path::new(arg);
+                if path.is_absolute()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                {
+                    let _ = self.open_path(path, window, cx);
+                }
+            }
+        }
+    }
+
     pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         for path in paths {
             let _ = self.open_path(path, window, cx);

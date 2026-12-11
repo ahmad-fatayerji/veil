@@ -185,3 +185,44 @@ fn rename_focuses_and_selects_the_title(cx: &mut TestAppContext) {
         assert_eq!(w.selected().unwrap().doc.title(), "Final")
     });
 }
+
+#[gpui::test]
+fn rapid_links_all_delivered(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let links = [
+        "veil://join/first".to_string(),
+        "veil://join/second".to_string(),
+    ];
+    for link in &links {
+        workspace.update_in(cx, |w, window, cx| {
+            w.receive_launch(std::slice::from_ref(link), window, cx)
+        });
+    }
+    cx.run_until_parked();
+    workspace.read_with(cx, |w, cx| {
+        assert_eq!(w.tabs().len(), 2);
+        for (tab, link) in w.tabs().iter().zip(links) {
+            assert_eq!(tab.kind, TabKind::Join);
+            assert!(tab.session.is_none());
+            assert_eq!(tab.start.invitation.read(cx).value().as_ref(), link);
+        }
+    });
+}
+
+#[gpui::test]
+fn forwarded_file_selects_existing_tab(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two words.MD");
+    std::fs::write(&path, "hello").unwrap();
+    let args = [path.to_str().unwrap().to_owned()];
+    workspace.update_in(cx, |w, window, cx| {
+        w.receive_launch(&args, window, cx);
+        let id = w.selected().unwrap().id;
+        assert_eq!(w.selected().unwrap().kind, TabKind::Document);
+        w.new_document(window, cx);
+        w.receive_launch(&args, window, cx);
+        assert_eq!(w.tabs().len(), 2);
+        assert_eq!(w.selected().unwrap().id, id);
+    });
+}

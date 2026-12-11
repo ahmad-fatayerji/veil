@@ -26,6 +26,13 @@ impl gpui::Global for AppDirs {}
 impl AppDirs {
     /// The real folders, or `VEIL_CONFIG_DIR` / `VEIL_DATA_DIR` when set.
     pub fn from_env() -> Self {
+        #[cfg(debug_assertions)]
+        if let Some(dir) = std::env::var_os("VEIL_TEST_SETTINGS_DIR") {
+            return Self {
+                config: dir.clone().into(),
+                data: dir.into(),
+            };
+        }
         let pick = |var: &str, base: Option<std::path::PathBuf>| {
             std::env::var_os(var).map_or_else(
                 || base.unwrap_or_else(std::env::temp_dir).join("veil"),
@@ -109,11 +116,11 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
     apply_theme(cx.window_appearance(), cx);
 }
 
-/// Opens the main window, restores recovery, then opens `paths` (from the
+/// Opens the main window, restores recovery, then opens `args` (from the
 /// command line); the task resolves once the window exists. A `background`
 /// launch (sign-in) starts hidden in the tray, overlay included.
 pub fn open_main_window(
-    paths: Vec<std::path::PathBuf>,
+    args: Vec<String>,
     background: bool,
     cx: &mut App,
 ) -> gpui::Task<gpui::Result<gpui::WindowHandle<Root>>> {
@@ -133,7 +140,7 @@ pub fn open_main_window(
         let view = cx.new(|cx| {
             let mut workspace = Workspace::new(window, cx);
             workspace.restore(window, cx);
-            workspace.open_paths(&paths, window, cx);
+            workspace.receive_launch(&args, window, cx);
             workspace
         });
         cx.set_global(MainWindow {
