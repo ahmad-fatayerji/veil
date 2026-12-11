@@ -87,7 +87,7 @@ fn close_hides_to_tray_by_default(cx: &mut TestAppContext) {
     h.overlay.read_with(cx, |o, _| {
         assert_eq!(o.settings().close_behavior, CloseBehavior::Tray)
     });
-    let close = cx.update(|window, cx| lifecycle::should_close(window, cx));
+    let close = cx.update(lifecycle::should_close);
     cx.run_until_parked();
     assert!(!close, "the window stays, hidden");
     assert!(cx.update(|_, cx| lifecycle::main_hidden(cx)));
@@ -112,7 +112,7 @@ fn close_behavior_quit_runs_unsaved_flow(cx: &mut TestAppContext) {
             o.update(|s| s.close_behavior = CloseBehavior::Quit, cx)
         })
         .unwrap();
-    let close = cx.update(|window, cx| lifecycle::should_close(window, cx));
+    let close = cx.update(lifecycle::should_close);
     cx.run_until_parked();
     assert!(!close, "quitting waits for the unsaved-changes answer");
     assert!(
@@ -131,7 +131,7 @@ fn tray_quit_cancel_keeps_running(cx: &mut TestAppContext) {
     let cx = &mut cx;
     draft(&h, cx);
     // Hidden in the tray, then Quit from the tray menu.
-    cx.update(|window, cx| lifecycle::should_close(window, cx));
+    cx.update(lifecycle::should_close);
     cx.run_until_parked();
     cx.update(|_, cx| lifecycle::tray_command(TrayCommand::Quit, cx));
     cx.run_until_parked();
@@ -145,4 +145,16 @@ fn tray_quit_cancel_keeps_running(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(h.quits.get(), 0, "Cancel keeps Veil running");
     assert_eq!(prompt(&h, cx), None);
+}
+
+#[gpui::test]
+fn shortcut_recovery_reopens_both_windows(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    h.overlay.update(&mut cx, |o, cx| o.set_visible(false, cx));
+    cx.update(lifecycle::should_close);
+    assert!(cx.update(|_, cx| lifecycle::main_hidden(cx)));
+    cx.update(|_, cx| veil_app::shortcuts::restore_controls(cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| lifecycle::main_hidden(cx)));
+    assert!(h.overlay.read_with(&cx, |o, _| o.settings().visible));
 }

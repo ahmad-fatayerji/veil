@@ -76,7 +76,7 @@ pub fn apply_theme(appearance: WindowAppearance, cx: &mut App) {
     };
     let palette = theme::system_palette();
     Theme::new(dark, prefs.accent.as_deref(), palette.as_deref()).install(cx);
-    crate::lifecycle::apply_icon_theme(cx);
+    cx.defer(crate::lifecycle::apply_icon_theme);
 }
 
 /// Changes prefs: saved to `app.json` first, then applied (theme at once).
@@ -123,6 +123,7 @@ pub fn open_main_window(
         window_min_size: Some(size(px(480.), px(600.))),
         window_decorations: Some(WindowDecorations::Client),
         show: !background,
+        focus: !background,
         ..TitleBar::window_options()
     };
     cx.open_window(options, move |window, cx| {
@@ -142,10 +143,7 @@ pub fn open_main_window(
         let overlay = crate::overlay::Overlay::new(&view, cx);
         crate::overlay::Overlay::open_window(&overlay, !background, cx).detach();
         crate::shortcuts::init(cx);
-        crate::lifecycle::init_tray(cx);
-        if background {
-            cx.default_global::<crate::lifecycle::Started>().background = true;
-        }
+        crate::lifecycle::init_tray(background, cx);
         cx.defer(crate::lifecycle::apply_icon_theme);
         // Closing hides to the tray, or quits after unsaved tabs are resolved.
         window.on_window_should_close(cx, crate::lifecycle::should_close);

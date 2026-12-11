@@ -117,9 +117,10 @@ impl Tray {
             .with_tooltip("Veil")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false);
-        if let Some(icon) = tray_icon(theme) {
-            builder = builder.with_icon(icon);
-        }
+        builder = builder.with_icon(
+            tray_icon(theme)
+                .ok_or_else(|| PlatformError::native("Could not load the tray icon."))?,
+        );
         let icon = builder.build().map_err(PlatformError::native)?;
         Ok(Self { icon, overlay })
     }
@@ -163,9 +164,16 @@ pub fn on_command(handler: impl Fn(TrayCommand) + Send + Sync + 'static) {
 }
 
 /// The theme's tray icon, at the size this DPI wants.
+#[cfg(windows)]
 fn tray_icon(theme: IconTheme) -> Option<Icon> {
     let size = imp::small_icon_size();
-    imp::icon_handle(frame(theme.tray_ico(), size)?, size).map(Icon::from_handle)
+    // TrayIcon owns and destroys its HICON. Never give it a cached window handle.
+    imp::create_icon(frame(theme.tray_ico(), size)?, size).map(Icon::from_handle)
+}
+
+#[cfg(not(windows))]
+fn tray_icon(_: IconTheme) -> Option<Icon> {
+    None
 }
 
 /// Sets a window's taskbar and title icons to the theme's set, at the
@@ -203,6 +211,12 @@ mod imp {
         if let Some(&(_, _, handle)) = cache.iter().find(|(k, s, _)| *k == key && *s == size) {
             return Some(handle);
         }
+        let handle = create_icon(png, size)?;
+        cache.push((key, size, handle));
+        Some(handle)
+    }
+
+    pub fn create_icon(png: &[u8], size: u32) -> Option<isize> {
         let handle = unsafe {
             CreateIconFromResourceEx(
                 png,
@@ -215,7 +229,6 @@ mod imp {
         }
         .ok()?
         .0 as isize;
-        cache.push((key, size, handle));
         Some(handle)
     }
 
@@ -243,12 +256,6 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn small_icon_size() -> u32 {
-        32
-    }
-    pub fn icon_handle(_: &'static [u8], _: u32) -> Option<isize> {
-        None
-    }
     pub fn set_window_icon(_: isize, _: &'static [u8]) {}
 }
 

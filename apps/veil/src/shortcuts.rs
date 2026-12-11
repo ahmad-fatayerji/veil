@@ -103,7 +103,7 @@ pub fn restore_controls(cx: &mut App) {
     if let Some(overlay) = Overlay::global(cx) {
         overlay.update(cx, |o, cx| o.restore_controls(cx));
     }
-    crate::app::show_main(cx);
+    crate::lifecycle::show_main(cx);
 }
 
 /// Moves the global shortcuts to `next` before keybinds are saved (1.x

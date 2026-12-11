@@ -74,10 +74,12 @@ fn button(glyph: Glyph, cx: &App) -> impl IntoElement {
         .window_control_area(area)
         .child(icon(glyph, fg));
     #[cfg(not(windows))]
-    let button = button.on_click(move |_, window, _| match glyph {
+    let button = button.on_click(move |_, window, cx| match glyph {
         Glyph::Minimize => window.minimize_window(),
         Glyph::Maximize | Glyph::Restore => window.zoom_window(),
-        Glyph::Close => window.remove_window(),
+        Glyph::Close => {
+            crate::lifecycle::should_close(window, cx);
+        }
     });
     button
 }

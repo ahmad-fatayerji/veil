@@ -404,6 +404,11 @@ impl Overlay {
     /// Opens the overlay window, hidden, then shows it if it was visible
     /// last time (never on a quiet sign-in launch).
     pub fn open_window(this: &Entity<Self>, show: bool, cx: &mut App) -> Task<()> {
+        // Establish the initial state before building the tray menu. Do not
+        // overwrite a visibility command received while the window opens.
+        if !show {
+            this.update(cx, |o, _| o.settings.visible = false);
+        }
         let overlay = this.clone();
         let Some(workspace) = this.read(cx).workspace.upgrade() else {
             return Task::ready(());
@@ -427,6 +432,11 @@ impl Overlay {
         let opening = {
             let overlay = overlay.clone();
             cx.open_window(options, move |window, cx| {
+                let closing = overlay.clone();
+                window.on_window_should_close(cx, move |_, cx| {
+                    closing.update(cx, |o, cx| o.set_visible(false, cx));
+                    false
+                });
                 let view = cx.new(|cx| OverlayView::new(overlay, workspace, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             })
@@ -441,6 +451,7 @@ impl Overlay {
                 .flatten();
             overlay.update(cx, |o, cx| {
                 o.window = Some(handle.into());
+                cx.defer(crate::lifecycle::apply_icon_theme);
                 o.native = native;
                 if let Some(native) = native {
                     let _ = native.set_frameless();
@@ -459,10 +470,6 @@ impl Overlay {
                     o.place(native);
                     o.sync_window(cx);
                     o.capture = apply_capture(native, o.settings.capture_exclusion);
-                }
-                if !show && o.settings.visible {
-                    // A sign-in launch stays quiet.
-                    o.settings.visible = false;
                 }
                 if o.settings.visible {
                     o.set_visible(true, cx);

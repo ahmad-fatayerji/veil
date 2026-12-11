@@ -25,29 +25,18 @@ struct Lifecycle {
     main_hidden: bool,
     /// The tray icon could not be created: hiding would leave no way back.
     no_tray: bool,
-    /// Shown at least once (a background launch starts hidden).
-    shown: bool,
 }
 impl Global for Lifecycle {}
 
 struct TrayGlobal(Tray);
 impl Global for TrayGlobal {}
 
-/// How this run started.
-#[derive(Default)]
-pub struct Started {
-    /// Launched at sign-in: hidden in the tray.
-    pub background: bool,
-}
-impl Global for Started {}
-
 pub fn main_hidden(cx: &App) -> bool {
     cx.try_global::<Lifecycle>().is_some_and(|l| l.main_hidden)
-        || cx.try_global::<Started>().is_some_and(|s| s.background) && !shown(cx)
 }
 
-fn shown(cx: &App) -> bool {
-    cx.try_global::<Lifecycle>().is_some_and(|l| l.shown)
+pub fn tray_available(cx: &App) -> bool {
+    !cx.try_global::<Lifecycle>().is_some_and(|l| l.no_tray)
 }
 
 fn set_hidden(hidden: bool, cx: &mut App) {
@@ -63,9 +52,8 @@ fn close_behavior(cx: &App) -> CloseBehavior {
 /// The main window's close button or Alt+F4. Always keeps the window:
 /// it hides to the tray, or a quit starts and finishes on its own.
 pub fn should_close(window: &mut Window, cx: &mut App) -> bool {
-    let no_tray = cx.try_global::<Lifecycle>().is_some_and(|l| l.no_tray);
     match close_behavior(cx) {
-        CloseBehavior::Tray if !no_tray => hide_main(window, cx),
+        CloseBehavior::Tray if tray_available(cx) => hide_main(window, cx),
         _ => request_quit(cx),
     }
     false
@@ -81,7 +69,6 @@ fn hide_main(window: &mut Window, cx: &mut App) {
 /// Shows the control panel, then asks the workspace to quit: unsaved tabs
 /// are resolved first, and Cancel keeps Veil running.
 pub fn request_quit(cx: &mut App) {
-    show_main(cx);
     let Some(main) = cx.try_global::<MainWindow>() else {
         return;
     };
@@ -89,6 +76,7 @@ pub fn request_quit(cx: &mut App) {
     // Deferred: the request may come from inside the main window's own
     // update (its close handler), which holds the window.
     cx.defer(move |cx| {
+        show_main(cx);
         let _ = handle.update(cx, |_, window, cx| {
             let _ = workspace.update(cx, |w, cx| w.request_quit(window, cx));
         });
@@ -97,7 +85,6 @@ pub fn request_quit(cx: &mut App) {
 
 pub fn show_main(cx: &mut App) {
     set_hidden(false, cx);
-    cx.default_global::<Lifecycle>().shown = true;
     crate::app::show_main(cx);
 }
 
@@ -110,7 +97,6 @@ pub fn tray_command(command: TrayCommand, cx: &mut App) {
             }
         }
         TrayCommand::RestoreControls => {
-            set_hidden(false, cx);
             crate::shortcuts::restore_controls(cx);
         }
         TrayCommand::Quit => request_quit(cx),
@@ -118,10 +104,14 @@ pub fn tray_command(command: TrayCommand, cx: &mut App) {
 }
 
 /// Creates the tray icon (on the UI thread) and routes its commands.
-pub fn init_tray(cx: &mut App) {
+pub fn init_tray(background: bool, cx: &mut App) {
+    set_hidden(background, cx);
     let visible = Overlay::global(cx).is_some_and(|o| o.read(cx).settings().visible);
     let Ok(tray) = Tray::new(icon_theme(cx), visible) else {
         cx.default_global::<Lifecycle>().no_tray = true;
+        if background {
+            cx.defer(show_main);
+        }
         return;
     };
     cx.set_global(TrayGlobal(tray));
