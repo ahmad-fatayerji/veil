@@ -73,6 +73,8 @@ pub struct Editor {
     pub(crate) caret_visible: bool,
     /// A selection change in the current blink period keeps the caret lit.
     blink_hold: bool,
+    /// Blinking (and its repaints) only runs while focused.
+    focused: bool,
     _doc_changes: UpdateSubscription,
     _doc_task: Task<()>,
     _blink: Task<()>,
@@ -163,11 +165,14 @@ impl Editor {
         });
         let focus_handle = cx.focus_handle();
         let focus = [
-            cx.on_focus(&focus_handle, window, |_, _, cx| {
+            cx.on_focus(&focus_handle, window, |editor, _, cx| {
+                editor.focused = true;
+                editor.caret_visible = true;
                 cx.emit(EditorEvent::Focused);
                 cx.notify();
             }),
-            cx.on_blur(&focus_handle, window, |_, _, cx| {
+            cx.on_blur(&focus_handle, window, |editor, _, cx| {
+                editor.focused = false;
                 cx.emit(EditorEvent::Blurred);
                 cx.notify();
             }),
@@ -196,6 +201,7 @@ impl Editor {
             marked: None,
             caret_visible: true,
             blink_hold: false,
+            focused: false,
             _doc_changes: doc_changes,
             _doc_task: doc_task,
             _blink: blink,
@@ -321,7 +327,7 @@ impl Editor {
     }
 
     fn blink(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.blink_hold) {
+        if !self.focused || std::mem::take(&mut self.blink_hold) {
             return;
         }
         self.caret_visible = !self.caret_visible;
