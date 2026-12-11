@@ -6,9 +6,11 @@
 //! reports features as unsupported.
 
 mod error;
+pub mod overlay_settings;
 mod window;
 
 pub use error::PlatformError;
+pub use overlay_settings::{CloseBehavior, OverlaySettings};
 pub use window::{
     capture_support, capture_support_for, gesture_bounds, work_areas, CaptureSupport, Edge,
     NativeWindow, Rect,

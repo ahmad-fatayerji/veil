@@ -21,6 +21,7 @@ gpui-kit-assets = "=0.13.0"
 veil-doc = { path = "../../crates/veil-doc" }
 veil-net = { path = "../../crates/veil-net" }
 veil-editor = { path = "../../crates/veil-editor" }
+veil-platform = { path = "../../crates/veil-platform" }
 dirs = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
