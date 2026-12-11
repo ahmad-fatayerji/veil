@@ -11,7 +11,7 @@ fn main() {
                 .skip(1)
                 .map(std::path::PathBuf::from)
                 .collect();
-            let opening = veil_app::app::open_main_window(paths, cx);
+            let opening = veil_app::app::open_main_window(paths, false, cx);
             cx.spawn(async move |cx| {
                 if opening.await.is_err() {
                     cx.update(|cx| cx.quit());

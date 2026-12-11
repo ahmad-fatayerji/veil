@@ -8,6 +8,7 @@
 mod error;
 pub mod hotkeys;
 pub mod overlay_settings;
+pub mod tray;
 mod window;
 
 pub use error::PlatformError;
