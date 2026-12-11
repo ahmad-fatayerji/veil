@@ -45,6 +45,19 @@ describe('device-local keybind matching', () => {
     );
   });
 
+  it('uses the physical letter on non-Latin layouts', () => {
+    // Russian: the QWERTY Z key types я, the W key types ц.
+    expect(shortcutFromEvent(key({ key: 'я', code: 'KeyZ' }))).toBe('Ctrl+Z');
+    expect(matchesShortcut(key({ key: 'ц', code: 'KeyW' }), 'Ctrl+W')).toBe(true);
+    expect(matchesShortcut(key({ key: 'я', code: 'KeyZ' }), 'Ctrl+W')).toBe(false);
+  });
+
+  it('does not close the document when AZERTY Ctrl+Z is pressed', () => {
+    const undo = key({ key: 'z', code: 'KeyW' });
+    expect(matchesShortcut(undo, 'Ctrl+W')).toBe(false);
+    expect(matchesShortcut(key({ key: 'w', code: 'KeyZ' }), 'Ctrl+W')).toBe(true);
+  });
+
   it('requires a supported non-modifier key with Ctrl or Alt', () => {
     expect(shortcutFromEvent(key({ ctrlKey: false }))).toBeNull();
     expect(shortcutFromEvent(key({ metaKey: true }))).toBeNull();

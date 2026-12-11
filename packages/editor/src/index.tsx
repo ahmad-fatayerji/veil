@@ -36,6 +36,7 @@ import {
 } from '@veil/collaboration';
 
 export { DocumentTitle, useDocumentTitle, applyText, transformIndex } from './title';
+export { shortcutLetter, type ShortcutKeyEvent } from './shortcut-key';
 export {
   applyMarkdown,
   documentFingerprint,
