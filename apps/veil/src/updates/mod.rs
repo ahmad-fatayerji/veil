@@ -131,7 +131,7 @@ fn asset_url(url: &str) -> anyhow::Result<Url> {
 
 fn parse(bytes: &[u8], current: &Version) -> anyhow::Result<Option<UpdateInfo>> {
     let mut feed: Feed = serde_json::from_slice(bytes).context("Invalid update feed.")?;
-    let version = Version::parse(feed.version.trim_start_matches('v'))?;
+    let version = Version::parse(feed.version.strip_prefix('v').unwrap_or(&feed.version))?;
     if let Some(date) = feed.pub_date.as_ref() {
         time::OffsetDateTime::parse(date, &time::format_description::well_known::Rfc3339)?;
     }
@@ -270,6 +270,15 @@ mod tests {
         let mut feed: serde_json::Value = serde_json::from_slice(FEED).unwrap();
         feed["version"] = "1.0.2".into();
         assert!(parse(&serde_json::to_vec(&feed).unwrap(), &Version::new(1, 0, 0)).is_err());
+    }
+    #[test]
+    fn rejects_insecure_or_incomplete_feed() {
+        let mut feed: serde_json::Value = serde_json::from_slice(FEED).unwrap();
+        let current = Version::new(1, 0, 0);
+        feed["platforms"]["windows-x86_64"]["url"] = "http://example.test/installer.exe".into();
+        assert!(parse(&serde_json::to_vec(&feed).unwrap(), &current).is_err());
+        feed["platforms"] = serde_json::json!({});
+        assert!(parse(&serde_json::to_vec(&feed).unwrap(), &current).is_err());
     }
     #[test]
     fn channels_persist() {

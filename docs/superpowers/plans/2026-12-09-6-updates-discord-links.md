@@ -46,19 +46,19 @@ pub fn run_installer(path: &Path) -> Result<(), UpdateError>;
 
 Move `updates/download.rs`, `receipt.rs` and their tests (they don't depend on Tauri beyond types; drop `tauri.conf.json` reads in favour of the embedded constants).
 
-- [ ] Step 1: moved tests + `feed_parsing_matches_tauri_format` (fixture copied from a real `latest.json` of release 1.0.1), `lower_version_is_not_an_update`, `bad_signature_rejected`, `unsigned_version_rejected`. Steps 2–4: FAIL → implement → PASS (`cargo test -p veil updates`). Step 5: Commit `feat(app): native update feed and verification`.
+- [x] Step 1: moved tests + `feed_parsing_matches_tauri_format` (fixture copied from a real `latest.json` of release 1.0.1), `lower_version_is_not_an_update`, `bad_signature_rejected`, `unsigned_version_rejected`. Steps 2–4: FAIL → implement → PASS (`cargo test -p veil updates`). Step 5: Commit `feat(app): native update feed and verification`.
 
 ### Task 2: Update service and UI
 
 `UpdateService` entity: periodic checks, channel setting (persisted as 1.x did), state machine (Idle/Checking/Available/Downloading/ReadyToInstall/Failed), `UpdateGate` reading workspace session state, Settings → Updates section and badge (port `Updates.tsx`, `update-progress.ts` strings), Cancel and Dismiss.
 
-- [ ] Step 1: Tests: `install_blocked_during_session` (Review Focus 1), `badge_persists_until_installed_or_dismissed`, `checks_every_six_hours` (fake clock). Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): updates settings and gate`.
+- [x] Step 1: Tests: `install_blocked_during_session` (Review Focus 1), `badge_persists_until_installed_or_dismissed`, `checks_every_six_hours` (fake clock). Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): updates settings and gate`.
 
 ### Task 3: Discord activity
 
 Move `discord/mod.rs` + `transport.rs` (+ tests) into `apps/veil/src/discord/`; drive it from workspace state (selected tab, sharing/joined, participant count per 1.x rules in `discord.ts`); Settings rows from `SettingsDialog.tsx`.
 
-- [ ] Step 1: moved tests + `discord_absent_is_silent`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): Discord activity`.
+- [x] Step 1: moved tests + `discord_absent_is_silent`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(app): Discord activity`.
 
 ### Task 4: Single instance, deep links, open-with
 
@@ -71,9 +71,9 @@ pub fn acquire(args: &[String]) -> Instance; // mutex name "Local\\dev.veil.desk
 
 `main.rs`: on `Forwarded` exit 0 immediately; on `Primary`, handle initial args and every received batch: links → Join tab, `.md` paths (resolved against the sender's cwd, which is sent along) → open/select tab; show + focus unless `--autostart`.
 
-- [ ] Step 1: Tests: `second_instance_forwards_args` (spawn the test binary twice), `rapid_links_all_delivered`, `autostart_does_not_focus`, `test_settings_dir_allows_multiple_instances`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(platform): single instance and link handling`.
+- [x] Step 1: Tests: `second_instance_forwards_args` (spawn the test binary twice), `rapid_links_all_delivered`, `autostart_does_not_focus`, `test_settings_dir_allows_multiple_instances`. Steps 2–4: FAIL → implement → PASS. Step 5: Commit `feat(platform): single instance and link handling`.
 
 ### Task 5: PR
 
-- [ ] `cargo fmt --check`, `cargo clippy -p veil -p veil-platform -- -D warnings`, `cargo test -p veil -p veil-platform` → pass.
+- [x] `cargo fmt --check`, `cargo clippy -p veil -p veil-platform -- -D warnings`, `cargo test -p veil -p veil-platform` → pass.
 - [ ] PR `feat(app): updates, Discord and link handling for the GPUI client` into `develop`. "No server contract change." Note the end-to-end update from 1.x is verified in plan 7, not here.

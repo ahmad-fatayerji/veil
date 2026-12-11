@@ -168,8 +168,7 @@ pub(super) fn signed_version(signature: &Signature) -> Option<semver::Version> {
         .trusted_comment()
         .split('\t')
         .find_map(|v| v.strip_prefix("version:"))?;
-    let signed = semver::Version::parse(signed.trim_start_matches('v')).ok()?;
-    Some(signed)
+    semver::Version::parse(signed.strip_prefix('v').unwrap_or(signed)).ok()
 }
 
 // Same minisign verification and signed-version policy as the pinned Tauri updater.

@@ -1,6 +1,5 @@
 //! The Settings dialog (`dialogs/SettingsDialog.tsx`, `SettingRow.tsx`,
-//! `HostingChoice.tsx`, `KeybindSettings.tsx`). Overlay and About & updates
-//! arrive with later plans.
+//! `HostingChoice.tsx`, `KeybindSettings.tsx` and `Updates.tsx`).
 
 mod keybinds;
 mod updates;

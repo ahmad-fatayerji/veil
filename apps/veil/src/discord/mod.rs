@@ -267,11 +267,21 @@ fn run_with(shared: Shared, mut connect: impl FnMut(&mut transport::Client) -> R
                         connect(&mut client)?;
                         connected = true;
                     }
-                    client.publish(&desired)
+                    // Preferences may have changed during the handshake. Do not
+                    // publish an obsolete title after the user hid it.
+                    let latest = lock.lock().unwrap();
+                    if latest.stop
+                        || !latest.snapshot.preferences.enabled
+                        || display(latest.snapshot.preferences, &latest.activity) != desired
+                    {
+                        return Ok(false);
+                    }
+                    client.publish(&desired).map(|_| true)
                 })();
                 model = lock.lock().unwrap();
                 match result {
-                    Ok(()) => {
+                    Ok(false) => continue,
+                    Ok(true) => {
                         published = Some(desired);
                         last_sent = Instant::now();
 

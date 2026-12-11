@@ -358,6 +358,46 @@ mod tests {
         assert!(!s.attention());
     }
     #[gpui::test]
+    fn opening_settings_keeps_the_badge_until_dismissed(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = AppDirs {
+            config: dir.path().to_owned(),
+            data: dir.path().to_owned(),
+        };
+        let updates = cx.update(|cx| {
+            crate::app::init(Default::default(), dirs, cx);
+            let entity = cx.new(|_| {
+                let mut s = UpdateService::new(dir.path().into());
+                s.candidate =
+                    parse(include_bytes!("latest-1.0.1.json"), &Version::new(1, 0, 0)).unwrap();
+                s.stage = Stage::Available;
+                s
+            });
+            cx.set_global(Updates(entity.clone()));
+            entity
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Workspace::new(window, cx));
+            cx.set_global(MainWindow {
+                window: window.window_handle(),
+                workspace: view.downgrade(),
+            });
+            view.update(cx, |w, cx| {
+                w.new_document(window, cx);
+                w.open_settings(crate::settings::Section::Updates, window, cx);
+            });
+            gpui_component::Root::new(view, window, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(UpdateService::blocked(cx), Some(BLOCKED));
+            assert!(super::super::attention(cx));
+            updates.update(cx, UpdateService::dismiss);
+            assert!(!super::super::attention(cx));
+        });
+    }
+
+    #[gpui::test]
     fn checks_every_six_hours(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let service = cx.new(|cx| {
