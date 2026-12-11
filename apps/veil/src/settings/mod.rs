@@ -37,9 +37,10 @@ const WINDOWS_COLORS: [&str; 48] = [
     "#7a7574", "#5d5a58", "#68768a", "#515c6b", "#567c73", "#486860", "#498205", "#107c10",
     "#767676", "#4c4a48", "#69797e", "#4a5459", "#647c64", "#525e54", "#847545", "#7e735f",
 ];
-const PUBLIC_LIMITS: [&str; 4] = [
+const PUBLIC_LIMITS: [&str; 5] = [
     "Up to 5 guests per document",
-    "Up to 3 active sessions and 6 creation attempts per minute per IP address",
+    "Up to 3 active sessions per IP address",
+    "Up to 6 session creation attempts per minute per IP address",
     "Limited relay for strict networks",
     "No uptime guarantee",
 ];
@@ -1053,7 +1054,7 @@ impl SettingsView {
                         .gap(px(8.))
                         .text_size(px(13.))
                         .child("•")
-                        .child(*limit)
+                        .child(div().flex_1().min_w_0().child(*limit))
                 }))
                 .child(
                     div()
