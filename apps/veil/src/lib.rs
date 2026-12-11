@@ -3,6 +3,7 @@
 pub mod app;
 pub mod assets;
 pub mod dialogs;
+pub mod discord;
 pub mod document;
 pub mod files;
 pub mod hosting;

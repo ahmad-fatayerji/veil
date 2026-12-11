@@ -143,6 +143,7 @@ pub fn open_main_window(
         let overlay = crate::overlay::Overlay::new(&view, cx);
         crate::overlay::Overlay::open_window(&overlay, !background, cx).detach();
         crate::updates::UpdateService::start(cx);
+        crate::discord::Discord::start(&view, cx);
         crate::shortcuts::init(cx);
         crate::lifecycle::init_tray(background, cx);
         cx.defer(crate::lifecycle::apply_icon_theme);

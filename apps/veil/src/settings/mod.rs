@@ -767,6 +767,62 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn discord(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use crate::discord::{Discord, Preferences};
+        let snapshot = cx.try_global::<Discord>()?.snapshot();
+        let prefs = snapshot.preferences;
+        let toggle =
+            |id: &'static str, checked: bool, disabled: bool, set: fn(&mut Preferences, bool)| {
+                Switch::new(id)
+                    .checked(checked)
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |_, value: &bool, _, cx| {
+                        cx.global::<Discord>().configure(|prefs| set(prefs, *value));
+                        cx.notify();
+                    }))
+            };
+        Some(
+            group("Discord", theme)
+                .child(
+                    card(theme)
+                        .child(row(
+                            "Discord Rich Presence",
+                            Some("Share your editing activity on Discord."),
+                            toggle("discord-enabled", prefs.enabled, false, |p, value| {
+                                p.enabled = value
+                            }),
+                            true,
+                            theme,
+                        ))
+                        .child(row(
+                            "Show document title",
+                            Some("Include the current document title in your activity."),
+                            toggle(
+                                "discord-title",
+                                prefs.show_document_title,
+                                !prefs.enabled,
+                                |p, value| p.show_document_title = value,
+                            ),
+                            false,
+                            theme,
+                        ))
+                        .child(row(
+                            "Show participant count",
+                            Some("Show how many others are editing with you."),
+                            toggle(
+                                "discord-count",
+                                prefs.show_participant_count,
+                                !prefs.enabled,
+                                |p, value| p.show_participant_count = value,
+                            ),
+                            false,
+                            theme,
+                        )),
+                )
+                .children(snapshot.warning.map(|message| muted(message, theme))),
+        )
+    }
+
     fn general(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use veil_platform::CloseBehavior::{Quit, Tray};
         let tray = crate::lifecycle::tray_available(cx);
@@ -809,6 +865,7 @@ impl SettingsView {
                         .children(self.accent_rows(theme, window, cx)),
                 ),
             )
+            .children(self.discord(theme,cx))
             .child(group("Documents", theme).child(card(theme).child(row(
                 "Reopen tabs and unsaved drafts",
                 Some(
