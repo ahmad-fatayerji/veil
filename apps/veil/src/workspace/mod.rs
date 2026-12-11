@@ -1597,6 +1597,7 @@ impl Render for Workspace {
                 connection,
                 note,
                 self.render_overlay_status(&theme, cx),
+                crate::updates::attention(cx),
                 &theme,
                 cx.listener(|w, _, window, cx| {
                     w.open_settings(crate::settings::Section::General, window, cx);

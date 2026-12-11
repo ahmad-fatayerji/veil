@@ -2,6 +2,12 @@
 mod download;
 mod key;
 pub mod receipt;
+mod service;
+pub use service::{Stage, UpdateService};
+
+pub fn attention(cx: &gpui::App) -> bool {
+    UpdateService::global(cx).is_some_and(|s| s.read(cx).attention())
+}
 
 use anyhow::{ensure, Context};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -16,7 +22,7 @@ use std::{
 use tokio::sync::watch;
 pub type UpdateError = anyhow::Error;
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Debug)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Channel {
     #[default]

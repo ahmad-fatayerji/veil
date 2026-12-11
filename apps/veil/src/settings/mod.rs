@@ -3,6 +3,7 @@
 //! arrive with later plans.
 
 mod keybinds;
+mod updates;
 
 use gpui::{
     div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context, Entity, FontWeight,
@@ -52,13 +53,15 @@ pub enum Section {
     Sharing,
     Overlay,
     Keybinds,
+    Updates,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, IconName); 4] = [
+    const ALL: [(Section, &'static str, IconName); 5] = [
         (Section::General, "General", IconName::Monitor),
         (Section::Sharing, "Sharing", IconName::Share2),
         (Section::Overlay, "Overlay", IconName::PictureInPicture2),
+        (Section::Updates, "App updates", IconName::RefreshCw),
         (Section::Keybinds, "Keybinds", IconName::Keyboard),
     ];
 }
@@ -1138,6 +1141,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let content = match self.section {
+            Section::Updates => self.updates(&theme, cx),
             Section::General => self.general(&theme, window, cx),
             Section::Sharing => self.sharing(&theme, cx),
             Section::Overlay => crate::overlay::controls::render(self, &theme, window, cx),
@@ -1223,6 +1227,15 @@ impl Render for SettingsView {
                                     })
                                     .child(icon(glyph, 16., theme.fg_muted))
                                     .child(label)
+                                    .when(
+                                        section == Section::Updates
+                                            && crate::updates::attention(cx),
+                                        |d| {
+                                            d.child(
+                                                div().size(px(7.)).rounded_full().bg(theme.accent),
+                                            )
+                                        },
+                                    )
                                     .on_click(
                                         cx.listener(move |s, _, _, cx| s.set_section(section, cx)),
                                     )

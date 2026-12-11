@@ -41,6 +41,7 @@ pub fn render(
     connection: Option<ConnectionNote>,
     note: impl Into<SharedString>,
     overlay: Option<gpui::AnyElement>,
+    attention: bool,
     theme: &Theme,
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -118,7 +119,19 @@ pub fn render(
                         .tooltip(|window, cx| {
                             gpui_component::tooltip::Tooltip::new("Settings").build(window, cx)
                         })
+                        .relative()
                         .child(icon(IconName::Settings, 18., theme.fg_muted))
+                        .when(attention, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right(px(2.))
+                                    .top(px(2.))
+                                    .rounded_full()
+                                    .size(px(8.))
+                                    .bg(theme.accent),
+                            )
+                        })
                         .on_click(on_settings),
                 ),
         )
