@@ -7,11 +7,17 @@ fn main() {
         .with_assets(veil_app::assets::AppAssets)
         .run(move |cx| {
             veil_app::app::init(prefs, dirs, cx);
-            let paths = std::env::args_os()
-                .skip(1)
+            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            let background = veil_platform::startup::is_background_launch(&args);
+            let paths = args
+                .into_iter()
+                .filter(|arg| {
+                    arg != veil_platform::startup::FLAG
+                        && !arg.to_string_lossy().starts_with("veil://")
+                })
                 .map(std::path::PathBuf::from)
                 .collect();
-            let opening = veil_app::app::open_main_window(paths, false, cx);
+            let opening = veil_app::app::open_main_window(paths, background, cx);
             cx.spawn(async move |cx| {
                 if opening.await.is_err() {
                     cx.update(|cx| cx.quit());

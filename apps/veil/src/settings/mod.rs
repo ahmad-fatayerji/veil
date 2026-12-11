@@ -90,6 +90,8 @@ pub struct SettingsView {
     name: Entity<InputState>,
     custom_accent: Entity<InputState>,
     accent_error: Option<&'static str>,
+    startup: Result<bool, veil_platform::PlatformError>,
+    startup_error: Option<String>,
     colors_open: bool,
     pub hosting: HostingState,
     keys: keybinds::KeybindState,
@@ -188,6 +190,8 @@ impl SettingsView {
             name,
             custom_accent,
             accent_error: None,
+            startup: veil_platform::startup::status(),
+            startup_error: None,
             colors_open: false,
             keys,
             overlay,
@@ -223,6 +227,10 @@ impl SettingsView {
     }
 
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if section == Section::General {
+            self.startup = veil_platform::startup::status();
+            self.startup_error = None;
+        }
         self.section = section;
         self.keys.recording = None;
         cx.notify();
@@ -533,13 +541,23 @@ impl SettingsView {
             (ThemeChoice::Light, "Light", "theme-light"),
             (ThemeChoice::Dark, "Dark", "theme-dark"),
         ];
+        Self::choices(theme, current, &options, Self::set_theme, cx)
+    }
+
+    fn choices<T: Copy + Eq + 'static>(
+        theme: &Theme,
+        current: T,
+        options: &[(T, &'static str, &'static str)],
+        select: fn(&mut Self, T, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .flex()
             .p(px(2.))
             .gap(px(2.))
             .rounded(px(6.))
             .bg(theme.surface_sunken)
-            .children(options.into_iter().map(|(choice, label, selector)| {
+            .children(options.iter().copied().map(|(choice, label, selector)| {
                 let selected = choice == current;
                 div()
                     .id(selector)
@@ -560,7 +578,7 @@ impl SettingsView {
                             .hover(|s| s.text_color(theme.fg))
                     })
                     .child(label)
-                    .on_click(cx.listener(move |s, _, _, cx| s.set_theme(choice, cx)))
+                    .on_click(cx.listener(move |s, _, _, cx| select(s, choice, cx)))
             }))
             .into_any_element()
     }
@@ -726,7 +744,38 @@ impl SettingsView {
         rows
     }
 
+    fn set_close_behavior(&mut self, choice: veil_platform::CloseBehavior, cx: &mut Context<Self>) {
+        if let Some(overlay) = crate::overlay::Overlay::global(cx) {
+            let result = overlay.update(cx, |o, cx| {
+                o.update(|settings| settings.close_behavior = choice, cx)
+            });
+            if let Err(error) = result {
+                self.notify_workspace(cx, |w, cx| w.fail(error, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    fn set_startup(&mut self, checked: bool, cx: &mut Context<Self>) {
+        self.startup_error = veil_platform::startup::configure(checked)
+            .err()
+            .map(|e| format!("Could not change Windows startup registration: {e}"));
+        self.startup = veil_platform::startup::status();
+        cx.notify();
+    }
+
     fn general(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use veil_platform::CloseBehavior::{Quit, Tray};
+        let tray = crate::lifecycle::tray_available(cx);
+        let close = crate::overlay::Overlay::global(cx)
+            .map(|overlay| overlay.read(cx).settings().close_behavior)
+            .unwrap_or_default();
+        let startup_error = self
+            .startup
+            .as_ref()
+            .err()
+            .map(|e| format!("Could not read Windows startup registration: {e}"))
+            .or_else(|| self.startup_error.clone());
         let recovery = self
             .workspace
             .upgrade()
@@ -780,32 +829,30 @@ impl SettingsView {
                             .child(row(
                                 "Start Veil with Windows",
                                 Some("Launch quietly in the system tray when you sign in."),
-                                Switch::new("windows-startup").checked(false).disabled(true),
+                                Switch::new("windows-startup")
+                                    .checked(matches!(self.startup, Ok(true)))
+                                    .disabled(!cfg!(windows) || self.startup.is_err() || (!tray && !matches!(self.startup, Ok(true))))
+                                    .on_click(cx.listener(|s, checked: &bool, _, cx| {
+                                        s.set_startup(*checked, cx);
+                                    })),
                                 true,
                                 theme,
                             ))
                             .child(row(
                                 "When closing the main window",
-                                Some("Closing the main window quits Veil."),
-                                div()
-                                    .h(px(28.))
-                                    .px(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .text_size(px(13.))
-                                    .text_color(theme.fg_muted)
-                                    .child("Quit app"),
+                                Some("Minimize to tray keeps your document, connections and overlay running."),
+                                if tray {
+                                    Self::choices(theme, close, &[(Tray, "Minimize to tray", "close-tray"), (Quit, "Quit app", "close-quit")],
+                                        Self::set_close_behavior, cx)
+                                } else {
+                                    muted("Quit app", theme).into_any_element()
+                                },
                                 false,
                                 theme,
                             )),
                     )
-                    .child(muted(
-                        "Starting with Windows and minimizing to the tray arrive with the system tray.",
-                        theme,
-                    )),
+                    .children(startup_error.map(|error| muted(error, theme)))
+                    .when(!tray, |d| d.child(muted("The system tray is unavailable. Closing the window will ask you to save changes and quit.", theme))),
             )
             .into_any_element()
     }
