@@ -38,7 +38,7 @@ fn open(cx: &mut TestAppContext) -> (Harness, VisualTestContext) {
     let overlay_window = cx.add_window(|window, cx| {
         let v = cx.new(|cx| OverlayView::new(ov, ws, window, cx));
         view = Some(v.clone());
-        gpui_component::Root::new(v, window, cx)
+        OverlayView::root(v, window, cx)
     });
     let main = VisualTestContext::from_window(main.into(), cx);
     main.run_until_parked();
@@ -110,6 +110,46 @@ fn closing_selected_tab_rebinds_overlay(cx: &mut TestAppContext) {
         assert!(view.editor().is_none(), "no dangling document");
         assert_ne!(view.tab(), Some(last));
     });
+}
+
+#[gpui::test]
+fn window_opacity_controls_the_painted_backdrop(cx: &mut TestAppContext) {
+    let (h, mut main) = open(cx);
+    new_document(&h, &mut main);
+    let mut overlay = VisualTestContext::from_window(h.overlay_window, &main);
+    for opacity in [0.0, 0.4, 1.0] {
+        h.overlay
+            .update(&mut main, |o, cx| {
+                o.update(
+                    |s| {
+                        s.opacity = opacity;
+                        s.text_opacity = 0.75;
+                    },
+                    cx,
+                )
+            })
+            .unwrap();
+        overlay.run_until_parked();
+        let center = overlay.debug_bounds("overlay-surface").unwrap().center();
+        let alpha = overlay.update(|window, _| {
+            // Composite the fills at an empty point in the document. An
+            // opaque root would make this 1 even with the slider at zero.
+            let point = center.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .iter()
+                .filter(|q| q.bounds.contains(&point) && q.content_mask.bounds.contains(&point))
+                .filter_map(|q| q.background.as_solid())
+                .fold(0.0_f32, |alpha, color| color.a + alpha * (1. - color.a))
+        });
+        assert!(
+            (alpha - opacity as f32).abs() < 0.001,
+            "opacity {opacity}, painted {alpha}"
+        );
+        h.view.read_with(&overlay, |view, cx| {
+            assert_eq!(view.editor().unwrap().read(cx).style().text_opacity, 0.75);
+        });
+    }
 }
 
 #[gpui::test]

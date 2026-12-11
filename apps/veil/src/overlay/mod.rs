@@ -440,7 +440,7 @@ impl Overlay {
                     false
                 });
                 let view = cx.new(|cx| OverlayView::new(overlay, workspace, window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
+                cx.new(|cx| OverlayView::root(view, window, cx))
             })
         };
         cx.spawn(async move |cx| {
@@ -604,6 +604,12 @@ pub struct OverlayView {
 }
 
 impl OverlayView {
+    /// The component root normally paints an opaque theme background. Only
+    /// the overlay surface should paint a backdrop in this transparent window.
+    pub fn root(view: Entity<Self>, window: &mut Window, cx: &mut Context<Root>) -> Root {
+        Root::new(view, window, cx).bg(gpui::transparent_black())
+    }
+
     pub fn new(
         overlay: Entity<Overlay>,
         workspace: Entity<Workspace>,
