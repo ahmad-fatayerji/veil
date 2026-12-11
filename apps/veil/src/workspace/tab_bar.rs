@@ -9,9 +9,8 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
-use veil_net::SessionStatus;
 
-use super::{Tab, TabKind, Workspace};
+use super::{Connection, Tab, TabKind, Workspace};
 use crate::{
     keybinds::Keybinds,
     theme::Theme,
@@ -19,30 +18,35 @@ use crate::{
 };
 
 /// `connectionStates`: the label and tone of a tab's connection.
-pub(crate) fn connection(tab: &Tab) -> Option<(&'static str, Tone)> {
-    match (&tab.session, &tab.status) {
-        (None, _) => None,
-        (Some(_), Some(SessionStatus::Connected)) => Some(("Connected", Tone::Success)),
-        (Some(_), Some(SessionStatus::Connecting) | None) => Some(("Connecting…", Tone::Warning)),
-        (Some(_), Some(SessionStatus::Disconnected | SessionStatus::Ended { .. })) => {
-            Some(("Disconnected", Tone::Danger))
-        }
-    }
+pub(crate) fn connection(workspace: &Workspace, tab: &Tab) -> Option<(&'static str, Tone)> {
+    Some(match workspace.connection(tab.id) {
+        Connection::Local => return None,
+        Connection::Sharing => ("Sharing", Tone::Neutral),
+        Connection::Connected => ("Connected", Tone::Success),
+        Connection::Connecting => ("Connecting…", Tone::Warning),
+        Connection::Disconnected => ("Disconnected", Tone::Danger),
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
+    Neutral,
     Success,
     Warning,
     Danger,
 }
 
-fn tab_icon(tab: &Tab, theme: &Theme) -> Option<gpui::AnyElement> {
+fn tab_icon(workspace: &Workspace, tab: &Tab, theme: &Theme) -> Option<gpui::AnyElement> {
     if tab.kind != TabKind::Document {
         return Some(icon(IconName::House, 14., theme.fg_muted).into_any_element());
     }
-    let (_, tone) = connection(tab)?;
+    let (_, tone) = connection(workspace, tab)?;
+    if tone == Tone::Neutral {
+        // `TabIcon`: a link while sharing.
+        return Some(icon(IconName::Link2, 14., theme.fg_muted).into_any_element());
+    }
     let color = match tone {
+        Tone::Neutral => theme.fg_muted,
         Tone::Success => theme.success,
         Tone::Warning => theme.warning,
         Tone::Danger => theme.danger,
@@ -73,7 +77,7 @@ pub(super) fn render(
         if let Some(path) = &tab.file {
             details.push(path.display().to_string().into());
         }
-        if let Some((status, _)) = connection(tab) {
+        if let Some((status, _)) = connection(workspace, tab) {
             details.push(status.into());
         }
         if dirty {
@@ -153,7 +157,7 @@ pub(super) fn render(
                     .pr(px(4.))
                     .text_size(px(12.))
                     .when(active, |d| d.font_weight(gpui::FontWeight::MEDIUM))
-                    .children(tab_icon(tab, theme))
+                    .children(tab_icon(workspace, tab, theme))
                     .child(div().flex_1().min_w_0().truncate().child(label)),
             )
             .children(close_slot)

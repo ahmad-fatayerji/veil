@@ -182,7 +182,12 @@ impl Workspace {
             _watch: Vec::new(),
         };
         let name = workspace.share.name.clone();
-        let watch_name = workspace.watch_name_input(&name, window, cx);
+        let watch_name = workspace.watch_name_input(
+            &name,
+            |w, window, cx| w.submit_share_name(window, cx),
+            window,
+            cx,
+        );
         let watch_prefs = cx.observe_global::<crate::app::Prefs>(|w, cx| {
             let name = sharing::display_name(cx);
             if name != w.shared_name {
@@ -206,12 +211,27 @@ impl Workspace {
         let editor = cx.new(|cx| Editor::new(doc.clone(), style, window, cx));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
         let start = screens::start::StartState::new(kind == TabKind::Join, window, cx);
-        let watch_join_name = self.watch_name_input(&start.name, window, cx);
+        let watch_join_name = self.watch_name_input(
+            &start.name,
+            move |w, window, cx| w.submit_join(id, window, cx),
+            window,
+            cx,
+        );
+        let submit_invitation = cx.subscribe_in(
+            &start.invitation,
+            window,
+            move |w, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    w.submit_join(id, window, cx);
+                }
+            },
+        );
         let subscriptions = vec![
             cx.subscribe(&editor, move |w, _, event: &EditorEvent, cx| {
                 w.on_editor_event(id, event, cx)
             }),
             watch_join_name,
+            submit_invitation,
             // Join session enables once there is a link.
             cx.observe(&start.invitation, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -1441,7 +1461,9 @@ impl Render for Workspace {
             .unwrap_or_default();
         let body = match self.selected() {
             Some(tab) if tab.kind == TabKind::Document => {
-                let document = screens::document::render(tab, &theme, window, cx);
+                let requests = crate::sharing::people::requests(tab, self.share.busy, &theme, cx)
+                    .map(IntoElement::into_any_element);
+                let document = screens::document::render(tab, requests, &theme, window, cx);
                 let people = (self.share.people_open && tab.session.is_some())
                     .then(|| crate::sharing::people::panel(tab, self, &theme, cx));
                 div()
@@ -1454,12 +1476,6 @@ impl Render for Workspace {
                             .flex()
                             .flex_col()
                             .children(self.render_banners(tab, &theme, cx))
-                            .children(crate::sharing::people::requests(
-                                tab,
-                                self.share.busy,
-                                &theme,
-                                cx,
-                            ))
                             .child(div().flex_1().min_h_0().child(document)),
                     )
                     .children(people)

@@ -68,7 +68,12 @@ impl veil_app::sharing::SharingBackend for PreviewSharing {
         for event in [
             SessionEvent::Link(Some("veil://join/4kq9-tz2m-hx7c".into())),
             SessionEvent::Participants(vec![
-                person(doc.peer_id(), &cfg.display_name, &cfg.color, Activity::Document),
+                person(
+                    doc.peer_id(),
+                    &cfg.display_name,
+                    &cfg.color,
+                    Activity::Document,
+                ),
                 person(1, "Sam", "#287d69", Activity::Typing),
                 person(2, "Priya", "#b54e78", Activity::Away),
             ]),
@@ -111,7 +116,11 @@ impl HostingBackend for PreviewSaved {
     fn test(&self, s: String, c: Option<String>) -> BoxFuture<'static, Result<(), String>> {
         PreviewHosting.test(s, c)
     }
-    fn configure(&self, s: String, c: Option<String>) -> BoxFuture<'static, Result<String, String>> {
+    fn configure(
+        &self,
+        s: String,
+        c: Option<String>,
+    ) -> BoxFuture<'static, Result<String, String>> {
         PreviewHosting.configure(s, c)
     }
     fn forget(&self, s: String) -> BoxFuture<'static, Result<(), String>> {
@@ -132,7 +141,9 @@ fn main() {
             cx.set_global(Hosting(std::sync::Arc::new(PreviewHosting)));
             if state == "share" || state == "people" {
                 cx.set_global(Hosting(std::sync::Arc::new(PreviewSaved)));
-                cx.set_global(veil_app::sharing::Sharing(std::sync::Arc::new(PreviewSharing)));
+                cx.set_global(veil_app::sharing::Sharing(std::sync::Arc::new(
+                    PreviewSharing,
+                )));
             }
             let bounds = Bounds::centered(None, size(px(1180.), px(860.)), cx);
             let options = WindowOptions {

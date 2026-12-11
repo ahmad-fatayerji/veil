@@ -370,7 +370,71 @@ fn share_then_join_in_two_workspaces(a: &mut TestAppContext, b: &mut TestAppCont
             })
         },
     );
+    // Presence: the guest's selection shows in the host's editor.
+    let guest_peer = guest_ws.read_with(b, |w, _| w.selected().unwrap().doc.peer_id());
+    guest_ws.update(b, |w, cx| {
+        let editor = w.selected().unwrap().editor.clone();
+        editor.update(cx, |e, cx| {
+            e.select(veil_editor::Selection { anchor: 0, head: 5 }, cx)
+        });
+    });
+    wait_until(
+        "the guest's cursor at the host",
+        &mut [&mut *a, &mut *b],
+        |cxs| {
+            host_ws.read_with(cxs[0], |w, cx| {
+                w.tabs().iter().find(|t| t.id == host_tab).is_some_and(|t| {
+                    t.editor
+                        .read(cx)
+                        .resolved_remote_cursors()
+                        .iter()
+                        .any(|(peer, range)| *peer == guest_peer && *range == (0..5))
+                })
+            })
+        },
+    );
     drop(server);
+}
+
+/// Typing with the Share dialog open goes to its name field, not the document.
+#[gpui::test]
+fn share_dialog_takes_the_keyboard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let hosting = Arc::new(FakeHosting::default());
+    *hosting.server.lock().unwrap() = "https://veil.example".into();
+    let sharing = Arc::new(RecordingSharing::default());
+    let (workspace, cx) = open(&dir, "", hosting, sharing.clone(), cx);
+    let id = workspace.update_in(cx, |w, window, cx| {
+        let id = w.new_document(window, cx);
+        w.selected()
+            .unwrap()
+            .doc
+            .insert(0, "body", Default::default())
+            .unwrap();
+        w.request_share(id, window, cx);
+        id
+    });
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, |w, _| w.share_dialog()), Some(id));
+    cx.simulate_input("Alex");
+    cx.run_until_parked();
+    workspace.read_with(cx, |w, cx| {
+        let doc = &w.selected().unwrap().doc;
+        assert_eq!(doc.text().trim_end(), "body");
+        assert_eq!(
+            doc.title(),
+            "",
+            "the title field behind the dialog stays empty"
+        );
+        assert_eq!(veil_app::workspace::display_name(cx), "Alex");
+    });
+    // Enter creates the invite link.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        *sharing.shared.lock().unwrap(),
+        ["https://veil.example".to_owned()]
+    );
 }
 
 /// Review Focus 3.

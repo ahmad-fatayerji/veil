@@ -80,22 +80,51 @@ pub enum Connection {
 
 impl Workspace {
     /// Subscriptions every name field needs: typing saves the display name.
+    /// Enter submits the form (`onSubmit`).
     pub(crate) fn watch_name_input(
         &mut self,
         input: &Entity<InputState>,
+        on_enter: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Subscription {
-        cx.subscribe_in(input, window, |this, input, event, window, cx| {
-            if let InputEvent::Change = event {
-                let value = input.read(cx).value();
-                let next: String = value.chars().take(NAME_MAX).collect();
-                if next != value.as_ref() {
-                    input.update(cx, |i, cx| i.set_value(next.clone(), window, cx));
+        cx.subscribe_in(
+            input,
+            window,
+            move |this, input, event, window, cx| match event {
+                InputEvent::Change => {
+                    let value = input.read(cx).value();
+                    let next: String = value.chars().take(NAME_MAX).collect();
+                    if next != value.as_ref() {
+                        input.update(cx, |i, cx| i.set_value(next.clone(), window, cx));
+                    }
+                    this.save_display_name(next, cx);
                 }
-                this.save_display_name(next, cx);
-            }
-        })
+                InputEvent::PressEnter { .. } => on_enter(this, window, cx),
+                _ => {}
+            },
+        )
+    }
+
+    /// Enter in the Share dialog's name field: Create invite link.
+    pub(crate) fn submit_share_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.share.dialog else { return };
+        let started = self.tab(id).is_some_and(|t| t.session.is_some());
+        if !started && !display_name(cx).trim().is_empty() {
+            self.start_share(id, window, cx);
+        }
+    }
+
+    /// Enter in the join form: Join session, once both fields are filled.
+    pub(crate) fn submit_join(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = self.tab(id).is_some_and(|t| {
+            !t.start.busy
+                && !t.start.name.read(cx).value().trim().is_empty()
+                && !t.start.invitation.read(cx).value().trim().is_empty()
+        });
+        if ready {
+            self.join(id, window, cx);
+        }
     }
 
     fn save_display_name(&mut self, name: String, cx: &mut Context<Self>) {
@@ -184,6 +213,14 @@ impl Workspace {
         self.refresh_hosting(cx);
         self.share.error = None;
         self.share.dialog = Some(id);
+        // Keys go to the dialog, never the document behind it.
+        if self.tab(id).is_some_and(|t| t.session.is_none()) {
+            self.share
+                .name
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -317,6 +354,7 @@ impl Workspace {
                             w.refresh_hosting(cx);
                             w.share.dialog = None;
                             w.share.capacity = Some((id, capacity));
+                            window.focus(&w.focus, cx);
                         }
                         None if w.share.dialog == Some(id) => w.share.error = Some(error.into()),
                         None => w.fail(error, cx),
@@ -329,6 +367,7 @@ impl Workspace {
     }
 
     /// The capacity dialog's buttons.
+    /// The capacity dialog's buttons (Cancel when neither).
     pub fn resolve_capacity(
         &mut self,
         retry: bool,
@@ -349,6 +388,8 @@ impl Workspace {
             }
         } else if retry {
             self.start_share(id, window, cx);
+        } else {
+            self.focus_selected(window, cx);
         }
         cx.notify();
     }
@@ -809,6 +850,7 @@ impl Workspace {
         });
         self.set_busy(id, true, cx);
         self.share.joining = Some((id, task, asker));
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 

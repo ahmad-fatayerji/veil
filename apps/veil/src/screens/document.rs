@@ -26,8 +26,11 @@ pub fn note(tab: &Tab) -> String {
     }
 }
 
+/// `aside` (join requests) sits between the toolbar and the title, as the
+/// editor's `aside` did in 1.x.
 pub fn render(
     tab: &Tab,
+    aside: Option<gpui::AnyElement>,
     theme: &Theme,
     window: &mut Window,
     cx: &mut Context<Workspace>,
@@ -40,6 +43,7 @@ pub fn render(
             .flex_col()
             .bg(theme.bg)
             .child(toolbar::render(&tab.editor, theme, window, cx))
+            .children(aside)
             .child(
                 div()
                     .flex_shrink_0()

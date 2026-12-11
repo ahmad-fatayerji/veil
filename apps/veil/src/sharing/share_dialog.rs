@@ -323,11 +323,7 @@ pub fn render(
     modal(
         "Share document",
         body,
-        |w, cx| {
-            w.share.dialog = None;
-            w.share.error = None;
-            cx.notify();
-        },
+        |w, window, cx| w.close_share_dialog(window, cx),
         theme,
         cx,
     )
@@ -357,7 +353,7 @@ pub fn joining(theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
     modal(
         "Joining session",
         body,
-        |w, cx| w.cancel_join(cx),
+        |w, _, cx| w.cancel_join(cx),
         theme,
         cx,
     )
@@ -411,10 +407,7 @@ pub fn capacity(
     modal(
         title,
         body,
-        |w, cx| {
-            w.share.capacity = None;
-            cx.notify();
-        },
+        |w, window, cx| w.resolve_capacity(false, false, window, cx),
         theme,
         cx,
     )

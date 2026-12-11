@@ -24,7 +24,7 @@ pub struct Prompt {
 pub fn modal(
     title: &str,
     body: AnyElement,
-    on_close: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
+    on_close: impl Fn(&mut Workspace, &mut gpui::Window, &mut Context<Workspace>) + 'static,
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
@@ -72,7 +72,9 @@ pub fn modal(
                                 .rounded(px(6.))
                                 .hover(|s| s.bg(theme.hover))
                                 .child(icon(IconName::X, 18., theme.fg_muted))
-                                .on_click(cx.listener(move |w, _, _, cx| on_close(w, cx))),
+                                .on_click(
+                                    cx.listener(move |w, _, window, cx| on_close(w, window, cx)),
+                                ),
                         ),
                 )
                 .child(
@@ -115,7 +117,7 @@ pub fn render(prompt: &Prompt, theme: &Theme, cx: &mut Context<Workspace>) -> im
     modal(
         &prompt.title,
         body,
-        |w, cx| w.resolve_prompt(Choice::Cancel, cx),
+        |w, _, cx| w.resolve_prompt(Choice::Cancel, cx),
         theme,
         cx,
     )
