@@ -78,7 +78,7 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
     gpui_component::init(cx);
     veil_editor::init(cx);
     cx.set_global(Prefs(prefs));
-    cx.set_global(Keybinds::default());
+    cx.set_global(Keybinds::load(&cx.global::<AppDirs>().config.clone()));
     cx.set_global(crate::hosting::Hosting(std::sync::Arc::new(
         crate::hosting::NetHosting::new(),
     )));

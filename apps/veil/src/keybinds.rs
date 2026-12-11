@@ -34,7 +34,42 @@ impl KeybindAction {
         Self::RecoverControls,
         Self::ToggleOverlay,
     ];
+
+    /// `keybindActions` labels.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NewDocument => "New document",
+            Self::JoinDocument => "Join with a link",
+            Self::CopyInvite => "Copy invite link",
+            Self::OpenDocument => "Open document",
+            Self::SaveDocument => "Save document",
+            Self::SaveDocumentAs => "Save document as",
+            Self::CloseDocument => "Close document",
+            Self::RecoverControls => "Restore controls",
+            Self::ToggleOverlay => "Show / hide overlay",
+        }
+    }
+
+    /// `keybindActions` descriptions.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::NewDocument => "Create a document in a new tab.",
+            Self::JoinDocument => "Open the join form in a new tab.",
+            Self::CopyInvite => "While hosting a shared document.",
+            Self::OpenDocument => "Open a Markdown file in a tab.",
+            Self::SaveDocument => "Save the selected document.",
+            Self::SaveDocumentAs => "Choose a file location.",
+            Self::CloseDocument => "Open the close or leave confirmation.",
+            Self::RecoverControls => "Global: turn off click-through and open Veil.",
+            Self::ToggleOverlay => "Global: works while another app is focused.",
+        }
+    }
 }
+
+/// `INVALID_KEYBIND` in 1.x.
+pub const INVALID: &str = "Use Ctrl or Alt with a letter, number, or F1-F12 key.";
+/// `KEYBIND_CONFLICT` in 1.x.
+pub const CONFLICT: &str = "Each action must have a different shortcut.";
 
 /// The `overlay.json` `keybinds` object.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +117,86 @@ impl Keybinds {
         }
     }
 
+    pub fn set(&mut self, action: KeybindAction, shortcut: String) {
+        let slot = match action {
+            KeybindAction::NewDocument => &mut self.new_document,
+            KeybindAction::JoinDocument => &mut self.join_document,
+            KeybindAction::CopyInvite => &mut self.copy_invite,
+            KeybindAction::OpenDocument => &mut self.open_document,
+            KeybindAction::SaveDocument => &mut self.save_document,
+            KeybindAction::SaveDocumentAs => &mut self.save_document_as,
+            KeybindAction::CloseDocument => &mut self.close_document,
+            KeybindAction::RecoverControls => &mut self.recover_controls,
+            KeybindAction::ToggleOverlay => &mut self.toggle_overlay,
+        };
+        *slot = shortcut;
+    }
+
+    /// The other action already using `shortcut` for `action`'s rebind.
+    pub fn conflict(&self, action: KeybindAction, shortcut: &str) -> Option<KeybindAction> {
+        KeybindAction::ALL
+            .into_iter()
+            .find(|other| *other != action && self.get(*other) == shortcut)
+    }
+
+    /// `Keybinds::validate` in 1.x: canonical `Ctrl+Alt+Shift+Key` order,
+    /// Ctrl or Alt, a letter, digit or F1–F12, and no duplicates.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let mut used = std::collections::HashSet::new();
+        for action in KeybindAction::ALL {
+            let binding = self.get(action);
+            let parts: Vec<_> = binding.split('+').collect();
+            let key = *parts.last().unwrap_or(&"");
+            let modifiers = &parts[..parts.len().saturating_sub(1)];
+            let canonical: Vec<_> = ["Ctrl", "Alt", "Shift"]
+                .into_iter()
+                .filter(|modifier| modifiers.contains(modifier))
+                .collect();
+            let valid_key = (key.len() == 1
+                && key
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+                || (1..=12).any(|n| key == format!("F{n}"));
+            if !valid_key
+                || modifiers != canonical.as_slice()
+                || !(modifiers.contains(&"Ctrl") || modifiers.contains(&"Alt"))
+            {
+                return Err(INVALID);
+            }
+            if !used.insert(binding) {
+                return Err(CONFLICT);
+            }
+        }
+        Ok(())
+    }
+
+    /// The `keybinds` in `overlay.json`, as 1.x reads them: missing fields
+    /// take defaults, older files get free shortcuts for actions added
+    /// later. Unusable bindings fall back to the defaults.
+    pub fn load(dir: &std::path::Path) -> Self {
+        let saved = crate::overlay_file::read(dir)
+            .ok()
+            .and_then(|mut map| map.remove("keybinds"));
+        let Some(saved) = saved else {
+            return Self::default();
+        };
+        let Ok(mut bindings) = serde_json::from_value::<Self>(saved.clone()) else {
+            return Self::default();
+        };
+        migrate_file_bindings(&mut bindings, &saved);
+        match bindings.validate() {
+            Ok(()) => bindings,
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Writes the `keybinds` key of `overlay.json`, keeping every other field.
+    pub fn save(&self, dir: &std::path::Path) -> Result<(), String> {
+        self.validate()?;
+        let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        crate::overlay_file::set(dir, "keybinds", value)
+    }
+
     /// The action bound to `keystroke`, if any.
     pub fn action_for(&self, keystroke: &Keystroke) -> Option<KeybindAction> {
         let shortcut = shortcut_from_keystroke(keystroke)?;
@@ -92,6 +207,49 @@ impl Keybinds {
 }
 
 impl gpui::Global for Keybinds {}
+
+/// `migrate_file_bindings` in 1.x: older preferences could already assign
+/// Ctrl+O/S/Shift+S to another action. Keep those choices, assigning a free
+/// shortcut only to newly introduced actions.
+fn migrate_file_bindings(bindings: &mut Keybinds, saved: &serde_json::Value) {
+    let mut used: std::collections::HashSet<String> = [
+        &bindings.new_document,
+        &bindings.join_document,
+        &bindings.copy_invite,
+        &bindings.close_document,
+        &bindings.recover_controls,
+        &bindings.toggle_overlay,
+    ]
+    .into_iter()
+    .cloned()
+    .collect();
+    for (name, value) in [
+        ("openDocument", &bindings.open_document),
+        ("saveDocument", &bindings.save_document),
+        ("saveDocumentAs", &bindings.save_document_as),
+    ] {
+        if saved.get(name).is_some() {
+            used.insert(value.clone());
+        }
+    }
+    for (name, value) in [
+        ("openDocument", &mut bindings.open_document),
+        ("saveDocument", &mut bindings.save_document),
+        ("saveDocumentAs", &mut bindings.save_document_as),
+    ] {
+        if saved.get(name).is_none() {
+            if used.contains(value) {
+                if let Some(free) = (1..=12)
+                    .map(|n| format!("Alt+Shift+F{n}"))
+                    .find(|candidate| !used.contains(candidate))
+                {
+                    *value = free;
+                }
+            }
+            used.insert(value.clone());
+        }
+    }
+}
 
 /// `shortcutFromEvent`: `Ctrl+Alt+Shift+K` for a keystroke with Ctrl or
 /// Alt, a letter (layout-aware), a number-row digit (physical) or F1–F12.
@@ -181,6 +339,37 @@ mod tests {
         );
         // AltGr text is not a shortcut (Polish Ctrl+Alt+C types "ć").
         assert_eq!(shortcut_from_keystroke(&key("ctrl-alt-c", Some("ć"))), None);
+    }
+
+    #[test]
+    fn older_files_keep_their_choices_and_new_actions_get_free_keys() {
+        // 1.x migration case: an older file gave Ctrl+S and Ctrl+O away.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("overlay.json"),
+            br#"{"version":1,"keybinds":{"newDocument":"Ctrl+S","joinDocument":"Ctrl+O"}}"#,
+        )
+        .unwrap();
+        let bindings = Keybinds::load(dir.path());
+        assert_eq!(bindings.new_document, "Ctrl+S");
+        assert_eq!(bindings.join_document, "Ctrl+O");
+        assert_ne!(bindings.save_document, "Ctrl+S");
+        assert_ne!(bindings.open_document, "Ctrl+O");
+        assert_eq!(bindings.validate(), Ok(()));
+    }
+
+    #[test]
+    fn validation_matches_1x() {
+        let mut bindings = Keybinds::default();
+        assert_eq!(bindings.validate(), Ok(()));
+        bindings.open_document = "Ctrl+N".into();
+        assert_eq!(bindings.validate(), Err(CONFLICT));
+        bindings.open_document = "Shift+O".into();
+        assert_eq!(bindings.validate(), Err(INVALID));
+        bindings.open_document = "Shift+Ctrl+O".into();
+        assert_eq!(bindings.validate(), Err(INVALID));
+        bindings.open_document = "Alt+Shift+F12".into();
+        assert_eq!(bindings.validate(), Ok(()));
     }
 
     #[test]

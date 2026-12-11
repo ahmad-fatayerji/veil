@@ -1,6 +1,8 @@
 //! The Settings dialog (`dialogs/SettingsDialog.tsx`, `SettingRow.tsx`,
-//! `HostingChoice.tsx`). Overlay, Keybinds and About & updates arrive with
-//! later plans.
+//! `HostingChoice.tsx`, `KeybindSettings.tsx`). Overlay and About & updates
+//! arrive with later plans.
+
+mod keybinds;
 
 use gpui::{
     div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context, Entity, FontWeight,
@@ -48,12 +50,14 @@ const BAD_ACCENT: &str = "Enter a color like #0f62d6.";
 pub enum Section {
     General,
     Sharing,
+    Keybinds,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, IconName); 2] = [
+    const ALL: [(Section, &'static str, IconName); 3] = [
         (Section::General, "General", IconName::Monitor),
         (Section::Sharing, "Sharing", IconName::Share2),
+        (Section::Keybinds, "Keybinds", IconName::Keyboard),
     ];
 }
 
@@ -86,6 +90,7 @@ pub struct SettingsView {
     accent_error: Option<&'static str>,
     colors_open: bool,
     pub hosting: HostingState,
+    keys: keybinds::KeybindState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,7 +128,14 @@ impl SettingsView {
                 .default_value(server_value)
         });
         let credential = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let keys = keybinds::KeybindState::new(cx);
+        // Recording stops when the rebind control loses focus (`onBlur`).
+        let blur = cx.on_blur(&keys.focus, window, |s, _, cx| {
+            s.keys.recording = None;
+            cx.notify();
+        });
         let subscriptions = vec![
+            blur,
             cx.subscribe_in(&name, window, |this, input, event, window, cx| {
                 if let InputEvent::Change = event {
                     let value = input.read(cx).value();
@@ -173,6 +185,7 @@ impl SettingsView {
             custom_accent,
             accent_error: None,
             colors_open: false,
+            keys,
             hosting: HostingState {
                 server,
                 credential,
@@ -198,6 +211,7 @@ impl SettingsView {
 
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
+        self.keys.recording = None;
         cx.notify();
     }
 
@@ -1066,6 +1080,7 @@ impl Render for SettingsView {
         let content = match self.section {
             Section::General => self.general(&theme, window, cx),
             Section::Sharing => self.sharing(&theme, cx),
+            Section::Keybinds => self.keybinds(&theme, cx),
         };
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
         div()

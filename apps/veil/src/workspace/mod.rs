@@ -1146,6 +1146,7 @@ impl Workspace {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.is_held
             || self.prompt.is_some()
+            || self.settings.is_some()
             || self.share.dialog.is_some()
             || self.share.capacity.is_some()
             || self.share.joining.is_some()

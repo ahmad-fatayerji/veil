@@ -171,6 +171,9 @@ fn main() {
                         "sharing" => {
                             w.open_settings(Section::Sharing, window, cx);
                         }
+                        "keybinds" => {
+                            w.open_settings(Section::Keybinds, window, cx);
+                        }
                         "share" | "people" => {
                             let id = w.selected().unwrap().id;
                             w.start_share(id, window, cx);
