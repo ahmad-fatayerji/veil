@@ -2,7 +2,10 @@
 //! (`DocumentWorkspace` in apps/desktop/src/workspace.tsx).
 
 mod document_menu;
+mod sharing;
 mod tab_bar;
+
+pub use sharing::{display_name, Connection};
 
 use std::{
     path::{Path, PathBuf},
@@ -12,9 +15,10 @@ use std::{
 
 use futures::{channel::oneshot, StreamExt};
 use gpui::{
-    div, px, App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    Styled, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder, px, App, AppContext, AsyncWindowContext, Context, Entity,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use veil_doc::{UpdateSubscription, VeilDoc};
@@ -68,7 +72,7 @@ pub struct Tab {
     /// Recovery found the file changed since its draft was saved.
     pub external_change: bool,
     pub(crate) recovery_id: String,
-    pub(crate) start: screens::start::StartState,
+    pub start: screens::start::StartState,
     _subscriptions: Vec<Subscription>,
     _doc_changes: UpdateSubscription,
     _watch: Task<()>,
@@ -110,6 +114,7 @@ pub enum Choice {
     Overwrite,
     SaveAs,
     Close,
+    JoinAnyway,
 }
 
 pub enum WorkspaceEvent {
@@ -133,6 +138,10 @@ pub struct Workspace {
     /// A close or quit is in progress.
     working: bool,
     settings: Option<Entity<SettingsView>>,
+    pub(crate) share: sharing::ShareUi,
+    /// The display name sessions last heard.
+    shared_name: String,
+    _watch: Vec<Subscription>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -168,7 +177,20 @@ impl Workspace {
             recovery_deadline: None,
             working: false,
             settings: None,
+            share: sharing::ShareUi::new(window, cx),
+            shared_name: sharing::display_name(cx),
+            _watch: Vec::new(),
         };
+        let name = workspace.share.name.clone();
+        let watch_name = workspace.watch_name_input(&name, window, cx);
+        let watch_prefs = cx.observe_global::<crate::app::Prefs>(|w, cx| {
+            let name = sharing::display_name(cx);
+            if name != w.shared_name {
+                w.shared_name = name;
+                w.display_name_changed(cx);
+            }
+        });
+        workspace._watch = vec![watch_name, watch_prefs];
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
         workspace.tabs.push(home);
@@ -183,12 +205,15 @@ impl Workspace {
         let style = editor_style(cx.global::<Theme>());
         let editor = cx.new(|cx| Editor::new(doc.clone(), style, window, cx));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
+        let start = screens::start::StartState::new(kind == TabKind::Join, window, cx);
+        let watch_join_name = self.watch_name_input(&start.name, window, cx);
         let subscriptions = vec![
-            cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
-                if matches!(event, EditorEvent::SelectionChanged) {
-                    cx.notify();
-                }
+            cx.subscribe(&editor, move |w, _, event: &EditorEvent, cx| {
+                w.on_editor_event(id, event, cx)
             }),
+            watch_join_name,
+            // Join session enables once there is a link.
+            cx.observe(&start.invitation, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &title_input,
                 window,
@@ -224,7 +249,7 @@ impl Workspace {
             file_stamp: None,
             external_change: false,
             recovery_id: format!("tab-{}", id.0),
-            start: screens::start::StartState::new(kind == TabKind::Join, window, cx),
+            start,
             _subscriptions: subscriptions,
             _doc_changes: doc_changes,
             _watch: watch,
@@ -620,6 +645,20 @@ impl Workspace {
             return;
         };
         self.tabs.remove(index);
+        if self.share.dialog == Some(id) {
+            self.share.dialog = None;
+        }
+        if self.share.capacity.is_some_and(|(tab, _)| tab == id) {
+            self.share.capacity = None;
+        }
+        if self
+            .share
+            .joining
+            .as_ref()
+            .is_some_and(|(tab, _, _)| *tab == id)
+        {
+            self.share.joining = None;
+        }
         if self.tabs.is_empty() {
             let home = self.make_tab(TabKind::Home, window, cx);
             self.tabs.push(home);
@@ -1063,8 +1102,14 @@ impl Workspace {
         view
     }
 
+    /// The open Settings dialog.
+    pub fn settings(&self) -> Option<&Entity<SettingsView>> {
+        self.settings.as_ref()
+    }
+
     /// Closes Settings; unsaved hosting changes, credential included, are dropped.
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.share.pending_share = None;
         if let Some(view) = self.settings.take() {
             view.update(cx, |s, cx| s.discard_changes(window, cx));
         }
@@ -1079,7 +1124,12 @@ impl Workspace {
 
     /// App keybinds and tab shortcuts, ahead of the editor (capture phase).
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.is_held || self.prompt.is_some() {
+        if event.is_held
+            || self.prompt.is_some()
+            || self.share.dialog.is_some()
+            || self.share.capacity.is_some()
+            || self.share.joining.is_some()
+        {
             return;
         }
         let keystroke = &event.keystroke;
@@ -1133,6 +1183,17 @@ impl Workspace {
                 Some(KeybindAction::CloseDocument) => {
                     self.request_close(self.selected, window, cx);
                     true
+                }
+                Some(KeybindAction::CopyInvite) => {
+                    let host = self.selected().is_some_and(|t| {
+                        t.session
+                            .as_ref()
+                            .is_some_and(|s| s.hosted && s.link.is_some())
+                    });
+                    if host {
+                        self.copy_invite(self.selected, false, cx);
+                    }
+                    host
                 }
                 _ => false,
             }
@@ -1201,9 +1262,178 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Disconnected and compatibility banners above the document (`app-banners`).
+    fn render_banners(
+        &self,
+        tab: &Tab,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        use gpui_component::{button::ButtonVariants as _, Disableable as _, Sizable as _};
+        let id = tab.id;
+        let session = tab.session.as_ref()?;
+        let disconnected = self.connection(id) == Connection::Disconnected;
+        let banner = |theme: &Theme| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(8.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.warning.opacity(0.35))
+                .bg(theme.surface.blend(theme.warning.opacity(0.08)))
+                .text_size(px(13.))
+        };
+        if !disconnected && session.warning.is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .px(px(48.))
+                .pt(px(16.))
+                .when(disconnected, |d| {
+                    d.child(
+                        banner(theme)
+                            .child(div().flex_1().child(
+                                "Disconnected from the host. Your copy stays open until you leave.",
+                            ))
+                            .child(
+                                gpui_component::button::Button::new("banner-reconnect")
+                                    .small()
+                                    .label("Reconnect")
+                                    .disabled(self.share.busy)
+                                    .on_click(cx.listener(move |w, _, window, cx| {
+                                        w.reconnect(id, window, cx)
+                                    })),
+                            ),
+                    )
+                })
+                .children(session.warning.clone().map(|warning| {
+                    banner(theme)
+                        .child(div().flex_1().child(SharedString::from(warning)))
+                        .child(
+                            gpui_component::button::Button::new("banner-dismiss")
+                                .ghost()
+                                .small()
+                                .icon(crate::ui::icon(crate::ui::IconName::X, 14., theme.fg_muted))
+                                .on_click(
+                                    cx.listener(move |w, _, _, cx| w.dismiss_warning(id, cx)),
+                                ),
+                        )
+                })),
+        )
+    }
+
+    /// The title bar's Share (hosts and local documents only).
+    fn render_share_button(
+        &self,
+        tab: &Tab,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if tab.session.as_ref().is_some_and(|s| !s.hosted) {
+            return None;
+        }
+        let id = tab.id;
+        let sharing = tab.session.as_ref().is_some_and(|s| s.link.is_some());
+        let (glyph, color) = if sharing {
+            (crate::ui::IconName::Radio, theme.accent)
+        } else {
+            (crate::ui::IconName::UserPlus, theme.fg)
+        };
+        let busy = self.share.busy;
+        Some(
+            div()
+                .id("share-button")
+                .debug_selector(|| "share-button".into())
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .hover(|s| s.bg(theme.hover))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Share").build(window, cx)
+                })
+                .child(crate::ui::icon(glyph, 18., color))
+                .when(!busy, |d| {
+                    d.on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx)))
+                }),
+        )
+    }
+
+    /// The status bar's connection (`statusbar-connection`).
+    fn connection_label(&self, tab: &Tab) -> Option<status_bar::ConnectionNote> {
+        let others = tab
+            .participants
+            .iter()
+            .filter(|p| p.peer_id != tab.doc.peer_id())
+            .count();
+        let guest = tab.session.as_ref().is_some_and(|s| !s.hosted);
+        Some(match self.connection(tab.id) {
+            Connection::Local => return None,
+            Connection::Sharing => status_bar::ConnectionNote::people("Sharing".into()),
+            Connection::Connected if guest => {
+                status_bar::ConnectionNote::people("Connected".into())
+            }
+            Connection::Connected => {
+                status_bar::ConnectionNote::people(format!("Shared with {others}").into())
+            }
+            Connection::Connecting => status_bar::ConnectionNote::dot("Connecting…".into(), false),
+            Connection::Disconnected => {
+                status_bar::ConnectionNote::dot("Disconnected".into(), true)
+            }
+        })
+    }
+
+    /// Share, joining and capacity dialogs, each on its own layer.
+    fn render_share_layers(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let layer = |id: &'static str| div().id(id).absolute().inset_0();
+        let mut layers = Vec::new();
+        if let Some(tab) = self.share.dialog.and_then(|id| self.tab(id)) {
+            layers.push(
+                layer("share-layer")
+                    .child(crate::sharing::share_dialog::render(tab, self, theme, cx))
+                    .into_any_element(),
+            );
+        }
+        if self.share.joining.is_some() {
+            layers.push(
+                layer("joining-layer")
+                    .child(crate::sharing::share_dialog::joining(theme, cx))
+                    .into_any_element(),
+            );
+        }
+        if let Some((_, capacity)) = self.share.capacity {
+            layers.push(
+                layer("capacity-layer")
+                    .child(crate::sharing::share_dialog::capacity(
+                        capacity,
+                        self.share.saved_public,
+                        self.share.busy,
+                        theme,
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        layers
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        let connection = self
+            .selected()
+            .filter(|t| t.kind == TabKind::Document)
+            .and_then(|t| self.connection_label(t));
         let note = self
             .selected()
             .filter(|t| t.kind == TabKind::Document)
@@ -1211,7 +1441,29 @@ impl Render for Workspace {
             .unwrap_or_default();
         let body = match self.selected() {
             Some(tab) if tab.kind == TabKind::Document => {
-                screens::document::render(tab, &theme, window, cx).into_any_element()
+                let document = screens::document::render(tab, &theme, window, cx);
+                let people = (self.share.people_open && tab.session.is_some())
+                    .then(|| crate::sharing::people::panel(tab, self, &theme, cx));
+                div()
+                    .size_full()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .children(self.render_banners(tab, &theme, cx))
+                            .children(crate::sharing::people::requests(
+                                tab,
+                                self.share.busy,
+                                &theme,
+                                cx,
+                            ))
+                            .child(div().flex_1().min_h_0().child(document)),
+                    )
+                    .children(people)
+                    .into_any_element()
             }
             Some(tab) => screens::start::render(tab, &theme, cx).into_any_element(),
             None => div().into_any_element(),
@@ -1249,21 +1501,37 @@ impl Render for Workspace {
                         self.selected()
                             .filter(|t| t.kind == TabKind::Document)
                             .map(|t| {
-                                div().flex().items_center().gap(px(4.)).mr(px(8.)).child(
-                                    document_menu::render(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .mr(px(8.))
+                                    .children(t.session.as_ref().map(|_| {
+                                        crate::sharing::people::button(
+                                            t,
+                                            self.share.people_open,
+                                            &theme,
+                                            cx,
+                                        )
+                                    }))
+                                    .children(self.render_share_button(t, &theme, cx))
+                                    .child(document_menu::render(
                                         t.id,
                                         &t.doc.title(),
                                         t.session.as_ref().is_some_and(|s| !s.hosted),
+                                        t.session
+                                            .as_ref()
+                                            .is_some_and(|s| s.hosted && s.link.is_some()),
                                         &theme,
                                         cx,
-                                    ),
-                                )
+                                    ))
                             }),
                     )
                     .child(WindowControls),
             )
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .child(status_bar::render(
+                connection,
                 note,
                 &theme,
                 cx.listener(|w, _, window, cx| {
@@ -1283,6 +1551,7 @@ impl Render for Workspace {
                     .occlude()
                     .child(view)
             }))
+            .children(self.render_share_layers(&theme, cx))
             .children(
                 self.prompt
                     .as_ref()

@@ -82,6 +82,9 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
     cx.set_global(crate::hosting::Hosting(std::sync::Arc::new(
         crate::hosting::NetHosting::new(),
     )));
+    cx.set_global(crate::sharing::Sharing(std::sync::Arc::new(
+        crate::sharing::NetSharing::new(),
+    )));
     apply_theme(cx.window_appearance(), cx);
 }
 

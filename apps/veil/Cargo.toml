@@ -34,4 +34,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 windows-registry = "0.6"
 
 [dev-dependencies]
+veil-net = { path = "../../crates/veil-net", features = ["testing"] }
+veil-protocol = { path = "../../crates/veil-protocol" }
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

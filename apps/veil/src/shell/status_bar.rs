@@ -10,7 +10,35 @@ use crate::{
     ui::{icon, IconName},
 };
 
+/// The connection shown before the note (`statusbar-connection`).
+pub struct ConnectionNote {
+    pub label: SharedString,
+    /// People icon (sharing, connected) or a status dot.
+    pub people: bool,
+    /// The dot is red (disconnected) rather than amber (connecting).
+    pub danger: bool,
+}
+
+impl ConnectionNote {
+    pub fn people(label: SharedString) -> Self {
+        Self {
+            label,
+            people: true,
+            danger: false,
+        }
+    }
+
+    pub fn dot(label: SharedString, danger: bool) -> Self {
+        Self {
+            label,
+            people: false,
+            danger,
+        }
+    }
+}
+
 pub fn render(
+    connection: Option<ConnectionNote>,
     note: impl Into<SharedString>,
     theme: &Theme,
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -31,10 +59,44 @@ pub fn render(
             div()
                 .pl(px(8.))
                 .min_w_0()
-                .truncate()
-                .text_color(theme.fg_muted)
+                .flex()
+                .items_center()
+                .gap(px(12.))
                 .text_size(px(12.))
-                .child(note.into()),
+                .children(connection.map(|c| {
+                    let color = if c.people {
+                        theme.fg
+                    } else if c.danger {
+                        theme.danger
+                    } else {
+                        theme.warning
+                    };
+                    div()
+                        .id("statusbar-connection")
+                        .debug_selector(|| "statusbar-connection".into())
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_color(theme.fg)
+                        .child(if c.people {
+                            icon(IconName::Users, 14., theme.fg).into_any_element()
+                        } else {
+                            div()
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(color)
+                                .into_any_element()
+                        })
+                        .child(c.label)
+                }))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.fg_muted)
+                        .child(note.into()),
+                ),
         )
         .child(
             div()

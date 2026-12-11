@@ -30,7 +30,11 @@ impl StartState {
             join_open,
             busy: false,
             invitation: cx.new(|cx| InputState::new(window, cx).placeholder("veil://join/…")),
-            name: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Alex")),
+            name: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("e.g. Alex")
+                    .default_value(crate::workspace::display_name(cx))
+            }),
         }
     }
 }
@@ -251,7 +255,8 @@ pub fn render(tab: &Tab, theme: &Theme, cx: &mut Context<Workspace>) -> impl Int
                             } else {
                                 "Join session"
                             }))
-                            .disabled(!can_join || busy),
+                            .disabled(!can_join || busy)
+                            .on_click(cx.listener(move |w, _, window, cx| w.join(id, window, cx))),
                     ),
             )
             .into_any_element()

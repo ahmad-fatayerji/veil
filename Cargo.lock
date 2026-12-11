@@ -11043,6 +11043,7 @@ dependencies = [
  "veil-doc",
  "veil-editor",
  "veil-net",
+ "veil-protocol",
  "windows-registry 0.6.1",
 ]
 

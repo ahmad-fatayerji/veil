@@ -80,15 +80,7 @@ fn attach(
     let fake = Arc::new(FakeSession::default());
     let control: Arc<dyn SessionControl> = fake.clone();
     workspace.update(cx, |w, cx| {
-        w.attach_session(
-            id,
-            Session {
-                hosted,
-                sharing: hosted,
-                control,
-            },
-            cx,
-        )
+        w.attach_session(id, Session::new(hosted, control), cx)
     });
     fake
 }

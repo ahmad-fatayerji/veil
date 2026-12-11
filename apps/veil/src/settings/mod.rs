@@ -368,8 +368,10 @@ impl SettingsView {
                         s.hosting.saved_server = saved;
                         s.hosting.saved_public = public;
                         s.clear_credential(window, cx);
-                        s.notify_workspace(cx, |w, cx| {
-                            w.show_notice("Hosting settings saved on this device.", cx)
+                        let _ = s.workspace.update(cx, |w, cx| {
+                            w.show_notice("Hosting settings saved on this device.", cx);
+                            // A share that waited for hosting continues.
+                            w.hosting_saved(window, cx);
                         });
                     }
                     Err(error) => s.hosting.status = error.into(),

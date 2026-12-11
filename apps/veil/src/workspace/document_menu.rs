@@ -36,6 +36,7 @@ pub(super) fn render(
     id: TabId,
     title: &str,
     guest: bool,
+    can_copy_invite: bool,
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
@@ -64,46 +65,67 @@ pub(super) fn render(
             let close = workspace.clone();
             let save = workspace.clone();
             let save_as = workspace.clone();
-            menu.item(
-                PopupMenuItem::element(row(
-                    "Save",
-                    Some(keybinds.save_document.clone()),
-                    theme.fg,
-                    theme.clone(),
-                ))
-                .icon(gpui_component::Icon::new(IconName::Save))
-                .on_click(move |_, window, cx| {
-                    let _ = save.update(cx, |w, cx| w.save(id, false, window, cx));
-                }),
-            )
-            .item(
-                PopupMenuItem::element(row(
-                    "Save As…",
-                    Some(keybinds.save_document_as.clone()),
-                    theme.fg,
-                    theme.clone(),
-                ))
-                .on_click(move |_, window, cx| {
-                    let _ = save_as.update(cx, |w, cx| w.save(id, true, window, cx));
-                }),
-            )
-            .separator()
-            .item(
-                PopupMenuItem::element(row("Rename", None, theme.fg, theme.clone()))
-                    .icon(gpui_component::Icon::new(IconName::Pencil))
+            let copy = workspace.clone();
+            let menu = menu
+                .item(
+                    PopupMenuItem::element(row(
+                        "Save",
+                        Some(keybinds.save_document.clone()),
+                        theme.fg,
+                        theme.clone(),
+                    ))
+                    .icon(gpui_component::Icon::new(IconName::Save))
                     .on_click(move |_, window, cx| {
-                        let _ = rename.update(cx, |w, cx| w.rename(id, window, cx));
+                        let _ = save.update(cx, |w, cx| w.save(id, false, window, cx));
                     }),
-            )
-            .separator()
-            .item(
+                )
+                .item(
+                    PopupMenuItem::element(row(
+                        "Save As…",
+                        Some(keybinds.save_document_as.clone()),
+                        theme.fg,
+                        theme.clone(),
+                    ))
+                    .on_click(move |_, window, cx| {
+                        let _ = save_as.update(cx, |w, cx| w.save(id, true, window, cx));
+                    }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::element(row("Rename", None, theme.fg, theme.clone()))
+                        .icon(gpui_component::Icon::new(IconName::Pencil))
+                        .on_click(move |_, window, cx| {
+                            let _ = rename.update(cx, |w, cx| w.rename(id, window, cx));
+                        }),
+                );
+            let menu = if can_copy_invite {
+                menu.item(
+                    PopupMenuItem::element(row(
+                        "Copy invite link",
+                        Some(keybinds.copy_invite.clone()),
+                        theme.fg,
+                        theme.clone(),
+                    ))
+                    .icon(gpui_component::Icon::new(IconName::Link))
+                    .on_click(move |_, _, cx| {
+                        let _ = copy.update(cx, |w, cx| w.copy_invite(id, false, cx));
+                    }),
+                )
+            } else {
+                menu
+            };
+            menu.separator().item(
                 PopupMenuItem::element(row(
                     leave_label,
                     Some(keybinds.close_document.clone()),
                     theme.danger,
                     theme.clone(),
                 ))
-                .icon(gpui_component::Icon::new(IconName::X))
+                .icon(gpui_component::Icon::new(if guest {
+                    IconName::LogOut
+                } else {
+                    IconName::X
+                }))
                 .on_click(move |_, window, cx| {
                     let _ = close.update(cx, |w, cx| w.request_close(id, window, cx));
                 }),
