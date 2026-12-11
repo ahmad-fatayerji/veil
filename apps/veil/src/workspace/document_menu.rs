@@ -35,9 +35,15 @@ fn row(
 pub(super) fn render(
     id: TabId,
     title: &str,
+    guest: bool,
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    let leave_label = if guest {
+        "Leave session"
+    } else {
+        "Close document"
+    };
     let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
     let workspace = cx.entity().downgrade();
     let theme = theme.clone();
@@ -92,7 +98,7 @@ pub(super) fn render(
             .separator()
             .item(
                 PopupMenuItem::element(row(
-                    "Close document",
+                    leave_label,
                     Some(keybinds.close_document.clone()),
                     theme.danger,
                     theme.clone(),

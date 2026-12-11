@@ -67,6 +67,7 @@ fn closing_the_last_tab_leaves_home(cx: &mut TestAppContext) {
             let id = w.selected().unwrap().id;
             w.request_close(id, window, cx);
         });
+        cx.run_until_parked();
     }
     cx.run_until_parked();
     workspace.read_with(cx, |w, _| {

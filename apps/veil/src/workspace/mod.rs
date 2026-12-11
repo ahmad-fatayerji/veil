@@ -19,7 +19,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use veil_doc::{UpdateSubscription, VeilDoc};
 use veil_editor::{Editor, EditorEvent, EditorStyle};
-use veil_net::{Participant, SessionHandle, SessionStatus};
+use veil_net::{Participant, SessionStatus};
 
 pub use crate::document::toolbar::ToolbarState;
 use crate::{
@@ -59,7 +59,7 @@ pub struct Tab {
     pub title_input: Entity<InputState>,
     pub file: Option<PathBuf>,
     pub saved_fingerprint: String,
-    pub session: Option<Arc<SessionHandle>>,
+    pub session: Option<crate::sharing::Session>,
     pub status: Option<SessionStatus>,
     pub participants: Vec<Participant>,
     /// The file as Veil last read or wrote it.
@@ -129,6 +129,8 @@ pub struct Workspace {
     recovery: bool,
     recovery_timer: Option<Task<()>>,
     recovery_deadline: Option<Task<()>>,
+    /// A close or quit is in progress.
+    working: bool,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -162,6 +164,7 @@ impl Workspace {
             recovery: false,
             recovery_timer: None,
             recovery_deadline: None,
+            working: false,
         };
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
@@ -384,8 +387,229 @@ impl Workspace {
     }
 
     /// Closes a tab. Unsaved changes are confirmed first (Task 4).
+    /// Closes a tab, asking about unsaved changes and live sessions first.
     pub fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        self.remove(id, window, cx);
+        if self.working {
+            return;
+        }
+        self.working = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let closed = Self::close_flow(&this, id, cx).await;
+            let _ = this.update(cx, |w, cx| {
+                w.working = false;
+                if let Err(error) = closed {
+                    w.fail(error.to_string(), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    async fn close_flow(
+        this: &WeakEntity<Self>,
+        id: TabId,
+        cx: &mut AsyncWindowContext,
+    ) -> anyhow::Result<()> {
+        if !Self::resolve_changes(this, id, cx).await? {
+            return Ok(());
+        }
+        let session = this.update(cx, |w, _| {
+            w.tabs
+                .iter_mut()
+                .find(|t| t.id == id)
+                .and_then(|t| t.session.take())
+        })?;
+        if let Some(session) = session {
+            session.control.close().await;
+        }
+        this.update_in(cx, |w, window, cx| {
+            w.remove(id, window, cx);
+            w.persist(cx);
+        })?;
+        Ok(())
+    }
+
+    /// Attaches a live session to a tab.
+    pub fn attach_session(
+        &mut self,
+        id: TabId,
+        session: crate::sharing::Session,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.index_of(id) {
+            self.tabs[index].session = Some(session);
+            cx.notify();
+        }
+    }
+
+    /// `resolveChanges`: asks to save unsaved changes, then to end a shared
+    /// session. False when the tab must stay open.
+    async fn resolve_changes(
+        this: &WeakEntity<Self>,
+        id: TabId,
+        cx: &mut AsyncWindowContext,
+    ) -> anyhow::Result<bool> {
+        let Some((dirty, title)) = this.update(cx, |w, cx| {
+            w.select(id, cx);
+            w.tab(id).map(|t| (t.is_dirty(), t.label()))
+        })?
+        else {
+            return Ok(false);
+        };
+        if dirty {
+            let reply = this.update(cx, |w, cx| {
+                w.ask(
+                    format!("Save changes to {title}?"),
+                    "Save your changes before closing. Discard also deletes the local recovery draft.",
+                    vec![
+                        (Choice::Cancel, "Cancel"),
+                        (Choice::Discard, "Discard"),
+                        (Choice::Save, "Save"),
+                    ],
+                    cx,
+                )
+            })?;
+            match reply.await.unwrap_or(Choice::Cancel) {
+                Choice::Discard => {}
+                Choice::Save => {
+                    let saving =
+                        this.update_in(cx, |w, window, cx| w.save_task(id, false, window, cx))?;
+                    if !saving.await {
+                        return Ok(false);
+                    }
+                    if this.read_with(cx, |w, _| w.tab(id).is_some_and(Tab::is_dirty))? {
+                        anyhow::bail!(
+                            "New changes arrived while saving. Save again or discard them before closing."
+                        );
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        let hosting = this.read_with(cx, |w, _| {
+            w.tab(id).and_then(|t| {
+                let session = t.session.as_ref()?;
+                (session.hosted && session.sharing).then(|| t.doc.fingerprint())
+            })
+        })?;
+        if let Some(confirmed) = hosting {
+            let reply = this.update(cx, |w, cx| {
+                w.ask(
+                    "End this shared session?",
+                    "Everyone connected to this document will be disconnected. Other tabs will stay connected.",
+                    vec![(Choice::Cancel, "Cancel"), (Choice::Close, "End session")],
+                    cx,
+                )
+            })?;
+            if reply.await.unwrap_or(Choice::Cancel) != Choice::Close {
+                return Ok(false);
+            }
+            let changed = this.read_with(cx, |w, _| {
+                w.tab(id).is_some_and(|t| t.doc.fingerprint() != confirmed)
+            })?;
+            if changed {
+                anyhow::bail!(
+                    "New changes arrived while confirming. Save or discard them before closing."
+                );
+            }
+        }
+        Ok(true)
+    }
+
+    /// Quit: every tab is resolved in order before anything closes; Cancel
+    /// keeps the whole workspace. Then sessions end, recovery keeps only
+    /// saved files, and `QuitResolved` is emitted.
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.working {
+            return;
+        }
+        self.working = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let quit = Self::quit_flow(&this, cx).await;
+            let _ = this.update(cx, |w, cx| {
+                w.working = false;
+                match quit {
+                    Ok(true) => cx.emit(WorkspaceEvent::QuitResolved),
+                    Ok(false) => {}
+                    Err(error) => w.fail(error.to_string(), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    async fn quit_flow(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncWindowContext,
+    ) -> anyhow::Result<bool> {
+        let (selected, ids) = this.read_with(cx, |w, _| {
+            (w.selected, w.tabs.iter().map(|t| t.id).collect::<Vec<_>>())
+        })?;
+        let mut decisions = Vec::new();
+        for id in ids {
+            if !Self::resolve_changes(this, id, cx).await? {
+                this.update(cx, |w, cx| w.select(selected, cx))?;
+                return Ok(false);
+            }
+            if let Some(fingerprint) =
+                this.read_with(cx, |w, _| w.tab(id).map(|t| t.doc.fingerprint()))?
+            {
+                decisions.push((id, fingerprint));
+            }
+        }
+        let changed = this.read_with(cx, |w, _| {
+            decisions.iter().any(|(id, fingerprint)| {
+                w.tab(*id)
+                    .is_some_and(|t| t.doc.fingerprint() != *fingerprint)
+            })
+        })?;
+        if changed {
+            anyhow::bail!(
+                "Documents changed while quitting. Review the new changes and quit again."
+            );
+        }
+        let sessions = this.update(cx, |w, cx| {
+            w.select(selected, cx);
+            w.tabs
+                .iter_mut()
+                .filter_map(|t| t.session.take())
+                .collect::<Vec<_>>()
+        })?;
+        for session in sessions {
+            session.control.close().await;
+        }
+        // After a normal quit, saved tabs reopen from disk. Discarded unnamed
+        // drafts never return.
+        this.update(cx, |w, cx| {
+            w.recovery_timer = None;
+            w.recovery_deadline = None;
+            if w.recovery {
+                let workspace = RecoveryWorkspace {
+                    active_id: w
+                        .tab(selected)
+                        .map(|t| t.recovery_id.clone())
+                        .unwrap_or_default(),
+                    tabs: w
+                        .tabs
+                        .iter()
+                        .filter_map(|t| {
+                            Some(RecoveryTab {
+                                id: t.recovery_id.clone(),
+                                path: Some(files::display_path(t.file.as_deref()?)),
+                                markdown: String::new(),
+                                dirty: false,
+                                baseline: None,
+                            })
+                        })
+                        .collect(),
+                };
+                let dir = cx.global::<AppDirs>().data.clone();
+                files::store_workspace(&dir, true, Some(&workspace)).map_err(anyhow::Error::msg)
+            } else {
+                Ok(())
+            }
+        })??;
+        Ok(true)
     }
 
     fn remove(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -404,11 +628,6 @@ impl Workspace {
         cx.emit(WorkspaceEvent::TabsChanged);
         self.focus_selected(window, cx);
         self.changed(cx);
-    }
-
-    /// Resolves every tab, then emits `QuitResolved` (prompts: Task 4).
-    pub fn request_quit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(WorkspaceEvent::QuitResolved);
     }
 
     // Files ---------------------------------------------------------------
@@ -716,7 +935,7 @@ impl Workspace {
     }
 
     /// Writes recovery now.
-    pub(crate) fn persist(&mut self, cx: &mut Context<Self>) {
+    pub fn persist(&mut self, cx: &mut Context<Self>) {
         self.recovery_timer = None;
         self.recovery_deadline = None;
         let dir = cx.global::<AppDirs>().data.clone();
@@ -992,12 +1211,15 @@ impl Render for Workspace {
                         self.selected()
                             .filter(|t| t.kind == TabKind::Document)
                             .map(|t| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .mr(px(8.))
-                                    .child(document_menu::render(t.id, &t.doc.title(), &theme, cx))
+                                div().flex().items_center().gap(px(4.)).mr(px(8.)).child(
+                                    document_menu::render(
+                                        t.id,
+                                        &t.doc.title(),
+                                        t.session.as_ref().is_some_and(|s| !s.hosted),
+                                        &theme,
+                                        cx,
+                                    ),
+                                )
                             }),
                     )
                     .child(WindowControls),

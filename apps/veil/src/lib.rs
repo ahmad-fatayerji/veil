@@ -9,6 +9,7 @@ pub mod keybinds;
 pub mod prefs;
 pub mod runtime;
 pub mod screens;
+pub mod sharing;
 pub mod shell;
 pub mod theme;
 pub mod ui;

@@ -90,6 +90,18 @@ pub fn open_main_window(
             workspace.open_paths(&paths, window, cx);
             workspace
         });
+        // Closing the window is a quit: unsaved tabs are resolved first.
+        let quitting = view.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = quitting.update(cx, |w, cx| w.request_quit(window, cx));
+            false
+        });
+        cx.subscribe(&view, |_, event, cx| {
+            if matches!(event, crate::workspace::WorkspaceEvent::QuitResolved) {
+                cx.quit();
+            }
+        })
+        .detach();
         cx.new(|cx| Root::new(view, window, cx))
     })
 }
