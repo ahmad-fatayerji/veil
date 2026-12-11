@@ -8,7 +8,7 @@ use gpui::{AssetSource, Result, SharedString};
 gpui_kit_assets::icon_assets!(
     pub VeilIcons,
     [
-        ArrowLeft, Bold, Check, ChevronDown, ChevronRight, Code, Copy, Ellipsis, ExternalLink, Eye, EyeOff,
+        ArrowLeft, Bold, Check, ChevronDown, ChevronRight, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Eye, EyeOff,
         FileCode, FilePlusCorner, FolderOpen, Globe, House, Info, Italic, Keyboard, Link, Link2, List,
         ListOrdered, ListTodo, LogOut, Minus, Monitor, Move, MoveDiagonal, MoveDiagonal2,
         MoveHorizontal, MoveVertical, Pencil, PictureInPicture2, Plus, Quote, Radio, RefreshCw,

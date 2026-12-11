@@ -452,12 +452,9 @@ fn missing_hosting_shows_inline_setup_and_resumes(cx: &mut TestAppContext) {
         id
     });
     cx.run_until_parked();
-    workspace.read_with(cx, |w, cx| {
-        let settings = w.settings().expect("Share uses the shared hosting form");
-        assert_eq!(
-            settings.read(cx).section(),
-            veil_app::settings::Section::Sharing
-        );
+    workspace.read_with(cx, |w, _| {
+        assert!(w.settings().is_none());
+        assert_eq!(w.share_dialog(), Some(first));
         assert_eq!(w.pending_share(), Some(first));
     });
     assert!(cx.debug_bounds("share-setup-name").is_some());
@@ -480,15 +477,14 @@ fn missing_hosting_shows_inline_setup_and_resumes(cx: &mut TestAppContext) {
         id
     });
     cx.run_until_parked();
-    let view = workspace.read_with(cx, |w, _| w.settings().cloned().unwrap());
-    view.update_in(cx, |s, window, cx| s.save_hosting(window, cx));
+    cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(
         *sharing.shared.lock().unwrap(),
         ["https://veil.example".to_owned()]
     );
     workspace.read_with(cx, |w, _| {
-        assert!(w.settings().is_none(), "Settings closes after saving");
+        assert_eq!(w.pending_share(), None);
         assert_eq!(w.share_dialog(), Some(id));
         let session = w.selected().unwrap().session.as_ref().unwrap();
         assert_eq!(session.link.as_deref(), Some("veil://join/fake"));

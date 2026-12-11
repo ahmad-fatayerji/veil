@@ -218,7 +218,16 @@ impl Workspace {
                 w.display_name_changed(cx);
             }
         });
-        workspace._watch = vec![watch_name, watch_prefs];
+        let watch_invite = cx.subscribe_in(
+            &workspace.share.invite,
+            window,
+            |_, input, event, window, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Focus) {
+                    input.update(cx, |input, cx| input.select_all(window, cx));
+                }
+            },
+        );
+        workspace._watch = vec![watch_name, watch_prefs, watch_invite];
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
         workspace.tabs.push(home);
@@ -691,6 +700,7 @@ impl Workspace {
         self.tabs.remove(index);
         if self.share.dialog == Some(id) {
             self.share.dialog = None;
+            self.share.setup = None;
         }
         if self.share.capacity.is_some_and(|(tab, _)| tab == id) {
             self.share.capacity = None;
@@ -1194,10 +1204,7 @@ impl Workspace {
             }
         };
         window.focus(&self.focus, cx);
-        view.update(cx, |s, cx| {
-            s.share_setup = section == Section::Sharing && self.share.pending_share.is_some();
-            s.set_section(section, cx);
-        });
+        view.update(cx, |s, cx| s.set_section(section, cx));
         cx.notify();
         view
     }
@@ -1209,7 +1216,6 @@ impl Workspace {
 
     /// Closes Settings; unsaved hosting changes, credential included, are dropped.
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.share.pending_share = None;
         if let Some(view) = self.settings.take() {
             view.update(cx, |s, cx| s.discard_changes(window, cx));
         }
@@ -1342,19 +1348,23 @@ fn physical_digit(keystroke: &gpui::Keystroke) -> Option<u8> {
 impl Workspace {
     fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_component::Sizable as _;
-        let notice = self.notice.clone().map(|text| {
-            toast::render(
-                "dismiss-notice",
-                text,
-                toast::Tone::Info,
-                theme,
-                None,
-                cx.listener(|w, _, _, cx| {
-                    w.notice = None;
-                    cx.notify();
-                }),
-            )
-        });
+        let notice = self
+            .notice
+            .clone()
+            .filter(|_| self.share.dialog.is_none())
+            .map(|text| {
+                toast::render(
+                    "dismiss-notice",
+                    text,
+                    toast::Tone::Info,
+                    theme,
+                    None,
+                    cx.listener(|w, _, _, cx| {
+                        w.notice = None;
+                        cx.notify();
+                    }),
+                )
+            });
         let error = self.error.clone().map(|text| {
             let lower = text.to_ascii_lowercase();
             let action = (lower.contains("protocol") || lower.contains("update")).then(|| {

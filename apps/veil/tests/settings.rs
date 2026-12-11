@@ -316,3 +316,24 @@ fn about_is_available_without_the_updater(cx: &mut TestAppContext) {
     settings(&workspace, Section::Updates, cx);
     assert!(cx.debug_bounds("about-veil").is_some());
 }
+
+#[gpui::test]
+fn accent_button_stays_inside_row_and_toggles_palette(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, _, cx) = open(&dir, cx);
+    let view = settings(&workspace, Section::General, cx);
+    view.update_in(cx, |s, window, cx| {
+        s.set_accent("#e81123", window, cx).unwrap()
+    });
+    cx.run_until_parked();
+    let header = cx.debug_bounds("accent-header").unwrap();
+    let closed = cx.debug_bounds("accent-disclosure").unwrap();
+    assert!(closed.right() <= header.right() - gpui::px(15.));
+    click("accent-disclosure", cx);
+    assert!(cx.debug_bounds("accent-grid").is_some());
+    let expanded = cx.debug_bounds("accent-disclosure").unwrap();
+    assert_eq!(expanded.size, closed.size);
+    assert_eq!(expanded.left(), closed.left());
+    click("accent-disclosure", cx);
+    assert!(cx.debug_bounds("accent-grid").is_none());
+}

@@ -48,6 +48,8 @@ pub fn modal(
             div()
                 .id("modal-card")
                 .occlude()
+                .max_h(gpui::relative(0.92))
+                .overflow_y_scroll()
                 .w(px(480.))
                 .max_w_full()
                 .rounded(px(8.))

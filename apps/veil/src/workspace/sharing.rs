@@ -12,7 +12,7 @@ use veil_net::{Activity, JoinMode, LocalPresence, SessionEvent, SessionStatus, S
 use super::{Choice, TabId, TabKind, Workspace};
 use crate::{
     hosting::Hosting,
-    settings::Section,
+    settings::{Section, SettingsView},
     sharing::{self, Capacity, Session, SessionControl, Sharing, Started},
 };
 
@@ -25,11 +25,12 @@ pub struct ShareUi {
     pub(crate) dialog: Option<TabId>,
     /// "Your name" in the Share dialog.
     pub(crate) name: Entity<InputState>,
+    pub(crate) invite: Entity<InputState>,
     pub(crate) busy: bool,
     /// The Share dialog's own error line.
     pub(crate) error: Option<SharedString>,
-    /// Sharing waits for hosting to be saved in Settings.
-    pub(crate) pending_share: Option<TabId>,
+    /// Shared hosting fields embedded in the Share dialog until saved.
+    pub(crate) setup: Option<Entity<SettingsView>>,
     pub(crate) people_open: bool,
     /// The Join tab and its in-flight join (dropping it cancels the join).
     pub(crate) joining: Option<(TabId, Task<()>, Task<()>)>,
@@ -48,9 +49,10 @@ impl ShareUi {
         Self {
             dialog: None,
             name,
+            invite: cx.new(|cx| InputState::new(window, cx)),
             busy: false,
             error: None,
-            pending_share: None,
+            setup: None,
             people_open: false,
             joining: None,
             capacity: None,
@@ -110,8 +112,12 @@ impl Workspace {
     pub(crate) fn submit_share_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.share.dialog else { return };
         let started = self.tab(id).is_some_and(|t| t.session.is_some());
-        if !started && !display_name(cx).trim().is_empty() {
-            self.start_share(id, window, cx);
+        if !started && !self.share.busy && !display_name(cx).trim().is_empty() {
+            if let Some(setup) = &self.share.setup {
+                setup.update(cx, |s, cx| s.save_hosting(window, cx));
+            } else {
+                self.start_share(id, window, cx);
+            }
         }
     }
 
@@ -196,7 +202,7 @@ impl Workspace {
     }
 
     pub fn pending_share(&self) -> Option<TabId> {
-        self.share.pending_share
+        self.share.setup.as_ref().and(self.share.dialog)
     }
 
     pub fn capacity(&self) -> Option<Capacity> {
@@ -210,7 +216,15 @@ impl Workspace {
                 input.set_value(name, window, cx);
             }
         });
+        let link = self
+            .tab(id)
+            .and_then(|t| t.session.as_ref()?.link.clone())
+            .unwrap_or_default();
+        self.share
+            .invite
+            .update(cx, |input, cx| input.set_value(link, window, cx));
         self.refresh_hosting(cx);
+        self.notice = None;
         self.share.error = None;
         self.share.dialog = Some(id);
         // Keys go to the dialog, never the document behind it.
@@ -243,14 +257,18 @@ impl Workspace {
 
     pub fn close_share_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.share.dialog = None;
+        self.share
+            .invite
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        if let Some(setup) = self.share.setup.take() {
+            setup.update(cx, |s, cx| s.discard_changes(window, cx));
+        }
         self.share.error = None;
         self.focus_selected(window, cx);
         cx.notify();
     }
 
-    /// The title bar's Share (`requestShare`). A name and a saved server come
-    /// first: without a server, Settings → Sharing opens and sharing resumes
-    /// after a successful save.
+    /// Ask for any missing name or hosting choice in the same Share dialog.
     pub fn request_share(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tab(id).filter(|t| t.kind == TabKind::Document) else {
             return;
@@ -264,8 +282,8 @@ impl Workspace {
             Some(_) => self.enable_sharing(id, window, cx),
             None => {
                 if cx.global::<Hosting>().0.load().server.is_empty() {
-                    self.share.pending_share = Some(id);
-                    self.open_settings(Section::Sharing, window, cx);
+                    self.open_share_dialog(id, window, cx);
+                    self.change_hosting(window, cx);
                 } else if display_name(cx).trim().is_empty() {
                     self.open_share_dialog(id, window, cx);
                 } else {
@@ -275,34 +293,29 @@ impl Workspace {
         }
     }
 
-    /// Settings saved a server: a share waiting for it continues.
     pub fn hosting_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.share.pending_share.is_none() {
-            return;
-        }
-        // Settings may be mid-update (its Save called here): close it after.
-        cx.defer_in(window, |w, window, cx| w.resume_share(window, cx));
-    }
-
-    fn resume_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.share.pending_share.take() else {
+        let Some(id) = self.pending_share() else {
             return;
         };
-        self.close_settings(window, cx);
-        if self.tab(id).is_none() {
-            return;
-        }
-        if display_name(cx).trim().is_empty() {
-            self.open_share_dialog(id, window, cx);
-        } else {
-            self.start_share(id, window, cx);
-        }
+        self.share.setup = None;
+        self.refresh_hosting(cx);
+        window.focus(&self.focus, cx);
+        self.start_share(id, window, cx);
     }
 
-    /// Reuse the hosting form inside Share and resume on successful save.
     pub fn change_hosting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.share.pending_share = self.share.dialog.take();
-        self.open_settings(Section::Sharing, window, cx);
+        if self.share.dialog.is_none() || self.share.setup.is_some() {
+            return;
+        }
+        let workspace = cx.entity().downgrade();
+        let setup = cx.new(|cx| {
+            let mut view = SettingsView::new(workspace, Section::Sharing, window, cx);
+            view.share_setup = true;
+            view
+        });
+        cx.observe(&setup, |_, _, cx| cx.notify()).detach();
+        self.share.setup = Some(setup);
+        cx.notify();
     }
 
     /// Starts hosting the tab (`share`), then shows the link.
@@ -313,8 +326,8 @@ impl Workspace {
         }
         let server = cx.global::<Hosting>().0.load().server;
         if server.is_empty() {
-            self.share.pending_share = Some(id);
-            self.open_settings(Section::Sharing, window, cx);
+            self.open_share_dialog(id, window, cx);
+            self.change_hosting(window, cx);
             return;
         }
         let name = display_name(cx);
@@ -379,9 +392,9 @@ impl Workspace {
             return;
         };
         if own {
-            self.share.pending_share = Some(id);
-            self.open_settings(Section::Sharing, window, cx);
-            if let Some(settings) = &self.settings {
+            self.open_share_dialog(id, window, cx);
+            self.change_hosting(window, cx);
+            if let Some(settings) = &self.share.setup {
                 settings.update(cx, |s, cx| {
                     s.set_hosting_mode(crate::settings::HostingMode::Custom, window, cx)
                 });
@@ -528,7 +541,7 @@ impl Workspace {
         &mut self,
         id: TabId,
         command: impl FnOnce(&Arc<dyn SessionControl>) -> BoxFuture<'static, Result<T, String>>,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -548,10 +561,10 @@ impl Workspace {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = future.await;
-            let _ = this.update(cx, |w, cx| {
+            let _ = this.update_in(cx, |w, window, cx| {
                 w.share.busy = false;
                 match result {
-                    Ok(value) => done(w, value, cx),
+                    Ok(value) => done(w, value, window, cx),
                     Err(error) if w.share.dialog == Some(id) => w.share.error = Some(error.into()),
                     Err(error) => w.fail(error, cx),
                 }
@@ -561,7 +574,18 @@ impl Workspace {
         .detach();
     }
 
-    fn set_link(&mut self, id: TabId, link: Option<String>, cx: &mut Context<Self>) {
+    fn set_link(
+        &mut self,
+        id: TabId,
+        link: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.share.dialog == Some(id) {
+            self.share.invite.update(cx, |field, cx| {
+                field.set_value(link.clone().unwrap_or_default(), window, cx)
+            });
+        }
         if let Some(session) = self
             .index_of(id)
             .and_then(|i| self.tabs[i].session.as_mut())
@@ -577,7 +601,7 @@ impl Workspace {
         self.session_command(
             id,
             |c| c.reset_link(),
-            move |w, link, cx| w.set_link(id, Some(link), cx),
+            move |w, link, window, cx| w.set_link(id, Some(link), window, cx),
             window,
             cx,
         );
@@ -592,8 +616,8 @@ impl Workspace {
         self.session_command(
             id,
             |c| c.reset_link(),
-            move |w, link, cx| {
-                w.set_link(id, Some(link), cx);
+            move |w, link, window, cx| {
+                w.set_link(id, Some(link), window, cx);
                 w.show_notice(
                     "New link ready. The previous link no longer accepts new people.",
                     cx,
@@ -608,8 +632,8 @@ impl Workspace {
         self.session_command(
             id,
             |c| c.stop_sharing(),
-            move |w, (), cx| {
-                w.set_link(id, None, cx);
+            move |w, (), window, cx| {
+                w.set_link(id, None, window, cx);
                 w.show_notice(
                     "Sharing stopped. Existing collaborators stay connected.",
                     cx,
@@ -683,7 +707,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.forget_pending(id, &guest);
-        self.session_command(id, move |c| c.approve(guest), |_, (), _| {}, window, cx);
+        self.session_command(id, move |c| c.approve(guest), |_, (), _, _| {}, window, cx);
     }
 
     pub fn reject(
@@ -694,7 +718,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.forget_pending(id, &guest);
-        self.session_command(id, move |c| c.reject(guest), |_, (), _| {}, window, cx);
+        self.session_command(id, move |c| c.reject(guest), |_, (), _, _| {}, window, cx);
     }
 
     fn forget_pending(&mut self, id: TabId, guest: &str) {
@@ -716,7 +740,7 @@ impl Workspace {
                     Ok(())
                 })
             },
-            |_, (), _| {},
+            |_, (), _, _| {},
             window,
             cx,
         );

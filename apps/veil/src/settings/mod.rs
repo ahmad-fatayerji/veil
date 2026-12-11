@@ -39,7 +39,7 @@ const WINDOWS_COLORS: [&str; 48] = [
 ];
 const PUBLIC_LIMITS: [&str; 4] = [
     "Up to 5 guests per document",
-    "A few shared documents at a time",
+    "Up to 3 active sessions and 6 creation attempts per minute per IP address",
     "Limited relay for strict networks",
     "No uptime guarantee",
 ];
@@ -120,7 +120,12 @@ impl SettingsView {
                 .placeholder("e.g. Alex")
                 .default_value(prefs.display_name.clone().unwrap_or_default())
         });
-        let custom_accent = cx.new(|cx| InputState::new(window, cx).placeholder(VEIL_BLUE));
+        let color = prefs
+            .accent
+            .as_deref()
+            .filter(|s| s.starts_with('#'))
+            .unwrap_or(VEIL_BLUE);
+        let custom_accent = cx.new(|cx| InputState::new(window, cx).placeholder(color.to_owned()));
         let saved = cx.global::<Hosting>().0.load();
         // Until another server is saved, sharing setup suggests the public servers.
         let public = saved.server.is_empty()
@@ -282,8 +287,15 @@ impl SettingsView {
             return Err(BAD_ACCENT);
         };
         self.accent_error = None;
-        self.custom_accent
-            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.custom_accent.update(cx, |i, cx| {
+            let color = if accent.starts_with('#') {
+                &accent
+            } else {
+                VEIL_BLUE
+            };
+            i.set_placeholder(color.to_owned(), window, cx);
+            i.set_value("", window, cx);
+        });
         self.update_prefs(cx, |p| p.accent = Some(accent));
         cx.notify();
         Ok(())
@@ -303,7 +315,7 @@ impl SettingsView {
         &self.hosting.saved_server
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.hosting.testing || self.hosting.saving
     }
 
@@ -343,7 +355,7 @@ impl SettingsView {
         (!value.is_empty()).then(|| value.to_string())
     }
 
-    fn target_server(&self, cx: &App) -> String {
+    pub(crate) fn target_server(&self, cx: &App) -> String {
         match self.hosting.mode {
             HostingMode::Public => self.hosting.official.clone(),
             HostingMode::Custom => self.hosting.server.read(cx).value().trim().to_owned(),
@@ -412,9 +424,11 @@ impl SettingsView {
                         s.hosting.saved_public = public;
                         s.clear_credential(window, cx);
                         let _ = s.workspace.update(cx, |w, cx| {
-                            w.show_notice("Hosting settings saved on this device.", cx);
-                            // A share that waited for hosting continues.
-                            w.hosting_saved(window, cx);
+                            if s.share_setup {
+                                w.hosting_saved(window, cx);
+                            } else {
+                                w.show_notice("Hosting settings saved on this device.", cx);
+                            }
                         });
                     }
                     Err(error) => s.hosting.status = error.into(),
@@ -514,6 +528,7 @@ pub(crate) fn row(
                 .flex_col()
                 .gap(px(2.))
                 .min_w_0()
+                .flex_1()
                 .child(
                     div()
                         .text_size(px(14.))
@@ -641,62 +656,37 @@ impl SettingsView {
         }
         if accent != "windows" || palette.is_none() {
             let shown = theme::hex(&accent).unwrap_or_else(|| theme::hex(VEIL_BLUE).unwrap());
+            let (label, chevron) = if self.colors_open {
+                ("Hide colors", IconName::ChevronUp)
+            } else {
+                ("Choose color", IconName::ChevronDown)
+            };
+            let toggle = Button::new("accent-disclosure")
+                .w(px(150.))
+                .child(swatch(shown, 16., theme))
+                .child(label)
+                .child(icon(chevron, 16., theme.fg_muted))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.colors_open = !s.colors_open;
+                    cx.notify();
+                }));
             let mut body = div()
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .py(px(12.))
-                .px(px(16.))
-                .border_t_1()
-                .border_color(theme.border)
+                .pb(px(if self.colors_open { 12. } else { 0. }))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(20.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .text_size(px(14.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child("Accent color"),
-                                )
-                                .child(muted(
-                                    "Used for buttons, highlights and selections in both windows.",
-                                    theme,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .id("accent-disclosure")
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(8.))
-                                .h(px(28.))
-                                .px(px(8.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_size(px(13.))
-                                .hover(|s| s.bg(theme.hover))
-                                .child(swatch(shown, 16., theme))
-                                .child(if self.colors_open {
-                                    "Hide colors"
-                                } else {
-                                    "Choose color"
-                                })
-                                .child(icon(IconName::ChevronDown, 16., theme.fg_muted))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.colors_open = !s.colors_open;
-                                    cx.notify();
-                                })),
-                        ),
+                    row(
+                        "Accent color",
+                        Some("Used for buttons, highlights and selections in both windows."),
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "accent-disclosure".into())
+                            .child(toggle),
+                        false,
+                        theme,
+                    )
+                    .debug_selector(|| "accent-header".into()),
                 );
             if self.colors_open {
                 let options = std::iter::once(("veil", VEIL_BLUE))
@@ -730,12 +720,20 @@ impl SettingsView {
                                 let _ = s.set_accent(value, window, cx);
                             }))
                     }));
-                body =
-                    body.child(grid).child(
+                body = body
+                    .child(
+                        div()
+                            .px(px(16.))
+                            .debug_selector(|| "accent-grid".into())
+                            .child(grid),
+                    )
+                    .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.))
+                            .px(px(16.))
+                            .flex_wrap()
                             .child(muted("Custom color", theme))
                             .child(
                                 div()
@@ -1131,74 +1129,53 @@ impl SettingsView {
                 )
                 .into_any_element(),
         };
-        div()
+        let options = div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .when(!self.share_setup, |d| d.child(heading("Sharing")))
-            .when(self.share_setup, |d| d
-                .child(muted("Invite people you trust. Everyone who joins can read and edit this document.", theme))
-                .child(group("Your name", theme).debug_selector(|| "share-setup-name".into()).child(Input::new(&self.name).disabled(busy))
-                    .child(muted("Shown to people who join.", theme))))
+            .gap(px(8.))
             .child(
-                group(if self.share_setup { "Where to host" } else { "Hosting server" }, theme)
-                    .when(!self.share_setup, |d| d.child(muted(
-                        "Choose where your shared documents are hosted. Guests only need your link.",
-                        theme,
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(self.hosting_option(HostingMode::Public, theme, cx))
-                            .child(self.hosting_option(HostingMode::Custom, theme, cx)),
-                    )
-                    .child(details)
-                    .when(!self.hosting.status.is_empty(), |d| {
-                        d.child(muted(self.hosting.status.clone(), theme))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .when(self.share_setup, |d| {
-                                let workspace = self.workspace.clone();
-                                d.justify_end().child(Button::new("share-cancel").label("Cancel").on_click(move |_, window, cx| {
-                                    let _ = workspace.update(cx, |w,cx| w.close_settings(window,cx));
-                                }))
-                            })
-                            .child(
-                                div()
-                                    .debug_selector(|| "hosting-save".into())
-                                    .child(
-                                        Button::new("hosting-save")
-                                            .primary()
-                                            .label(if self.share_setup { "Create invite link" } else { "Save settings" })
-                                            .loading(self.hosting.saving)
-                                            .disabled(busy || !has_server || (self.share_setup && self.name.read(cx).value().trim().is_empty()))
-                                            .on_click(cx.listener(|s, _, window, cx| {
-                                                s.save_hosting(window, cx)
-                                            })),
-                                    ),
-                            )
-                            .when(!self.share_setup && self.hosting.mode == HostingMode::Custom, |d| {
-                                d.child(
-                                    Button::new("hosting-forget")
-                                        .ghost()
-                                        .label("Forget credential")
-                                        .disabled(busy || self.hosting.saved_server.is_empty())
-                                        .on_click(cx.listener(|s, _, window, cx| {
-                                            s.forget_credential(window, cx)
-                                        })),
-                                )
-                            }),
-                    )
-                    .child(muted(
-                        if self.share_setup { "You can change this anytime in Settings." } else { "Changes apply when you start sharing a new document." },
-                        theme,
-                    )),
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(self.hosting_option(HostingMode::Public, theme, cx))
+                    .child(self.hosting_option(HostingMode::Custom, theme, cx)),
             )
-            .when(!self.share_setup, |d| d.children(self.discord(theme, cx)))
+            .child(details)
+            .when(!self.hosting.status.is_empty(), |d| {
+                d.child(muted(self.hosting.status.clone(), theme))
+            });
+        if self.share_setup {
+            return options.into_any_element();
+        }
+        let actions = div()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div().debug_selector(|| "hosting-save".into()).child(
+                    Button::new("hosting-save")
+                        .primary()
+                        .label("Save settings")
+                        .loading(self.hosting.saving)
+                        .disabled(busy || !has_server)
+                        .on_click(cx.listener(|s, _, window, cx| s.save_hosting(window, cx))),
+                ),
+            )
+            .when(self.hosting.mode == HostingMode::Custom, |d| {
+                d.child(
+                    Button::new("hosting-forget")
+                        .ghost()
+                        .label("Forget credential")
+                        .disabled(busy || self.hosting.saved_server.is_empty())
+                        .on_click(cx.listener(|s, _, window, cx| s.forget_credential(window, cx))),
+                )
+            });
+        div().flex().flex_col().gap(px(16.))
+            .child(heading("Sharing"))
+            .child(group("Hosting server", theme)
+                .child(muted("Choose where your shared documents are hosted. Guests only need your link.", theme))
+                .child(options).child(actions)
+                .child(muted("Changes apply when you start sharing a new document.", theme)))
+            .children(self.discord(theme, cx))
             .into_any_element()
     }
 }
@@ -1221,6 +1198,9 @@ impl Render for SettingsView {
             Section::Overlay => crate::overlay::controls::render(self, &theme, window, cx),
             Section::Keybinds => self.keybinds(&theme, cx),
         };
+        if self.share_setup {
+            return content;
+        }
         let workspace = self.workspace.clone();
         let narrow = window.viewport_size().width <= px(700.);
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
@@ -1228,7 +1208,7 @@ impl Render for SettingsView {
             .id("settings")
             .occlude()
             .debug_selector(|| "settings-card".into())
-            .w(px(if self.share_setup { 550. } else { 760. }))
+            .w(px(760.))
             .max_w(window.viewport_size().width - px(32.))
             .flex()
             .flex_col()
@@ -1247,11 +1227,7 @@ impl Render for SettingsView {
                     .px(px(24.))
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(heading(if self.share_setup {
-                        "Share document"
-                    } else {
-                        "Settings"
-                    }))
+                    .child(heading("Settings"))
                     .child(
                         div()
                             .id("settings-close")
@@ -1273,65 +1249,56 @@ impl Render for SettingsView {
                     .flex()
                     .h(px(height))
                     .when(narrow, |d| d.flex_col())
-                    .when(!self.share_setup, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .when(!narrow, |d| d.flex_col().w(px(204.)).border_r_1())
-                                .when(narrow, |d| d.flex_wrap().w_full().border_b_1())
-                                .gap(px(2.))
-                                .p(px(if narrow { 6. } else { 12. }))
-                                .border_color(theme.border)
-                                .children(Section::ALL.into_iter().map(
-                                    |(section, label, glyph)| {
-                                        let current = section == self.section;
-                                        div()
-                                            .id(label)
-                                            .relative()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(12.))
-                                            .h(px(36.))
-                                            .px(px(12.))
-                                            .rounded(px(6.))
-                                            .text_size(px(14.))
-                                            .hover(|s| s.bg(theme.hover))
-                                            .when(current, |d| {
-                                                d.bg(theme.hover)
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .child(
-                                                        div()
-                                                            .absolute()
-                                                            .left_0()
-                                                            .top(px(10.))
-                                                            .w(px(3.))
-                                                            .h(px(16.))
-                                                            .rounded_full()
-                                                            .bg(theme.accent),
-                                                    )
-                                            })
-                                            .child(icon(glyph, 16., theme.fg_muted))
-                                            .child(label)
-                                            .when(
-                                                section == Section::Updates
-                                                    && crate::updates::attention(cx),
-                                                |d| {
-                                                    d.child(
-                                                        div()
-                                                            .size(px(7.))
-                                                            .rounded_full()
-                                                            .bg(theme.accent),
-                                                    )
-                                                },
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .when(!narrow, |d| d.flex_col().w(px(204.)).border_r_1())
+                            .when(narrow, |d| d.flex_wrap().w_full().border_b_1())
+                            .gap(px(2.))
+                            .p(px(if narrow { 6. } else { 12. }))
+                            .border_color(theme.border)
+                            .children(Section::ALL.into_iter().map(|(section, label, glyph)| {
+                                let current = section == self.section;
+                                div()
+                                    .id(label)
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(12.))
+                                    .h(px(36.))
+                                    .px(px(12.))
+                                    .rounded(px(6.))
+                                    .text_size(px(14.))
+                                    .hover(|s| s.bg(theme.hover))
+                                    .when(current, |d| {
+                                        d.bg(theme.hover).font_weight(FontWeight::MEDIUM).child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .top(px(10.))
+                                                .w(px(3.))
+                                                .h(px(16.))
+                                                .rounded_full()
+                                                .bg(theme.accent),
+                                        )
+                                    })
+                                    .child(icon(glyph, 16., theme.fg_muted))
+                                    .child(label)
+                                    .when(
+                                        section == Section::Updates
+                                            && crate::updates::attention(cx),
+                                        |d| {
+                                            d.child(
+                                                div().size(px(7.)).rounded_full().bg(theme.accent),
                                             )
-                                            .on_click(cx.listener(move |s, _, _, cx| {
-                                                s.set_section(section, cx)
-                                            }))
-                                    },
-                                )),
-                        )
-                    })
+                                        },
+                                    )
+                                    .on_click(
+                                        cx.listener(move |s, _, _, cx| s.set_section(section, cx)),
+                                    )
+                            })),
+                    )
                     .child(
                         div()
                             .id(("settings-content", self.section as usize))
@@ -1346,5 +1313,6 @@ impl Render for SettingsView {
                             .child(content),
                     ),
             )
+            .into_any_element()
     }
 }

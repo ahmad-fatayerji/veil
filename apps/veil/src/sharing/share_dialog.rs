@@ -111,7 +111,9 @@ pub fn render(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let id = tab.id;
-    let busy = workspace.share_busy();
+    let setup = workspace.share.setup.as_ref();
+    let busy = workspace.share_busy() || setup.is_some_and(|s| s.read(cx).busy());
+    let missing_server = setup.is_some_and(|s| s.read(cx).target_server(cx).is_empty());
     let session = tab.session.as_ref();
     let body = match session {
         None => {
@@ -128,8 +130,10 @@ pub fn render(
                     Some("Shown to people who join."),
                     Input::new(&workspace.share.name).disabled(busy),
                     theme,
-                ))
-                .child(
+                ).debug_selector(|| "share-setup-name".into()))
+                .children(setup.map(|view| field("Where to host",
+                    Some("You can change this anytime in Settings."), view.clone(), theme)))
+                .when(setup.is_none(), |d| d.child(
                     div()
                         .flex()
                         .flex_wrap()
@@ -155,7 +159,7 @@ pub fn render(
                                     }))
                                 }),
                         ),
-                )
+                ))
                 .child(
                     actions()
                         .child(
@@ -170,15 +174,15 @@ pub fn render(
                                 .primary()
                                 .label("Create invite link")
                                 .loading(busy)
-                                .disabled(name_empty || busy)
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    w.start_share(id, window, cx)
+                                .disabled(name_empty || missing_server || busy)
+                                .on_click(cx.listener(|w, _, window, cx| {
+                                    w.submit_share_name(window, cx)
                                 })),
                         ),
                 )
         }
         Some(session) => match session.link.clone() {
-            Some(link) => {
+            Some(_) => {
                 let mode = session.join_mode;
                 div()
                     .flex()
@@ -196,16 +200,7 @@ pub fn render(
                                     .debug_selector(|| "invite-link".into())
                                     .flex_1()
                                     .min_w_0()
-                                    .h(px(32.))
-                                    .px(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(theme.border_strong)
-                                    .bg(theme.surface)
-                                    .text_size(px(13.))
-                                    .child(div().truncate().child(SharedString::from(link))),
+                                    .child(Input::new(&workspace.share.invite).readonly(true)),
                             )
                             .child(
                                 Button::new("share-copy")
@@ -313,6 +308,11 @@ pub fn render(
         },
     };
     let body = body
+        .children(
+            workspace
+                .notice()
+                .map(|message| div().text_size(px(13.)).child(message.to_owned())),
+        )
         .children(workspace.share_error().map(|error| {
             div()
                 .text_color(theme.danger)
@@ -373,7 +373,7 @@ pub fn capacity(
         Capacity::Full => "This server is full right now",
     };
     let message = match capacity {
-        Capacity::Limit => "You're already sharing as many documents as this server allows for one connection. Stop sharing another document, or configure your own server for more room.",
+        Capacity::Limit => "Too many recent attempts or active sessions on this network. Wait a minute before trying again. To end a session, close its hosted tab. Stopping sharing only disables the invite link.",
         Capacity::Full => "The server can't host another shared document right now. Try again in a few minutes, or configure your own server so sharing doesn't depend on shared capacity.",
     };
     let body = div()

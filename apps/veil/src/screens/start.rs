@@ -82,27 +82,66 @@ fn watermark(theme: &Theme) -> impl IntoElement {
     .inset_0()
 }
 
-fn card(
+struct CardHover {
+    start: std::time::Instant,
+    from: f32,
+    target: f32,
+}
+
+impl CardHover {
+    fn amount(&self) -> f32 {
+        let t = (self.start.elapsed().as_secs_f32() / 0.12).min(1.);
+        self.target + (self.from - self.target) * (1. - t).powi(3)
+    }
+}
+
+fn card_surface(
     id: &'static str,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> gpui::Stateful<gpui::Div> {
+    let hover = window.use_keyed_state(id, cx, |_, _| CardHover {
+        start: std::time::Instant::now(),
+        from: 0.,
+        target: 0.,
+    });
+    let state = hover.read(cx);
+    let amount = state.amount();
+    if amount != state.target {
+        window.request_animation_frame();
+    }
+    div()
+        .id(id)
+        .debug_selector(move || format!("start-{id}"))
+        .border_1()
+        .border_color(theme.border.blend(theme.border_strong.opacity(amount)))
+        .bg(theme.surface.blend(theme.accent.opacity(0.04 * amount)))
+        .on_hover(move |inside, _, cx| {
+            hover.update(cx, |state, cx| {
+                state.from = state.amount();
+                state.target = if *inside { 1. } else { 0. };
+                state.start = std::time::Instant::now();
+                cx.notify();
+            });
+        })
+}
+
+fn card(
+    surface: gpui::Stateful<gpui::Div>,
     title: &'static str,
     description: &'static str,
     shortcut: String,
     glyph: IconName,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .debug_selector(move || format!("start-{id}"))
+    surface
         .flex()
         .flex_col()
         .gap(px(12.))
         .min_h(px(160.))
         .p(px(16.))
-        .border_1()
-        .border_color(theme.border)
         .rounded(px(8.))
-        .bg(theme.surface)
-        .hover(|s| s.border_color(theme.border_strong))
         .child(
             div()
                 .size(px(40.))
@@ -163,7 +202,7 @@ fn field(
 pub fn render(
     tab: &Tab,
     theme: &Theme,
-    window: &gpui::Window,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let id = tab.id;
@@ -180,7 +219,7 @@ pub fn render(
             .gap(px(16.))
             .child(
                 card(
-                    "new",
+                    card_surface("new", theme, window, cx),
                     "New document",
                     "Start writing now and share when ready",
                     keybinds.new_document.clone(),
@@ -191,7 +230,7 @@ pub fn render(
             )
             .child(
                 card(
-                    "open",
+                    card_surface("open", theme, window, cx),
                     "Open document",
                     "Open a Markdown file from your computer",
                     keybinds.open_document.clone(),
@@ -202,7 +241,7 @@ pub fn render(
             )
             .child(
                 card(
-                    "join",
+                    card_surface("join", theme, window, cx),
                     "Join with a link",
                     "Paste an invitation from the host",
                     keybinds.join_document.clone(),
