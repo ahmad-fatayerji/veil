@@ -11089,6 +11089,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs 7.0.0",
  "discord-rich-presence",
+ "embed-resource",
  "futures",
  "gpui-component",
  "gpui-kit-assets",

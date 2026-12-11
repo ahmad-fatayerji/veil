@@ -42,6 +42,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
 
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 veil-net = { path = "../../crates/veil-net", features = ["testing"] }
 veil-protocol = { path = "../../crates/veil-protocol" }
