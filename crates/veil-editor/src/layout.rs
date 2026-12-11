@@ -5,9 +5,6 @@
 //! Positions are in document space: `(0, 0)` is the editor's top-left corner
 //! when scrolled to the top, so they include the style's padding.
 
-// Hit-testing and caret geometry are consumed by selection and editing.
-#![allow(dead_code)]
-
 use std::{
     collections::{HashMap, VecDeque},
     hash::{Hash, Hasher},
@@ -61,6 +58,7 @@ pub(crate) struct BlockLayout {
     /// This frame's block, with current absolute offsets.
     pub block: Block,
     /// Document line index.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub line: usize,
     /// Top of the block's box (after the gap above it).
     pub origin_y: Pixels,
@@ -77,8 +75,6 @@ pub(crate) struct BlockLayout {
     pub line_height: Pixels,
     pub font_size: Pixels,
     pub wrap_width: Pixels,
-    /// Effective list level (0 outside lists).
-    pub level: u8,
     pub code: Option<CodeEdges>,
 }
 
@@ -86,6 +82,7 @@ pub(crate) struct BlockLayout {
 pub(crate) struct DocumentLayout {
     /// The laid-out window, top to bottom.
     pub blocks: Vec<BlockLayout>,
+    #[allow(dead_code)] // Plan interface; the app reads it for its own layout.
     pub width: Pixels,
     /// Height of the whole document, padding included.
     pub height: Pixels,
@@ -158,6 +155,23 @@ impl BlockLayout {
 
     fn row_right(&self) -> Pixels {
         self.text_origin.x + self.wrap_width
+    }
+
+    /// Bottom of the last text row.
+    fn text_bottom(&self) -> Pixels {
+        if self.marker == Marker::Rule {
+            return self.origin_y + self.height;
+        }
+        let rows: usize = self.lines.iter().map(Self::rows).sum();
+        self.text_origin.y + self.line_height * rows.max(1) as f32
+    }
+
+    fn first_row_center(&self) -> Pixels {
+        self.text_origin.y + self.line_height / 2.
+    }
+
+    fn last_row_center(&self) -> Pixels {
+        self.text_bottom() - self.line_height / 2.
     }
 }
 
@@ -264,7 +278,52 @@ impl DocumentLayout {
         rects
     }
 
+    fn index_of(&self, offset: usize) -> Option<usize> {
+        self.blocks
+            .iter()
+            .position(|b| b.block.start <= offset && offset <= b.block.end)
+    }
+
+    /// Whether `offset` lies in a laid-out block.
+    pub fn contains(&self, offset: usize) -> bool {
+        self.index_of(offset).is_some()
+    }
+
+    /// The offset one visual row above or below `offset`, nearest to `goal_x`.
+    /// `None` at the edge of the laid-out window.
+    pub fn vertical(&self, offset: usize, goal_x: Pixels, down: bool) -> Option<usize> {
+        let i = self.index_of(offset)?;
+        let block = &self.blocks[i];
+        let caret = block.caret_point(offset - block.block.start);
+        let lh = block.line_height;
+        if down {
+            if caret.y + lh < block.text_bottom() - px(0.5) {
+                return Some(block.offset_for_point(point(goal_x, caret.y + lh * 1.5)));
+            }
+            let next = self.blocks.get(i + 1)?;
+            Some(next.offset_for_point(point(goal_x, next.first_row_center())))
+        } else {
+            if caret.y > block.text_origin.y + px(0.5) {
+                return Some(block.offset_for_point(point(goal_x, caret.y - lh * 0.5)));
+            }
+            let prev = self.blocks.get(i.checked_sub(1)?)?;
+            Some(prev.offset_for_point(point(goal_x, prev.last_row_center())))
+        }
+    }
+
+    /// Start and end offsets of the visual row holding `offset`.
+    pub fn row_edges(&self, offset: usize) -> Option<(usize, usize)> {
+        let block = &self.blocks[self.index_of(offset)?];
+        let caret = block.caret_point(offset - block.block.start);
+        let y = caret.y + block.line_height / 2.;
+        Some((
+            block.offset_for_point(point(block.text_origin.x - px(10_000.), y)),
+            block.offset_for_point(point(block.row_right() + px(10_000.), y)),
+        ))
+    }
+
     /// Start offset of the task line whose checkbox contains `p`.
+    #[allow(dead_code)] // Used by checkbox clicks (Task 4).
     pub fn checkbox_at(&self, p: Point<Pixels>) -> Option<usize> {
         self.blocks.iter().find_map(|block| {
             let square = block.marker_bounds?;
@@ -798,7 +857,6 @@ impl LayoutState {
                 line_height: lh,
                 font_size: block_style.font_size,
                 wrap_width,
-                level,
                 code,
                 block,
             });

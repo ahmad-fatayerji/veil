@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{
@@ -8,8 +8,11 @@ use gpui::{
 use veil_doc::{UpdateSubscription, VeilDoc};
 
 use crate::{
+    actions::KEY_CONTEXT,
     element::EditorElement,
     layout::{DocumentLayout, LayoutState},
+    motion::Drag,
+    selection::Selection,
     style::EditorStyle,
 };
 
@@ -47,10 +50,30 @@ pub struct Editor {
     /// The last painted layout and the element bounds it was painted in.
     pub(crate) last_layout: Arc<DocumentLayout>,
     pub(crate) last_bounds: Option<Bounds<Pixels>>,
+    /// Local selection as veil-doc cursors, so remote edits never move it.
+    selection: StoredSelection,
+    /// Column kept across vertical motion.
+    pub(crate) goal_x: Option<Pixels>,
+    /// Scroll the caret into view at the next paint.
+    pub(crate) autoscroll: bool,
+    pub(crate) drag: Drag,
+    pub(crate) caret_visible: bool,
+    /// A selection change in the current blink period keeps the caret lit.
+    blink_hold: bool,
     _doc_changes: UpdateSubscription,
     _doc_task: Task<()>,
+    _blink: Task<()>,
     _focus: [Subscription; 2],
 }
+
+struct StoredSelection {
+    anchor: Vec<u8>,
+    head: Vec<u8>,
+    /// Used when a cursor cannot be encoded or resolved.
+    fallback: Selection,
+}
+
+const BLINK: Duration = Duration::from_millis(500);
 
 impl EventEmitter<EditorEvent> for Editor {}
 
@@ -82,6 +105,12 @@ impl Editor {
                 }
             }
         });
+        let blink = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(BLINK).await;
+            if this.update(cx, |editor, cx| editor.blink(cx)).is_err() {
+                break;
+            }
+        });
         let focus_handle = cx.focus_handle();
         let focus = [
             cx.on_focus(&focus_handle, window, |_, _, cx| {
@@ -102,8 +131,19 @@ impl Editor {
             mode: EditorMode::Rich,
             focus_handle,
             remote_cursors: Vec::new(),
+            selection: StoredSelection {
+                anchor: Vec::new(),
+                head: Vec::new(),
+                fallback: Selection::default(),
+            },
+            goal_x: None,
+            autoscroll: false,
+            drag: Drag::None,
+            caret_visible: true,
+            blink_hold: false,
             _doc_changes: doc_changes,
             _doc_task: doc_task,
+            _blink: blink,
             _focus: focus,
         }
     }
@@ -138,17 +178,61 @@ impl Editor {
     }
 
     /// The local selection as encoded sticky indexes, for presence.
-    /// `None` until the editor has a selection (Task 3).
     pub fn local_cursor(&self) -> Option<(Vec<u8>, Vec<u8>)> {
-        None
+        let StoredSelection { anchor, head, .. } = &self.selection;
+        (!anchor.is_empty() && !head.is_empty()).then(|| (anchor.clone(), head.clone()))
+    }
+
+    /// The local selection, resolved against the document's current state.
+    pub fn selection(&self) -> Selection {
+        let stored = &self.selection;
+        let resolve = |cursor: &[u8], fallback: usize| {
+            if cursor.is_empty() {
+                fallback
+            } else {
+                self.doc.resolve_cursor(cursor).unwrap_or(fallback)
+            }
+        };
+        Selection {
+            anchor: resolve(&stored.anchor, stored.fallback.anchor),
+            head: resolve(&stored.head, stored.fallback.head),
+        }
+    }
+
+    /// Replaces the local selection. Offsets must be on character boundaries.
+    pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        let changed = selection != self.selection();
+        self.selection = StoredSelection {
+            anchor: self.doc.cursor_at(selection.anchor, true),
+            head: self.doc.cursor_at(selection.head, true),
+            fallback: selection,
+        };
+        self.caret_visible = true;
+        self.blink_hold = true;
+        if changed {
+            cx.emit(EditorEvent::SelectionChanged);
+            if !selection.is_caret() {
+                cx.emit(EditorEvent::Activity(veil_net::Activity::Selecting));
+            }
+        }
+        cx.notify();
+    }
+
+    fn blink(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.blink_hold) {
+            return;
+        }
+        self.caret_visible = !self.caret_visible;
+        cx.notify();
     }
 }
 
 impl Render for Editor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let root = div()
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
-            .size_full()
-            .child(EditorElement::new(cx.entity()))
+            .size_full();
+        Self::motion_listeners(root, cx).child(EditorElement::new(cx.entity()))
     }
 }

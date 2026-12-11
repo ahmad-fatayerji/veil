@@ -54,6 +54,16 @@ impl Demo {
         let right =
             cx.new(|cx| Editor::new(guest, EditorStyle::document(true, accent), window, cx));
         window.focus(&left.focus_handle(cx), cx);
+        // Show a selection on the right and a caret on the left.
+        right.update(cx, |editor, cx| {
+            editor.select(
+                veil_editor::Selection {
+                    anchor: 9,
+                    head: 40,
+                },
+                cx,
+            )
+        });
         Self {
             left,
             right,
@@ -74,6 +84,7 @@ impl Render for Demo {
 
 fn main() {
     application().run(|cx: &mut App| {
+        veil_editor::init(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
         cx.open_window(
             WindowOptions {
