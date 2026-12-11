@@ -46,6 +46,7 @@ describe('Markdown source formatting', () => {
   it('matches the rich editor shortcuts', () => {
     const key = (code: string, mods: Partial<KeyboardEvent> = {}) =>
       markdownShortcut({
+        key: /^Key[A-Z]$/.test(code) ? code.slice(3).toLowerCase() : '',
         code,
         ctrlKey: true,
         metaKey: false,
@@ -58,5 +59,28 @@ describe('Markdown source formatting', () => {
     expect(key('KeyX', { shiftKey: true })).toEqual(['strike']);
     expect(key('Digit2', { altKey: true })).toEqual(['heading', 2]);
     expect(key('KeyS')).toBeNull();
+  });
+
+  it('follows the active keyboard layout for letter shortcuts', () => {
+    const press = (key: string, code: string, mods: Partial<KeyboardEvent> = {}) =>
+      markdownShortcut({
+        key,
+        code,
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        ...mods,
+      });
+    // Dvorak: the key labelled B sits on QWERTY N, and QWERTY B types X.
+    expect(press('b', 'KeyN')).toEqual(['bold']);
+    expect(press('x', 'KeyB')).toBeNull();
+    expect(press('X', 'KeyB', { shiftKey: true })).toEqual(['strike']);
+    // Russian: Latin letters are not typeable, so the physical key is used.
+    expect(press('и', 'KeyB')).toEqual(['bold']);
+    // The number row stays physical: QWERTY Shift+8 is '*', AZERTY Shift+8 is '8'.
+    expect(press('*', 'Digit8', { shiftKey: true })).toEqual(['bulletList']);
+    expect(press('8', 'Digit8', { shiftKey: true })).toEqual(['bulletList']);
+    expect(press('é', 'Digit2', { altKey: true })).toEqual(['heading', 2]);
   });
 });
