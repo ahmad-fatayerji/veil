@@ -177,11 +177,12 @@ fn path_kind_from_stats(entries: &[Value]) -> PathKind {
         text(pair, key)
             .and_then(|id| find(side, &id).and_then(|candidate| text(candidate, "candidateType")))
     };
+    // webrtc-rs registers stats only for signaled remote candidates. One it
+    // learned from an incoming connectivity check is peer-reflexive.
+    let remote = kind("remote-candidate", "remoteCandidateId")
+        .or_else(|| text(pair, "remoteCandidateId").map(|_| "prflx".to_owned()));
     let reflexive = |kind: &str| kind == "srflx" || kind == "prflx";
-    match (
-        kind("local-candidate", "localCandidateId"),
-        kind("remote-candidate", "remoteCandidateId"),
-    ) {
+    match (kind("local-candidate", "localCandidateId"), remote) {
         (Some(local), Some(remote)) if local == "relay" || remote == "relay" => PathKind::Relay,
         (Some(local), Some(remote)) if reflexive(&local) || reflexive(&remote) => PathKind::Stun,
         (Some(_), Some(_)) => PathKind::Direct,
@@ -698,7 +699,12 @@ mod tests {
                 .unwrap();
             assert_eq!(&received, frame);
         }
-        assert_eq!(host.path().await, PathKind::Direct);
+        // A guest check that beats its trickled candidate makes the pair peer-reflexive.
+        let path = host.path().await;
+        assert!(
+            matches!(path, PathKind::Direct | PathKind::Stun),
+            "{path:?}"
+        );
 
         guest.close().await;
         assert_eq!(*guest.state().borrow(), LinkState::Closed);
@@ -805,6 +811,25 @@ mod tests {
             json!({"type":"remote-candidate","id":"RTCRemoteIceCandidate_candidate:b","candidateType":"host"}),
         ];
         assert_eq!(path_kind_from_stats(&entries), PathKind::Relay);
+    }
+
+    /// webrtc-rs keeps no stats for a remote candidate learned from an incoming
+    /// connectivity check before the signaled one arrived (peer-reflexive).
+    #[test]
+    fn unregistered_remote_candidate_is_peer_reflexive() {
+        let without_remote = |local: &str| {
+            let mut entries = stats(local, "host");
+            entries.retain(|e| e["id"] != "R");
+            entries
+        };
+        assert_eq!(
+            path_kind_from_stats(&without_remote("host")),
+            PathKind::Stun
+        );
+        assert_eq!(
+            path_kind_from_stats(&without_remote("relay")),
+            PathKind::Relay
+        );
     }
 
     #[test]
