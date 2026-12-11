@@ -6,6 +6,7 @@
 //! reports features as unsupported.
 
 mod error;
+pub mod hotkeys;
 pub mod overlay_settings;
 mod window;
 

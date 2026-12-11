@@ -15,6 +15,7 @@ pub mod screens;
 pub mod settings;
 pub mod sharing;
 pub mod shell;
+pub mod shortcuts;
 pub mod theme;
 pub mod ui;
 pub mod workspace;

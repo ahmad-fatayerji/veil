@@ -182,3 +182,70 @@ fn edit_in_overlay_appears_in_main_editor(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn click_through_refused_without_recovery(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    // The recovery shortcut could not be registered (taken by another app).
+    h.overlay.update(cx, |o, cx| {
+        o.set_shortcuts(
+            false,
+            true,
+            Some(
+                veil_app::shortcuts::warning("Ctrl+Alt+V", "Ctrl+Alt+Shift+V", false, true)
+                    .unwrap(),
+            ),
+            cx,
+        )
+    });
+    let refused = h
+        .overlay
+        .update(cx, |o, cx| o.update(|s| s.click_through = true, cx));
+    assert_eq!(
+        refused.unwrap_err().as_ref(),
+        "Click-through requires an available recovery shortcut."
+    );
+    h.overlay.read_with(cx, |o, _| {
+        assert!(!o.settings().click_through);
+        assert_eq!(
+            o.warning().unwrap().as_ref(),
+            "Global shortcut unavailable: Ctrl+Alt+V. Change it in Settings > Keybinds or use the tray to restore controls. Click-through is disabled."
+        );
+    });
+    assert!(
+        !veil_platform::overlay_settings::load(h.dir.path())
+            .unwrap()
+            .click_through
+    );
+}
+
+#[gpui::test]
+fn restore_controls_turns_off_click_through(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    h.overlay
+        .update(cx, |o, cx| o.set_shortcuts(true, true, None, cx));
+    h.overlay
+        .update(cx, |o, cx| o.update(|s| s.click_through = true, cx))
+        .unwrap();
+    h.overlay.read_with(cx, |o, _| {
+        assert!(o.settings().click_through && !o.interactive())
+    });
+    h.overlay.update(cx, |o, cx| o.restore_controls(cx));
+    h.overlay.read_with(cx, |o, _| {
+        assert!(!o.settings().click_through);
+        assert!(o.settings().visible && o.interactive());
+    });
+    let saved = veil_platform::overlay_settings::load(h.dir.path()).unwrap();
+    assert!(!saved.click_through && saved.visible);
+
+    // Losing the recovery shortcut later turns click-through off too.
+    h.overlay
+        .update(cx, |o, cx| o.update(|s| s.click_through = true, cx))
+        .unwrap();
+    h.overlay
+        .update(cx, |o, cx| o.set_shortcuts(false, true, None, cx));
+    h.overlay
+        .read_with(cx, |o, _| assert!(!o.settings().click_through));
+}

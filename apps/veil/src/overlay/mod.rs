@@ -310,6 +310,30 @@ impl Overlay {
         cx.notify();
     }
 
+    /// Which global shortcuts are registered, and 1.x's warning when one is
+    /// not. Without the recovery shortcut click-through is turned off.
+    pub fn set_shortcuts(
+        &mut self,
+        recovery: bool,
+        toggle: bool,
+        warning: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.recovery_available = recovery;
+        self.toggle_available = toggle;
+        self.warning = warning;
+        if !recovery && self.settings.click_through {
+            let mut next = self.settings.clone();
+            next.click_through = false;
+            if let Some(native) = self.native {
+                let _ = native.set_click_through(false);
+            }
+            let _ = overlay_settings::save(&self.dir, &next);
+            self.settings = next;
+        }
+        cx.notify();
+    }
+
     /// Restore interaction: click-through off and the overlay shown.
     pub fn restore_controls(&mut self, cx: &mut Context<Self>) {
         if self.settings.click_through {

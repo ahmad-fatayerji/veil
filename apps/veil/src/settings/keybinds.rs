@@ -68,6 +68,12 @@ impl SettingsView {
         self.keys.error = None;
         self.keys.status = SharedString::default();
         let dir = cx.global::<AppDirs>().config.clone();
+        // Global shortcuts move first: a taken one leaves everything as it was.
+        if let Err(error) = crate::shortcuts::rebind(&next, cx) {
+            self.keys.error = Some(error);
+            cx.notify();
+            return;
+        }
         match next.save(&dir) {
             Ok(()) => {
                 cx.set_global(next);

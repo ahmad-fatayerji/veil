@@ -39,6 +39,23 @@ impl AppDirs {
     }
 }
 
+/// The control panel window.
+pub struct MainWindow(pub gpui::AnyWindowHandle);
+impl gpui::Global for MainWindow {}
+
+/// Shows the control panel (also from the tray) and gives it focus.
+pub fn show_main(cx: &mut App) {
+    let Some(handle) = cx.try_global::<MainWindow>().map(|m| m.0) else {
+        return;
+    };
+    let _ = handle.update(cx, |_, window, _| {
+        if let Some(native) = veil_platform::NativeWindow::from_gpui(window) {
+            native.focus();
+        }
+        window.activate_window();
+    });
+}
+
 /// Prefs as loaded at startup, kept for theme resolution.
 pub struct Prefs(pub AppPrefs);
 impl gpui::Global for Prefs {}
@@ -111,8 +128,10 @@ pub fn open_main_window(
             workspace.open_paths(&paths, window, cx);
             workspace
         });
+        cx.set_global(MainWindow(window.window_handle()));
         let overlay = crate::overlay::Overlay::new(&view, cx);
         crate::overlay::Overlay::open_window(&overlay, true, cx).detach();
+        crate::shortcuts::init(cx);
         // Closing the window is a quit: unsaved tabs are resolved first.
         let quitting = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
