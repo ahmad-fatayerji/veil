@@ -64,10 +64,14 @@ impl EntityInputHandler for Editor {
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        None
+        let range = self.marked_range()?;
+        Some(to_utf16(&self.doc.text(), range))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
 
     fn replace_text_in_range(
         &mut self,
@@ -76,8 +80,14 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(range) = range {
-            let range = to_utf8(&self.doc.text(), range);
+        // A commit replaces the composition, keeping its marks.
+        let composed = self.marked_range();
+        let marks = self.marked.take().map(|m| m.marks);
+        let target = match range {
+            Some(range) => Some(to_utf8(&self.doc.text(), range)),
+            None => composed,
+        };
+        if let Some(range) = target {
             self.select(
                 Selection {
                     anchor: range.start,
@@ -86,19 +96,50 @@ impl EntityInputHandler for Editor {
                 cx,
             );
         }
-        self.type_text(text, cx);
+        self.type_text_with(text, marks, cx);
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
         range: Option<Range<usize>>,
         new_text: &str,
-        _: Option<Range<usize>>,
-        window: &mut Window,
+        new_selected_range: Option<Range<usize>>,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Composition (marked text) arrives in Task 5.
-        self.replace_text_in_range(range, new_text, window, cx);
+        let marks = match &self.marked {
+            Some(m) => m.marks,
+            None => self.typing_marks(),
+        };
+        let target = match range {
+            Some(range) => to_utf8(&self.doc.text(), range),
+            None => self
+                .marked_range()
+                .unwrap_or_else(|| self.selection().range()),
+        };
+        if !target.is_empty() {
+            let _ = self.doc.delete(target.clone());
+        }
+        // A composition never contains a line break.
+        let text = new_text.replace('\n', "");
+        let start = target.start;
+        if !text.is_empty() {
+            let _ = self.doc.insert(start, &text, marks);
+        }
+        let selection = match new_selected_range {
+            Some(r) => Selection {
+                anchor: start + utf8_offset(&text, r.start),
+                head: start + utf8_offset(&text, r.end),
+            },
+            None => Selection::caret(start + text.len()),
+        };
+        self.select(selection, cx);
+        if text.is_empty() {
+            self.marked = None;
+        } else {
+            self.set_marked(start..start + text.len(), marks);
+        }
+        self.edited(true, cx);
     }
 
     fn bounds_for_range(

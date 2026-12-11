@@ -192,7 +192,7 @@ impl Editor {
     }
 
     /// Marks for text typed at the caret.
-    fn typing_marks(&self) -> Marks {
+    pub(crate) fn typing_marks(&self) -> Marks {
         let selection = self.selection();
         match self.pending_marks {
             Some((at, marks)) if selection.is_caret() && selection.head == at => marks,
@@ -220,13 +220,21 @@ impl Editor {
         range.start
     }
 
-    /// Replaces the selection with typed text; applies input rules.
-    pub(crate) fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let marks = self.typing_marks();
-        let pending = self.pending_marks.is_some_and(|(at, _)| {
-            let s = self.selection();
-            s.is_caret() && s.head == at
-        });
+    /// Replaces the selection with typed text and applies input rules.
+    /// `marks` (a committed composition's) replace the marks at the caret
+    /// and stay pending afterwards.
+    pub(crate) fn type_text_with(
+        &mut self,
+        text: &str,
+        marks: Option<Marks>,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = marks.is_some()
+            || self.pending_marks.is_some_and(|(at, _)| {
+                let s = self.selection();
+                s.is_caret() && s.head == at
+            });
+        let marks = marks.unwrap_or_else(|| self.typing_marks());
         let mut at = self.delete_selection();
         // Lines are blocks: typed line breaks split them.
         for (i, line) in text.split('\n').enumerate() {

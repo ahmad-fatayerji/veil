@@ -60,6 +60,8 @@ pub struct Editor {
     /// Marks for the next typed text, toggled on a caret; valid only while
     /// the caret stays at that offset.
     pub(crate) pending_marks: Option<(usize, Marks)>,
+    /// IME composition text, which lives in the document.
+    pub(crate) marked: Option<Marked>,
     pub(crate) caret_visible: bool,
     /// A selection change in the current blink period keeps the caret lit.
     blink_hold: bool,
@@ -74,6 +76,37 @@ struct StoredSelection {
     head: Vec<u8>,
     /// Used when a cursor cannot be encoded or resolved.
     fallback: Selection,
+}
+
+/// An IME composition: sticky cursors around its text, and its marks.
+pub(crate) struct Marked {
+    start: Vec<u8>,
+    end: Vec<u8>,
+    fallback: std::ops::Range<usize>,
+    pub(crate) marks: Marks,
+}
+
+impl Editor {
+    pub(crate) fn set_marked(&mut self, range: std::ops::Range<usize>, marks: Marks) {
+        self.marked = Some(Marked {
+            // Starts stick to the composed text, so typing before it moves it.
+            start: self.doc.cursor_at(range.start, true),
+            end: self.doc.cursor_at(range.end, false),
+            fallback: range,
+            marks,
+        });
+    }
+
+    /// The composition's range in the document's current state.
+    pub(crate) fn marked_range(&self) -> Option<std::ops::Range<usize>> {
+        let m = self.marked.as_ref()?;
+        let start = self
+            .doc
+            .resolve_cursor(&m.start)
+            .unwrap_or(m.fallback.start);
+        let end = self.doc.resolve_cursor(&m.end).unwrap_or(m.fallback.end);
+        Some(start..end.max(start))
+    }
 }
 
 const BLINK: Duration = Duration::from_millis(500);
@@ -143,6 +176,7 @@ impl Editor {
             autoscroll: false,
             drag: Drag::None,
             pending_marks: None,
+            marked: None,
             caret_visible: true,
             blink_hold: false,
             _doc_changes: doc_changes,

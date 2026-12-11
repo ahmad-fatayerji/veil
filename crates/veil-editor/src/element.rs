@@ -30,6 +30,8 @@ type Label = (Point<Pixels>, ShapedLine, Pixels);
 pub(crate) struct Prepaint {
     layout: Arc<DocumentLayout>,
     selection: Vec<Bounds<Pixels>>,
+    /// IME composition rows, underlined.
+    marked: Vec<Bounds<Pixels>>,
     caret: Option<Bounds<Pixels>>,
     scroll_top: Pixels,
     markers: Vec<Label>,
@@ -105,51 +107,57 @@ impl Element for EditorElement {
         let text_system = window.text_system().clone();
         let focused = self.editor.read(cx).focus_handle.is_focused(window);
         let viewport = bounds.size.height;
-        let (layout, scroll_top, style, selection, caret) = self.editor.update(cx, |editor, _| {
-            let lay_out = |editor: &mut Editor| {
-                Arc::new(editor.layout_state.layout(
-                    &editor.doc,
-                    &editor.style,
-                    bounds.size.width,
-                    viewport,
-                    &text_system,
-                ))
-            };
-            let mut layout = lay_out(editor);
-            let current = editor.selection();
-            if std::mem::take(&mut editor.autoscroll) {
-                if !layout.contains(current.head) {
-                    // A far jump: bring its line in, then lay out there.
-                    let line = editor.doc.line_of(current.head);
-                    editor.layout_state.scroll_to_line(line);
-                    layout = lay_out(editor);
+        let (layout, scroll_top, style, selection, marked, caret) =
+            self.editor.update(cx, |editor, _| {
+                let lay_out = |editor: &mut Editor| {
+                    Arc::new(editor.layout_state.layout(
+                        &editor.doc,
+                        &editor.style,
+                        bounds.size.width,
+                        viewport,
+                        &text_system,
+                    ))
+                };
+                let mut layout = lay_out(editor);
+                let current = editor.selection();
+                if std::mem::take(&mut editor.autoscroll) {
+                    if !layout.contains(current.head) {
+                        // A far jump: bring its line in, then lay out there.
+                        let line = editor.doc.line_of(current.head);
+                        editor.layout_state.scroll_to_line(line);
+                        layout = lay_out(editor);
+                    }
+                    let caret = layout.caret_bounds(current.head);
+                    let top = editor.layout_state.scroll_top();
+                    let margin = caret.size.height;
+                    if caret.top() - margin < top {
+                        editor
+                            .layout_state
+                            .scroll_to(caret.top() - margin, viewport);
+                    } else if caret.bottom() + margin > top + viewport {
+                        editor
+                            .layout_state
+                            .scroll_to(caret.bottom() + margin - viewport, viewport);
+                    }
                 }
-                let caret = layout.caret_bounds(current.head);
-                let top = editor.layout_state.scroll_top();
-                let margin = caret.size.height;
-                if caret.top() - margin < top {
-                    editor
-                        .layout_state
-                        .scroll_to(caret.top() - margin, viewport);
-                } else if caret.bottom() + margin > top + viewport {
-                    editor
-                        .layout_state
-                        .scroll_to(caret.bottom() + margin - viewport, viewport);
-                }
-            }
-            editor.last_layout = layout.clone();
-            editor.last_bounds = Some(bounds);
-            let selection = layout.selection_rects(current.range());
-            let caret =
-                (focused && editor.caret_visible).then(|| layout.caret_bounds(current.head));
-            (
-                layout,
-                editor.layout_state.scroll_top(),
-                editor.style.clone(),
-                selection,
-                caret,
-            )
-        });
+                editor.last_layout = layout.clone();
+                editor.last_bounds = Some(bounds);
+                let selection = layout.selection_rects(current.range());
+                let marked = editor
+                    .marked_range()
+                    .map(|range| layout.selection_rects(range))
+                    .unwrap_or_default();
+                let caret =
+                    (focused && editor.caret_visible).then(|| layout.caret_bounds(current.head));
+                (
+                    layout,
+                    editor.layout_state.scroll_top(),
+                    editor.style.clone(),
+                    selection,
+                    marked,
+                    caret,
+                )
+            });
 
         let muted = style.muted.opacity(style.text_opacity);
         let mut markers = Vec::new();
@@ -186,6 +194,7 @@ impl Element for EditorElement {
         Prepaint {
             layout,
             selection,
+            marked,
             caret,
             scroll_top,
             markers,
@@ -287,6 +296,13 @@ impl Element for EditorElement {
                     let _ = line.paint_background(top, lh, TextAlign::Left, None, window, cx);
                     let _ = line.paint(top, lh, TextAlign::Left, None, window, cx);
                 }
+            }
+            for rect in &prepaint.marked {
+                let underline = Bounds::new(
+                    at(point(rect.left(), rect.bottom() - px(2.))),
+                    size(rect.size.width, px(1.)),
+                );
+                window.paint_quad(fill(underline, style.text));
             }
             if let Some(caret) = prepaint.caret {
                 // document.css:171 `caret-color: var(--fg)`.
