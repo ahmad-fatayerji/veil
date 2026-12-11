@@ -10135,6 +10135,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "gpui-pre-sum-tree",
+ "serde_json",
  "unicode-segmentation",
  "veil-doc",
  "veil-net",

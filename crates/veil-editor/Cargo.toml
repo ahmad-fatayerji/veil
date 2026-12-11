@@ -10,6 +10,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 veil-doc = { path = "../veil-doc" }
 veil-net = { path = "../veil-net" }
 futures = "0.3"
+serde_json = "1"
 unicode-segmentation = "1"
 sum_tree = { package = "gpui-pre-sum-tree", version = "=0.3.16" }
 

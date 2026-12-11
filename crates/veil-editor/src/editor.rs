@@ -278,6 +278,7 @@ impl Render for Editor {
             .track_focus(&self.focus_handle)
             .size_full();
         let root = Self::editing_listeners(root, cx);
+        let root = Self::clipboard_listeners(root, cx);
         Self::motion_listeners(root, cx).child(EditorElement::new(cx.entity()))
     }
 }

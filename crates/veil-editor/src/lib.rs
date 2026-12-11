@@ -2,6 +2,7 @@
 //! [`veil_doc::VeilDoc`]. No networking, file IO or platform APIs.
 
 mod actions;
+mod clipboard;
 mod commands;
 mod editor;
 mod element;

@@ -39,6 +39,9 @@ actions!(
         Delete,
         DeleteWordLeft,
         DeleteWordRight,
+        Copy,
+        Cut,
+        Paste,
     ]
 );
 
@@ -78,5 +81,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("delete", Delete, context),
         KeyBinding::new("ctrl-backspace", DeleteWordLeft, context),
         KeyBinding::new("ctrl-delete", DeleteWordRight, context),
+        KeyBinding::new("ctrl-c", Copy, context),
+        KeyBinding::new("ctrl-insert", Copy, context),
+        KeyBinding::new("ctrl-x", Cut, context),
+        KeyBinding::new("shift-delete", Cut, context),
+        KeyBinding::new("ctrl-v", Paste, context),
+        KeyBinding::new("shift-insert", Paste, context),
     ]);
 }
