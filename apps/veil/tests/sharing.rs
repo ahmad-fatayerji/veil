@@ -489,6 +489,15 @@ fn missing_hosting_shows_inline_setup_and_resumes(cx: &mut TestAppContext) {
         let session = w.selected().unwrap().session.as_ref().unwrap();
         assert_eq!(session.link.as_deref(), Some("veil://join/fake"));
     });
+
+    // Copy directly from the read-only field, not the separate Copy button.
+    let field = cx.debug_bounds("invite-link").unwrap();
+    cx.simulate_click(field.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    cx.run_until_parked();
+    let copied = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+    assert_eq!(copied.text().unwrap(), "veil://join/fake");
 }
 
 /// Review Focus 4.

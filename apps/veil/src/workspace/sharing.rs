@@ -426,7 +426,7 @@ impl Workspace {
         session.events = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
-                    .update(cx, |w, cx| w.session_event(id, event, cx))
+                    .update_in(cx, |w, window, cx| w.session_event(id, event, window, cx))
                     .is_err()
                 {
                     break;
@@ -447,7 +447,13 @@ impl Workspace {
         cx.notify();
     }
 
-    fn session_event(&mut self, id: TabId, event: SessionEvent, cx: &mut Context<Self>) {
+    fn session_event(
+        &mut self,
+        id: TabId,
+        event: SessionEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(index) = self.index_of(id) else {
             return;
         };
@@ -465,10 +471,8 @@ impl Workspace {
                 cx.emit(super::WorkspaceEvent::PresenceChanged(id));
             }
             SessionEvent::Pending(list) => session.pending = list,
-            SessionEvent::Link(link) => {
-                session.link = link;
-                cx.emit(super::WorkspaceEvent::TabsChanged);
-            }
+            // The first link can arrive after the dialog has already opened.
+            SessionEvent::Link(link) => self.set_link(id, link, window, cx),
             SessionEvent::ServiceOnline(online) => session.service_online = online,
             SessionEvent::Warning(text) => {
                 // Compatibility warnings stay as a banner; progress notices
@@ -583,7 +587,10 @@ impl Workspace {
     ) {
         if self.share.dialog == Some(id) {
             self.share.invite.update(cx, |field, cx| {
-                field.set_value(link.clone().unwrap_or_default(), window, cx)
+                let value = link.as_deref().unwrap_or_default();
+                if field.value().as_ref() != value {
+                    field.set_value(value.to_owned(), window, cx);
+                }
             });
         }
         if let Some(session) = self
