@@ -74,5 +74,4 @@ and sign-ins** is checked. Recovery data (`workspace.json`) always stays.
 
 The separate unsigned `--release` build rejects the placeholder version
 `0.0.0`. It takes its version from `VEIL_RELEASE_VERSION` when set, as the app
-does. Release workflows still package the GPUI binary with Tauri's NSIS
-bundler until they move to this setup.
+does. Release workflows ship this setup (see `docs/releasing.md`).
