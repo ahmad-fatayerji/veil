@@ -8,6 +8,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
+    Sizable as _,
 };
 
 use super::{Connection, Tab, TabKind, Workspace};
@@ -92,11 +93,18 @@ pub(super) fn render(
                 .debug_selector(move || format!("tab-close-{index}"))
                 .relative()
                 .flex_shrink_0()
-                .size(px(22.))
-                .mr(px(4.))
-                .rounded(px(4.))
-                .text_color(theme.fg_muted)
-                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                .size(px(20.))
+                .mr(px(6.))
+                .rounded_full()
+                .cursor_pointer()
+                .hover({
+                    let fill = theme.hover_fill(1.).blend(theme.fg.opacity(0.04));
+                    move |s| s.bg(fill)
+                })
+                .active({
+                    let fill = theme.hover_fill(1.).blend(theme.fg.opacity(0.1));
+                    move |s| s.bg(fill)
+                })
                 .child(
                     // ● for unsaved changes, replaced by × on hover.
                     div()
@@ -106,7 +114,7 @@ pub(super) fn render(
                         .items_center()
                         .justify_center()
                         .when(dirty, |d| {
-                            d.child(div().size(px(8.)).rounded_full().bg(theme.fg_muted))
+                            d.child(div().size(px(7.)).rounded_full().bg(theme.fg_muted))
                         })
                         .group_hover(group.clone(), |s| s.opacity(0.)),
                 )
@@ -119,7 +127,7 @@ pub(super) fn render(
                         .justify_center()
                         .opacity(if active && !dirty { 1. } else { 0. })
                         .group_hover(group.clone(), |s| s.opacity(1.))
-                        .child(icon(IconName::X, 14., theme.fg_muted)),
+                        .child(icon(IconName::X, 12., theme.fg_muted)),
                 )
                 .on_click(cx.listener(move |w, _, window, cx| {
                     cx.stop_propagation();
@@ -234,9 +242,11 @@ pub(super) fn render(
                 .items_center()
                 .h(px(32.))
                 .flex_shrink_0()
-                .ml(px(4.))
+                .gap(px(2.))
+                .ml(px(6.))
                 .child(
                     crate::ui::IconButton::new("new-document", IconName::Plus)
+                        .small()
                         .tooltip(format!("New document ({})", keybinds.new_document))
                         .turn_on_hover(std::f32::consts::FRAC_PI_2)
                         .on_click(cx.listener(|w, _, window, cx| {
@@ -246,7 +256,7 @@ pub(super) fn render(
                 .child(
                     Button::new("open-or-join")
                         .ghost()
-                        .compact()
+                        .small()
                         .icon(icon(IconName::ChevronDown, 14., theme.fg_muted))
                         .tooltip("Open or join")
                         .dropdown_menu(move |menu, _, _| {

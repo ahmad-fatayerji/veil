@@ -1405,7 +1405,7 @@ impl Render for SettingsView {
                         div()
                             .flex_none()
                             .flex()
-                            .when(!narrow, |d| d.flex_col().w(px(204.)).border_r_1())
+                            .when(!narrow, |d| d.flex_col().w(px(232.)).border_r_1())
                             .when(narrow, |d| d.flex_wrap().w_full().border_b_1())
                             .gap(px(2.))
                             .p(px(if narrow { 6. } else { 12. }))
