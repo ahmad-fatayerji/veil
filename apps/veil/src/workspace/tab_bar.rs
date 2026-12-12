@@ -4,6 +4,7 @@ use gpui::{
     div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
@@ -169,7 +170,7 @@ pub(super) fn render(
                     .child(div().flex_1().min_w_0().truncate().child(label)),
             )
             .children(close_slot)
-            .tooltip(move |window, cx| {
+            .managed_tooltip(move |window, cx| {
                 let theme = tooltip_theme.clone();
                 let label = tooltip_label.clone();
                 let details = details.clone();

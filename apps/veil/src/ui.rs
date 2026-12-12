@@ -6,6 +6,7 @@ use gpui::{
     ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Radians, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{tooltip::Tooltip, Icon};
 pub use gpui_kit_assets::IconName;
 
@@ -173,7 +174,7 @@ impl RenderOnce for IconButton {
             })
             .on_hover(hover.listener())
             .when_some(tooltip, |d, text| {
-                d.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+                d.managed_tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
             })
             .when_some(on_click.filter(|_| !disabled), |d, handler| {
                 d.on_click(move |event, window, cx| handler(event, window, cx))

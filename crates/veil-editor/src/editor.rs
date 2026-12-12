@@ -486,6 +486,14 @@ impl Editor {
         cx.notify();
     }
 
+    /// Like [`Self::select`], but the caret jumps instead of gliding: for a
+    /// view whose caret follows another view of the same document, so it
+    /// does not animate (and redraw its window) for keys typed elsewhere.
+    pub fn select_snapped(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.select(selection, cx);
+        self.caret_glide = None;
+    }
+
     fn blink(&mut self, cx: &mut Context<Self>) {
         if !self.focused || std::mem::take(&mut self.blink_hold) {
             return;

@@ -9,6 +9,7 @@ use gpui::{
     Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
@@ -819,7 +820,7 @@ impl SettingsView {
                                         d.child(icon(IconName::Check, 12., mark))
                                     }),
                             )
-                            .tooltip(move |window, cx| {
+                            .managed_tooltip(move |window, cx| {
                                 gpui_component::tooltip::Tooltip::new(label.clone())
                                     .build(window, cx)
                             })

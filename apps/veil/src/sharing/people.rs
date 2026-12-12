@@ -1,6 +1,7 @@
 //! People: the title bar trigger, the panel, and join requests
 //! (`PeopleButton`, `PeoplePanel`, `JoinRequests`; packages/ui/src/components/people.tsx).
 
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use std::time::Duration;
 
 use gpui::{
@@ -141,7 +142,7 @@ pub fn button(
         .when(stacked, |d| d.pr(px(10.)))
         .rounded_full()
         .on_hover(hover.listener())
-        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .managed_tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
         .child(
             div()
                 .flex()

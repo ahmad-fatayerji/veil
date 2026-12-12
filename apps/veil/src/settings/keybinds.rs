@@ -18,6 +18,7 @@ use crate::{
     ui::kbd,
     ui::ButtonExt as _,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 
 /// Recording state for the Keybinds section.
 pub struct KeybindState {
@@ -171,7 +172,7 @@ impl SettingsView {
                     } else {
                         kbd(current.clone(), theme).into_any_element()
                     })
-                    .tooltip(move |window, cx| {
+                    .managed_tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(format!("Rebind {label}: {current}"))
                             .build(window, cx)
                     })

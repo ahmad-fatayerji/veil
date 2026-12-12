@@ -4,6 +4,7 @@ use gpui::{
     div, prelude::FluentBuilder, px, App, Entity, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
@@ -202,7 +203,7 @@ fn tool_button(
         .bg(bg)
         .when(!pressed, |d| d.hover(move |s| s.bg(hover)))
         .child(icon(tool.icon, 16., fg))
-        .tooltip(move |window, cx| {
+        .managed_tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
         })
         // Keep the document selection while using the toolbar.

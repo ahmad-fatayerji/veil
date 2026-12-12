@@ -1209,7 +1209,8 @@ fn link_selection(
     })
 }
 
-/// Both windows show one document, so they show one caret. Only in rich
+/// Both windows show one document, so they show one caret; the copy jumps
+/// rather than glides, so only the window you type in animates. Only in rich
 /// text on both sides: each Markdown view has offsets of its own. Selecting
 /// an equal selection emits nothing, so the two links never loop.
 fn mirror_selection(from: &Entity<Editor>, to: &gpui::WeakEntity<Editor>, cx: &mut App) {
@@ -1222,7 +1223,7 @@ fn mirror_selection(from: &Entity<Editor>, to: &gpui::WeakEntity<Editor>, cx: &m
     }
     let _ = to.update(cx, |to, cx| {
         if to.mode() == EditorMode::Rich && to.selection() != selection {
-            to.select(selection, cx);
+            to.select_snapped(selection, cx);
         }
     });
 }
