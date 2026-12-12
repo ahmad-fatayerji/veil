@@ -1,16 +1,20 @@
 //! The search box: the query field, the counter and the grouped list.
 
+use std::time::Duration;
+
 use gpui::{
-    div, prelude::FluentBuilder, px, AnyElement, Context, FontWeight, HighlightStyle,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, Window,
+    div, prelude::FluentBuilder, px, AnimationExt as _, AnyElement, Context, FontWeight,
+    HighlightStyle, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    SpringAnimation, StatefulInteractiveElement, Styled, StyledText, Window,
 };
 use gpui_component::input::Input;
 
-use super::{results::Row, Search};
+use super::{results::Row, Search, SearchAction};
 use crate::{
+    keybinds::Keybinds,
+    motion,
     theme::{self, Theme},
-    ui::{icon, IconName},
+    ui::{icon, kbd, IconName},
 };
 
 /// Row and group label heights, used to place the selection highlight.
@@ -128,7 +132,6 @@ impl Search {
                         .gap(px(8.))
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .when(selected, |d| d.bg(theme.surface_selected))
                         .when(!selected, |d| d.hover(|d| d.bg(theme.hover)))
                         .child(self.row_content(row, theme))
                         .children(self.row_trailing(row, theme, cx))
@@ -139,6 +142,7 @@ impl Search {
         }
         div()
             .id("search-list")
+            .relative()
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .max_h(max_height)
@@ -146,18 +150,82 @@ impl Search {
             .pb(px(6.))
             .border_t_1()
             .border_color(theme.border)
+            .children(self.selection_bar(theme))
             .children(children)
             .into_any_element()
     }
 
-    /// The right-hand side of a row (an action's shortcut).
-    fn row_trailing(
-        &self,
-        _row: &Row,
-        _theme: &Theme,
-        _cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        None
+    /// One highlight behind the selected row that slides from row to row:
+    /// its top and bottom edges follow separate springs, the leading edge
+    /// first, like the Settings nav bar.
+    fn selection_bar(&self, theme: &Theme) -> Option<AnyElement> {
+        let row = self.selected?;
+        let labels = self
+            .results
+            .groups
+            .iter()
+            .filter(|(_, rows)| rows.start <= row)
+            .count();
+        let top = LIST_PAD + labels as f32 * LABEL_HEIGHT + row as f32 * ROW_HEIGHT;
+        let bottom = top + ROW_HEIGHT;
+        let (top_spring, bottom_spring) = if self.downward {
+            (motion::TRAIL, motion::LEAD)
+        } else {
+            (motion::LEAD, motion::TRAIL)
+        };
+        let fill = theme.accent_soft;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .with_spring(
+                    "search-selection-top",
+                    SpringAnimation::new(top_spring).to(top),
+                    move |d, top: f32| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left(px(6.))
+                                .right(px(6.))
+                                .rounded(px(6.))
+                                .bg(fill)
+                                .with_spring(
+                                    "search-selection-bottom",
+                                    SpringAnimation::new(bottom_spring).to(bottom),
+                                    move |d, bottom: f32| {
+                                        d.top(px(top)).h(px((bottom - top).max(4.)))
+                                    },
+                                ),
+                        )
+                    },
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The right-hand side of a row: an action's current shortcut.
+    fn row_trailing(&self, row: &Row, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Row::Action(action) = row else {
+            return None;
+        };
+        let binds = cx.try_global::<Keybinds>()?;
+        let shortcut = match action {
+            SearchAction::NewDocument => &binds.new_document,
+            SearchAction::OpenDocument => &binds.open_document,
+            SearchAction::JoinDocument => &binds.join_document,
+            SearchAction::SaveDocument => &binds.save_document,
+            SearchAction::SaveDocumentAs => &binds.save_document_as,
+            SearchAction::CopyInvite => &binds.copy_invite,
+            SearchAction::CloseDocument => &binds.close_document,
+            SearchAction::ToggleOverlay => &binds.toggle_overlay,
+            SearchAction::Share | SearchAction::People | SearchAction::Settings => return None,
+        };
+        let name = format!("search-shortcut-{action:?}");
+        Some(
+            kbd(shortcut.clone(), theme)
+                .debug_selector(move || name.clone())
+                .into_any_element(),
+        )
     }
 }
 
@@ -208,5 +276,12 @@ impl Render for Search {
             .when(!self.results.rows.is_empty(), |d| {
                 d.child(self.render_list(&theme, window, cx))
             })
+            // Opens with a short rise; closing is instant (gpui has no unmount
+            // hook). Reduced motion renders the end state.
+            .with_animation(
+                "search-box-enter",
+                motion::enter(motion::FAST, Duration::ZERO),
+                |d, t| d.relative().top(px(4. * (1. - t))).opacity(t),
+            )
     }
 }

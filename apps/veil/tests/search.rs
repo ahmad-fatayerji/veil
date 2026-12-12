@@ -426,3 +426,65 @@ fn remote_edit_adding_a_match_updates_counter(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(counter(&workspace, cx), "1 of 2");
 }
+
+#[gpui::test]
+fn rows_show_snippet_with_heading_prefix(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    document(&workspace, "# Plan\n\nthe budget is fixed\n", cx);
+    find(&workspace, "budget", cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-row-0").is_some());
+    let row = workspace.read_with(cx, |w, cx| w.search().unwrap().read(cx).rows()[0].clone());
+    let SearchRow::Match {
+        heading, snippet, ..
+    } = row
+    else {
+        panic!("not a match row");
+    };
+    assert_eq!(heading.as_deref(), Some("Plan"));
+    assert_eq!(snippet.hit, "budget");
+}
+
+#[gpui::test]
+fn action_rows_show_live_shortcuts(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    document(&workspace, "text\n", cx);
+    cx.update(|_, cx| {
+        let mut binds = cx.global::<Keybinds>().clone();
+        binds.new_document = "Ctrl+Shift+N".into();
+        cx.set_global(binds);
+    });
+    cx.simulate_keystrokes("ctrl-k");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-shortcut-NewDocument").is_some());
+    assert!(cx.debug_bounds("search-shortcut-Settings").is_none());
+}
+
+#[gpui::test]
+fn clicking_a_row_lands(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let doc = document(&workspace, "x one\n\nx two\n", cx);
+    find(&workspace, "x", cx);
+    let bounds = cx.debug_bounds("search-row-1").expect("second row painted");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!search_open(&workspace, cx));
+    let at = doc.text().rfind('x').unwrap();
+    assert_eq!(
+        editor_selection(&workspace, cx),
+        Selection {
+            anchor: at,
+            head: at + 1
+        }
+    );
+}
+
+#[gpui::test]
+fn renders_with_reduce_motion(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    document(&workspace, "x\n", cx);
+    find(&workspace, "x", cx);
+    assert!(cx.debug_bounds("search-box").is_some());
+    assert!(cx.debug_bounds("search-row-0").is_some());
+}
