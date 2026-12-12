@@ -94,12 +94,15 @@ The user picked approach 1.
 
 ### Opening and keys
 
-- **Ctrl+K is a rebindable keybind.** It is a new `KeybindAction::Search`
-  ("Search", "Find in documents, switch tabs and run actions.") with default
-  `Ctrl+K`. It is listed in Settings > Keybinds and dispatched from
-  `Workspace::on_key_down`. A saved keybinds file without the field gets the
-  default through serde. It is blocked by the same conditions as the other
+- **Ctrl+K is a fixed workspace shortcut, like Ctrl+Tab and Ctrl+1–9 (my
+  call).** It is handled in `Workspace::on_key_down` and yields if a custom
+  keybind already claims Ctrl+K. It is blocked by the same conditions as the
   keybinds (open prompt, Settings, Share dialog, join or capacity dialogs).
+  - **Why it is not a rebindable `KeybindAction`:** keybinds are saved in the
+    `keybinds` object of `overlay.json`. The 1.x Tauri app parses that object
+    with `deny_unknown_fields` (`apps/desktop/src-tauri/src/overlay/settings.rs`).
+    A new `search` field would make 1.x reject the user's whole keybinds object
+    after a downgrade. Making it rebindable later needs its own storage key.
 - **Pressing it again while the box is open** selects the query text and keeps
   the box open.
 - **Esc** closes the box and restores the editor's selection and scroll
@@ -108,11 +111,14 @@ The user picked approach 1.
 - **Up / Down** move the list selection through every row, including actions,
   and wrap at the ends. Page Up / Page Down move by a visible page.
 - **Enter** and **Shift+Enter**:
-  - With a query, they step to the next / previous match **in the current
-    document**, in document order, and wrap. The list selection follows. If the
-    selected row is an action, a tab or an other-tab match, Enter activates it,
-    which is possible only because the user moved there with the arrows or the
-    mouse.
+  - With a query, they step to the next / previous **current-document match
+    row in list order**: Sections rows first, then This document rows, wrapping
+    within those two groups. The editor reveals each match as it is selected.
+    List order is used rather than document order, so the selection never jumps
+    back and forth between the two groups and the morph stays calm.
+  - If the selected row is an action, a tab or an other-tab match, Enter
+    activates it. That is possible only because the user moved there with the
+    arrows or the mouse.
   - With an empty query, Enter runs the selected action.
 - **Ctrl+Enter or a click on a row** opens that row and closes the box:
   - A match in this document: the editor selects the match and gets focus.
@@ -148,8 +154,9 @@ With a query, the groups appear in this order. Empty groups are hidden.
 **With an empty query:** only the Actions group appears, in the order below,
 with the first one selected.
 
-**Counter:** `n of m` counts the current document's matches, including
-headings, with `n` the match the editor is showing. With no matches it shows
+**Counter:** `n of m` counts the current document's body matches, in the
+Enter order above (headings first), with `n` the match the editor is showing.
+A title hit is not counted. With no matches it shows
 `No results`.
 
 **Row cap:** the list shows at most 200 match rows in total. The counter and
@@ -182,16 +189,26 @@ nothing when there is none.
 
 - **Document text: case-insensitive, exact substring.** Text comes from
   `VeilDoc::text()`, which is the body without Markdown syntax, so matches line
-  up with what the editor shows. Offsets are UTF-8 byte offsets into that text,
-  as the editor uses.
+  up with what the editor shows.
+  - Offsets are UTF-8 byte offsets into that text. `text()` is the same
+    `LineIndex` rope whose byte offsets the editor's blocks and
+    `selection_rects` use, so no mapping is expected.
+  - Block kinds (task, rule, quote) are attributes, not text. The builder
+    should still confirm alignment with a test that covers a task line, a
+    rule and a hard break.
   - Lowercasing can change byte lengths (for example `İ`). The matcher must
     fold case while keeping a mapping back to original byte offsets, with a
     char-by-char fold rather than `to_lowercase()` on the whole string.
 - **Action and tab names: loose subsequence matching.** For example
   `cpy inv` → "Copy invite link". Word starts and consecutive runs rank
   higher.
-- **The title is searched as a heading.** A document's title counts as a
-  Sections hit when it matches.
+- **The title is searched as a heading.** A document's title (which lives in
+  the tab's `title_input`, not the editor body) appears as the first Sections
+  row when it matches.
+  - It is not counted in `n of m`, is not highlighted in the editor, and Enter
+    skips it.
+  - Clicking it, or Ctrl+Enter on it, closes the box and focuses the title
+    field with the match selected.
 - **Minimum query length is one character.** A one-letter query highlights
   everything, subject to the row cap.
 
@@ -263,9 +280,18 @@ offset map, heading spans}`. It is rebuilt lazily when the doc version
   - Enter steps through matches
   - Ctrl+Enter on another tab's match switches tab
   - an empty query plus Enter runs New document
-  - the rebound keybind is respected
+  - a custom keybind on Ctrl+K takes precedence
 - **Validation.** Per AGENTS.md, the user does the hands-on testing. Unverified
   native behaviour is reported as such.
+
+## Open question for the user
+
+- **Does the overlay follow?** The overlay shows the same document, but in its
+  own editor with its own scroll position. Search runs in the main window.
+  - Proposed: when you land on a match (click or Ctrl+Enter, not each Enter
+    step), the overlay's editor also scrolls to it, through the same
+    `Editor::reveal`.
+  - Alternative: the overlay stays put.
 
 ## Workflow
 
@@ -283,5 +309,7 @@ offset map, heading spans}`. It is rebuilt lazily when the doc version
 - How the text cache subscribes to changes, whether per tab in `Tab` or in the
   `Search` entity.
 - The precise subsequence-scoring weights.
-- Keyboard handling inside the gpui-component input (Up/Down/Enter must not be
-  swallowed by the input).
+- **Risk: keyboard handling inside the gpui-component input.** Up, Down,
+  Enter and Shift+Enter must reach the search, not be consumed by the
+  `InputState`. Verify this early, using capture-phase key handling on the
+  search layer or the input's `InputEvent::PressEnter`. Goal 1 depends on it.
