@@ -22,21 +22,36 @@ Native window-setting commands require the `main` window. The overlay can read s
 
 ## Verification
 
-The overlay has square corners and a **×** button in its header to hide it without
-ending the document or session. Right-clicking the document in either window
-opens the same context menu: Cut, Copy, Paste and Select all; Bold, Italic,
-Strikethrough and Inline code; **Text style** and **Lists and blocks** submenus
-with the toolbar's commands, checked where they apply; and **Hide overlay** or
-**Show overlay**, whichever changes it. In the overlay that item is always
-**Hide overlay**, and right-clicking its header shows the same menu. A right
-click outside the selection first moves the caret there, so the menu acts on
-the clicked text; a right click inside the selection keeps it. Editing keyboard
-shortcuts remain available.
-The overlay's menu is drawn inside the overlay window and stays within it,
-scrolling when the overlay is shorter than the menu; Escape or an outside click
-dismisses it, and the arrow keys and Enter choose an item. With capture
-exclusion enabled, hovering the overlay close button or a menu item keeps the
-default arrow cursor; their visual hover highlights remain.
+The overlay is a rounded card. Its edge stays visible at any background
+opacity, even 0, so a click that looks outside the card goes to the app behind
+it. At rest the card shows only your text and a small grab bar in a thin strip
+above it. Nothing appears while the pointer is over the text. Moving the pointer
+onto the top strip slides in a slim header within that strip, so it never covers
+text: the connection dot, the document (a switcher when several are open), the
+people here (hidden when the overlay is narrower than 300 px), a **⋯** menu with
+**Show Markdown** / **Show rich text** and **Hide overlay**, and a **×** button
+that hides the overlay without ending the document or session. The header stays
+while one of its menus is open. Drag the strip or an empty part of the header to
+move the overlay; drag any edge or corner to resize it. In click-through mode
+the edge is dashed and a chip shows the restore shortcut ("Ctrl+Alt+V to edit")
+or "Restore from the tray".
+
+With capture exclusion enabled, the mouse pointer stays the default arrow
+everywhere over the overlay: the edges, the strip, buttons, menus and text. A
+pointer that changed shape over empty-looking screen would give the hidden
+window away. Visual hover highlights remain, and hovering the strip or an edge
+shows a small **Move** or **Resize** label at the card's bottom-left instead.
+
+Right-clicking the document in either window opens the same context menu: Cut,
+Copy, Paste and Select all; Bold, Italic, Strikethrough and Inline code; **Text
+style** and **Lists and blocks** submenus with the toolbar's commands, checked
+where they apply; and **Hide overlay** or **Show overlay**, whichever changes
+it. In the overlay that item is always **Hide overlay**. A right click outside
+the selection first moves the caret there, so the menu acts on the clicked text;
+a right click inside the selection keeps it. Editing keyboard shortcuts remain
+available. The overlay's menu is drawn inside the overlay window and stays
+within it, scrolling when the overlay is shorter than the menu; Escape or an
+outside click dismisses it, and the arrow keys and Enter choose an item.
 You can also show it from the control panel, the tray,
 or Ctrl+Alt+Shift+V. Ctrl+Alt+V also restores interaction. In click-through mode,
 use these recovery controls before clicking the button. The overlay can hide
