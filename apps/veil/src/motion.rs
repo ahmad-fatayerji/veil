@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     point, px, Animation, AnimationElement, AnimationExt as _, App, ElementId, Entity, IntoElement,
-    Pixels, Point, ScrollEvent, ScrollHandle, ScrollSource, SpringAnimation, SpringConfig, Styled,
-    Window,
+    Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, SpringAnimation,
+    SpringConfig, Styled, Window,
 };
 
 /// `--dur-fast`.
@@ -161,8 +161,10 @@ pub fn toward(on: bool) -> SpringAnimation<f32> {
 const SCROLL_TAU: f32 = 0.05;
 
 /// A vertical scroller that glides to where mouse-wheel notches send it
-/// instead of jumping a notch at a time. Touchpads and touchscreens already
-/// send fine-grained pixel deltas, so those pass straight through to gpui.
+/// instead of jumping a notch at a time. Anything finer passes straight
+/// through to gpui: pixel deltas from precision touchpads and touchscreens,
+/// and the fractions of a line that other touchpads and free-spinning wheels
+/// send on Windows, which are already smooth.
 ///
 /// Track [`SmoothScroll::handle`] on the scroller, call [`SmoothScroll::wheel`]
 /// from `on_scroll` on its content (a child, so it runs before the
@@ -194,14 +196,15 @@ impl SmoothScroll {
     /// Takes a wheel notch: returns true when it is handled here, so the
     /// caller stops it reaching the scroller.
     pub fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &App) -> bool {
-        if cx.reduce_motion() || event.delta.precise() || event.source == ScrollSource::Touch {
+        let notch = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y.abs() >= 1.,
+            ScrollDelta::Pixels(_) => false,
+        };
+        if cx.reduce_motion() || !notch || event.source == ScrollSource::Touch {
             self.glide = None;
             return false;
         }
         let delta = event.delta.pixel_delta(window.line_height()).y;
-        if delta == Pixels::ZERO {
-            return false;
-        }
         let current = self.handle.offset().y;
         // Notches in quick succession add up; anything else that moved the
         // scroller since (a drag, a key) starts afresh from where it is.
