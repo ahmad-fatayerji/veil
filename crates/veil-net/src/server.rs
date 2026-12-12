@@ -103,23 +103,31 @@ fn path_allowed(path: &str, method: &str) -> bool {
             && method == "POST")
 }
 
+/// The Credential Manager service for host credentials. An isolated debug
+/// profile gets its own service, derived from the profile folder; Veil's
+/// setup derives the same name to remove a preview's sign-ins.
+pub fn keyring_service(settings_dir: Option<&std::ffi::OsStr>) -> String {
+    match settings_dir {
+        Some(dir) => {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            dir.hash(&mut hash);
+            format!("{KEYRING_SERVICE}.preview.{:x}", hash.finish())
+        }
+        None => KEYRING_SERVICE.to_owned(),
+    }
+}
+
 /// The operator-issued host credential, kept in the OS credential store under
 /// the same entry the 1.x desktop app uses, except in isolated debug profiles.
 pub struct Credentials;
 
 impl Credentials {
     fn entry(server: &str) -> Result<keyring::Entry, NetError> {
-        let service = KEYRING_SERVICE.to_owned();
         #[cfg(debug_assertions)]
-        let service = match std::env::var_os("VEIL_TEST_SETTINGS_DIR") {
-            Some(dir) => {
-                use std::hash::{Hash, Hasher};
-                let mut hash = std::collections::hash_map::DefaultHasher::new();
-                dir.hash(&mut hash);
-                format!("{service}.preview.{:x}", hash.finish())
-            }
-            None => service,
-        };
+        let service = keyring_service(std::env::var_os("VEIL_TEST_SETTINGS_DIR").as_deref());
+        #[cfg(not(debug_assertions))]
+        let service = keyring_service(None);
         keyring::Entry::new(&service, &origin(server)?)
             .map_err(|_| "Credential store is unavailable.".into())
     }

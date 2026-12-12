@@ -7,7 +7,7 @@ on:
         type: string
     outputs:
       artifact:
-        description: Same-run executable and provenance artifact
+        description: Same-run executable, setup and provenance artifact
         value: ${{ jobs.build.outputs.artifact }}
 permissions:
   contents: read
@@ -51,6 +51,16 @@ jobs:
           $info = (Get-Item target/release/veil.exe).VersionInfo
           if ($info.ProductVersion -cne $env:VEIL_RELEASE_VERSION -or $info.OriginalFilename -cne 'veil-desktop.exe') {
             throw 'The GPUI executable does not match the release version or installer identity.'
+          }
+      - name: Build the GPUI setup around the compiled executable
+        shell: pwsh
+        run: |
+          $env:VEIL_RELEASE_VERSION = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          node scripts/build-gpui-installer.mjs --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $info = (Get-Item "target/release/bundle/setup/Veil_$($env:VEIL_RELEASE_VERSION)_x64-setup.exe").VersionInfo
+          if ($info.ProductVersion -cne $env:VEIL_RELEASE_VERSION -or $info.OriginalFilename -cne 'veil-setup.exe') {
+            throw 'The setup does not match the release version or setup identity.'
           }
       - name: Record executable provenance
         run: node scripts/native-build-artifact.mjs create target/native-build

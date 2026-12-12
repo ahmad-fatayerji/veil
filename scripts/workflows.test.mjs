@@ -106,26 +106,31 @@ test('unsigned compilation and gated packaging do not repeat frontend or desktop
   const buildCommands = build.jobs.build.steps.map((step) => step.run ?? '').join('\n');
   assert.match(buildCommands, /cargo build --release --locked --timings -p veil --bin veil/);
   assert.match(buildCommands, /ProductVersion -cne \$env:VEIL_RELEASE_VERSION/);
-  assert.doesNotMatch(buildCommands, /pnpm build|tauri build|tauri bundle/);
+  // The GPUI setup embeds the executable, so it is built here, without secrets.
+  assert.match(buildCommands, /node scripts\/build-gpui-installer\.mjs --release/);
   assert.ok(
-    publish.jobs.publish.steps.some((step) =>
-      step.run?.includes('tauri bundle --bundles nsis --no-binary-patching'),
-    ),
+    buildCommands.indexOf('build-gpui-installer.mjs') <
+      buildCommands.indexOf('native-build-artifact.mjs create'),
   );
-  const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.gpui.conf.json', 'utf8'));
-  assert.equal(config.bundle.windows.webviewInstallMode.type, 'skip');
+  assert.doesNotMatch(buildCommands, /pnpm build|tauri build|tauri bundle|tauri signer/);
   const steps = publish.jobs.publish.steps;
+  const publishCommands = steps.map((step) => step.run ?? '').join('\n');
+  // Publication only signs the installer the build produced; no Tauri bundler.
+  assert.match(publishCommands, /tauri signer sign --app-version \$version/);
+  assert.doesNotMatch(publishCommands, /tauri bundle|build-gpui-installer|cargo build/);
+  assert.match(publishCommands, /target\/release\/bundle\/setup\/\*-setup\.exe/);
   const index = (text) => steps.findIndex((step) => step.run?.includes(text));
   for (const command of [
     'native-build-artifact.mjs restore',
     'publish-release.mjs preflight',
-    'tauri bundle',
+    'tauri signer sign',
     'veil-release-verifier',
     'publish-release.mjs publish',
   ])
     assert.ok(index(command) >= 0, `Missing release step: ${command}`);
   assert.ok(index('native-build-artifact.mjs restore') < index('publish-release.mjs preflight'));
-  assert.ok(index('publish-release.mjs preflight') < index('tauri bundle'));
+  assert.ok(index('publish-release.mjs preflight') < index('tauri signer sign'));
+  assert.ok(index('tauri signer sign') < index('veil-release-verifier'));
   assert.ok(index('veil-release-verifier') < index('publish-release.mjs publish'));
   assert.equal(
     steps.find((step) => step.uses?.startsWith('actions/download-artifact@')).with.name,
