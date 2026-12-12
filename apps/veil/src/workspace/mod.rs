@@ -1450,7 +1450,7 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        use gpui_component::{button::ButtonVariants as _, Disableable as _, Sizable as _};
+        use gpui_component::{Disableable as _, Sizable as _};
         let id = tab.id;
         let session = tab.session.as_ref()?;
         let disconnected = self.connection(id) == Connection::Disconnected;
@@ -1459,6 +1459,11 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(12.))
+                .child(crate::ui::icon(
+                    crate::ui::IconName::CircleAlert,
+                    16.,
+                    theme.warning,
+                ))
                 .py(px(8.))
                 .px(px(12.))
                 .rounded(px(8.))
@@ -1470,7 +1475,8 @@ impl Workspace {
         if !disconnected && session.warning.is_none() {
             return None;
         }
-        Some(
+        Some(crate::motion::rise_in(
+            "app-banners",
             div()
                 .flex()
                 .flex_col()
@@ -1498,16 +1504,17 @@ impl Workspace {
                     banner(theme)
                         .child(div().flex_1().child(SharedString::from(warning)))
                         .child(
-                            gpui_component::button::Button::new("banner-dismiss")
-                                .ghost()
+                            crate::ui::IconButton::new("banner-dismiss", crate::ui::IconName::X)
                                 .small()
-                                .icon(crate::ui::icon(crate::ui::IconName::X, 14., theme.fg_muted))
+                                .tooltip("Dismiss")
                                 .on_click(
                                     cx.listener(move |w, _, _, cx| w.dismiss_warning(id, cx)),
                                 ),
                         )
                 })),
-        )
+            -8.,
+            std::time::Duration::ZERO,
+        ))
     }
 
     /// The title bar's Share (hosts and local documents only).
@@ -1713,23 +1720,23 @@ impl Render for Workspace {
             ))
             .child(self.render_toasts(&theme, cx))
             .children(self.settings.clone().map(|view| {
-                div()
-                    .id("settings-scrim")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme.scrim)
-                    .occlude()
-                    .child(
-                        div()
-                            .id("settings-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .on_click(cx.listener(|w, _, window, cx| w.close_settings(window, cx))),
-                    )
-                    .child(view)
+                let scrim =
+                    div()
+                        .id("settings-scrim")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme.scrim)
+                        .occlude()
+                        .child(
+                            div().id("settings-backdrop").absolute().inset_0().on_click(
+                                cx.listener(|w, _, window, cx| w.close_settings(window, cx)),
+                            ),
+                        )
+                        .child(view);
+                crate::motion::fade_in("settings-scrim-enter", scrim)
             }))
             .children(self.render_share_layers(&theme, cx))
             .children(

@@ -1308,7 +1308,7 @@ impl Render for SettingsView {
         let workspace = self.workspace.clone();
         let narrow = window.viewport_size().width <= px(700.);
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
-        div()
+        let card = div()
             .id("settings")
             .occlude()
             .debug_selector(|| "settings-card".into())
@@ -1333,16 +1333,9 @@ impl Render for SettingsView {
                     .border_color(theme.border)
                     .child(heading("Settings"))
                     .child(
-                        div()
-                            .id("settings-close")
-                            .debug_selector(|| "settings-close".into())
-                            .size(px(32.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .hover(|s| s.bg(theme.hover))
-                            .child(icon(IconName::X, 18., theme.fg_muted))
+                        crate::ui::IconButton::new("settings-close", IconName::X)
+                            .selector("settings-close")
+                            .tooltip("Close")
                             .on_click(move |_, window, cx| {
                                 let _ = workspace.update(cx, |w, cx| w.close_settings(window, cx));
                             }),
@@ -1374,20 +1367,40 @@ impl Render for SettingsView {
                                     .px(px(12.))
                                     .rounded(px(6.))
                                     .text_size(px(14.))
-                                    .hover(|s| s.bg(theme.hover))
+                                    .text_color(if current { theme.fg } else { theme.fg_muted })
+                                    .hover(|s| s.bg(theme.hover_fill(1.)).text_color(theme.fg))
                                     .when(current, |d| {
-                                        d.bg(theme.hover).font_weight(FontWeight::MEDIUM).child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(px(10.))
-                                                .w(px(3.))
-                                                .h(px(16.))
-                                                .rounded_full()
-                                                .bg(theme.accent),
-                                        )
+                                        // The selection bar grows from its centre.
+                                        d.bg(theme.hover_fill(1.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left_0()
+                                                    .w(px(3.))
+                                                    .rounded_full()
+                                                    .bg(theme.accent)
+                                                    .with_animation(
+                                                        ("settings-nav-bar", section as usize),
+                                                        motion::enter(
+                                                            motion::BASE,
+                                                            std::time::Duration::ZERO,
+                                                        ),
+                                                        |d, t| {
+                                                            d.top(px(18. - 8. * t)).h(px(16. * t))
+                                                        },
+                                                    ),
+                                            )
                                     })
-                                    .child(icon(glyph, 16., theme.fg_muted))
+                                    .child(icon(
+                                        glyph,
+                                        16.,
+                                        if current {
+                                            theme.accent
+                                        } else {
+                                            theme.fg_muted
+                                        },
+                                    ))
                                     .child(label)
                                     .when(
                                         section == Section::Updates
@@ -1414,9 +1427,14 @@ impl Render for SettingsView {
                             .pt(px(16.))
                             .px(px(24.))
                             .pb(px(24.))
-                            .child(content),
+                            .child(motion::rise_in(
+                                ("settings-section", self.section as usize),
+                                div().child(content),
+                                6.,
+                                std::time::Duration::ZERO,
+                            )),
                     ),
-            )
-            .into_any_element()
+            );
+        motion::rise_in("settings-enter", card, 12., std::time::Duration::ZERO).into_any_element()
     }
 }

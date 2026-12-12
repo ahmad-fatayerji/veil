@@ -6,9 +6,12 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 
+use std::time::Duration;
+
 use crate::{
+    motion,
     theme::{self, Theme},
-    ui::{icon, IconName},
+    ui::{IconButton, IconName},
     workspace::{Choice, Workspace},
 };
 
@@ -28,7 +31,7 @@ pub fn modal(
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    div()
+    let scrim = div()
         .id("modal")
         .absolute()
         .inset_0()
@@ -44,7 +47,8 @@ pub fn modal(
                 .inset_0()
                 .on_click(cx.listener(move |w, _, window, cx| on_close(w, window, cx))),
         )
-        .child(
+        .child(motion::rise_in(
+            "modal-card-enter",
             div()
                 .id("modal-card")
                 .occlude()
@@ -73,15 +77,8 @@ pub fn modal(
                                 .child(title.to_owned()),
                         )
                         .child(
-                            div()
-                                .id("modal-close")
-                                .size(px(32.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .hover(|s| s.bg(theme.hover))
-                                .child(icon(IconName::X, 18., theme.fg_muted))
+                            IconButton::new("modal-close", IconName::X)
+                                .tooltip("Close")
                                 .on_click(
                                     cx.listener(move |w, _, window, cx| on_close(w, window, cx)),
                                 ),
@@ -97,7 +94,10 @@ pub fn modal(
                         .pb(px(24.))
                         .child(body),
                 ),
-        )
+            12.,
+            Duration::ZERO,
+        ));
+    motion::fade_in("modal-enter", scrim)
 }
 
 pub fn render(prompt: &Prompt, theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
