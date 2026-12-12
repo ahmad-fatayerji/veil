@@ -525,6 +525,10 @@ impl Workspace {
         event: &EditorEvent,
         cx: &mut Context<Self>,
     ) {
+        // Clicking into the document closes search; the click places the caret.
+        if matches!(event, EditorEvent::Focused) {
+            self.dismiss_search(cx);
+        }
         let activity = match event {
             EditorEvent::Activity(activity) => Some(*activity),
             EditorEvent::Focused => Some(Activity::Document),

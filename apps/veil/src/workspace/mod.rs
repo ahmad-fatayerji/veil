@@ -6,6 +6,7 @@ mod search;
 mod sharing;
 mod tab_bar;
 
+pub use search::{Row as SearchRow, Search, SearchAction};
 pub use sharing::{display_name, Connection};
 
 use std::{
@@ -167,6 +168,13 @@ pub enum WorkspaceEvent {
     /// A tab's participants (and their cursors) changed.
     PresenceChanged(TabId),
     QuitResolved,
+    /// The user landed on a search match: the overlay shows it too when it
+    /// shows that tab in the same mode.
+    RevealMatch {
+        tab: TabId,
+        range: std::ops::Range<usize>,
+        mode: veil_editor::EditorMode,
+    },
 }
 
 pub struct Workspace {
@@ -185,6 +193,7 @@ pub struct Workspace {
     /// A close or quit is in progress.
     working: bool,
     settings: Option<Entity<SettingsView>>,
+    search: Option<search::hooks::OpenSearch>,
     pub(crate) share: sharing::ShareUi,
     /// The display name sessions last heard.
     shared_name: String,
@@ -225,6 +234,7 @@ impl Workspace {
             recovery_deadline: None,
             working: false,
             settings: None,
+            search: None,
             share: sharing::ShareUi::new(window, cx),
             shared_name: sharing::display_name(cx),
             _watch: Vec::new(),
@@ -456,6 +466,7 @@ impl Workspace {
 
     pub fn select(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(index) = self.index_of(id).filter(|_| self.selected != id) {
+            self.dismiss_search(cx);
             self.tab_scroll.scroll_to_item(index);
             self.selected = id;
             cx.emit(WorkspaceEvent::SelectedChanged(id));
@@ -744,6 +755,7 @@ impl Workspace {
             self.tabs.push(home);
         }
         if self.selected == id {
+            self.dismiss_search(cx);
             let next = index.min(self.tabs.len() - 1);
             self.selected = self.tabs[next].id;
             self.tab_scroll.scroll_to_item(next);
@@ -1276,7 +1288,9 @@ impl Workspace {
     /// App keybinds and tab shortcuts, ahead of the editor (capture phase).
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !event.is_held && event.keystroke.key == "escape" {
-            if self.prompt.is_some() {
+            if self.search.is_some() {
+                self.close_search(true, window, cx);
+            } else if self.prompt.is_some() {
                 self.resolve_prompt(Choice::Cancel, cx);
             } else if self.share.capacity.is_some() {
                 self.resolve_capacity(false, false, window, cx);
@@ -1322,6 +1336,15 @@ impl Workspace {
                 (index + 1) % count
             };
             self.select_index(next, window, cx);
+            true
+        } else if action.is_none()
+            && m.control
+            && !m.alt
+            && !m.shift
+            && !m.platform
+            && keystroke.key == "k"
+        {
+            self.open_search(window, cx);
             true
         } else if let (None, Some(digit)) = (action, physical_digit(keystroke)) {
             // Ctrl+1–8 select a tab and Ctrl+9 the last one, unless a
@@ -1764,6 +1787,7 @@ impl Render for Workspace {
                         .child(view);
                 crate::motion::fade_in("settings-scrim-enter", scrim)
             }))
+            .children(self.render_search_layer())
             .children(self.render_share_layers(&theme, window, cx))
             .children(
                 self.prompt

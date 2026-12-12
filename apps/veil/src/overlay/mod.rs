@@ -615,6 +615,15 @@ impl OverlayView {
                         }
                     }
                     WorkspaceEvent::QuitResolved => {}
+                    WorkspaceEvent::RevealMatch { tab, range, mode } => {
+                        if this.tab() == Some(*tab) {
+                            if let Some(editor) = this.editor().cloned() {
+                                if editor.read(cx).mode() == *mode {
+                                    editor.update(cx, |e, cx| e.reveal(range.clone(), cx));
+                                }
+                            }
+                        }
+                    }
                 },
             ),
             cx.observe_in(&overlay, window, |this, _, window, cx| {

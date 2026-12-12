@@ -93,12 +93,18 @@ impl TextCache {
         text
     }
 
+    /// Tab `key`'s text as last fetched with [`Self::get`].
+    pub fn text(&self, key: u64) -> Option<&TabText> {
+        self.entries.get(&key).map(|(_, text)| text)
+    }
+
     /// Forgets tabs that are no longer open.
     pub fn retain(&mut self, keys: &[u64]) {
         self.entries.retain(|key, _| keys.contains(key));
     }
 
     /// How many times a document was read (for tests).
+    #[cfg(test)]
     pub fn builds(&self) -> usize {
         self.builds
     }
