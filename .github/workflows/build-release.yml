@@ -30,7 +30,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           cache: true
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
         id: rust-cache
         with:
@@ -42,8 +42,16 @@ jobs:
           NATIVE_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           NATIVE_CACHE_NAMESPACE: windows-desktop-release-v1
         run: node scripts/native-build-diagnostics.mjs
-      - name: Compile production executable without signing or bundling
-        run: pnpm --filter @veil/desktop exec -- tauri build --no-bundle -- --locked --timings
+      - name: Compile the GPUI client without signing or bundling
+        shell: pwsh
+        run: |
+          $env:VEIL_RELEASE_VERSION = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          cargo build --release --locked --timings -p veil --bin veil
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $info = (Get-Item target/release/veil.exe).VersionInfo
+          if ($info.ProductVersion -cne $env:VEIL_RELEASE_VERSION -or $info.OriginalFilename -cne 'veil-desktop.exe') {
+            throw 'The GPUI executable does not match the release version or installer identity.'
+          }
       - name: Record executable provenance
         run: node scripts/native-build-artifact.mjs create target/native-build
       - id: artifact

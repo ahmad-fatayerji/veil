@@ -181,8 +181,10 @@ and cleanup. Same-PC browser/native tests do not prove these deployment conditio
 ## Compatibility before joining
 
 Release-maintained app metadata declares `appVersion`, `serverProtocols` and
-`peerProtocols`; current implementations support API generation 2 and peer
-generation 1. Server capabilities advertise `compatibility: 1`, `serverVersion`
+`peerProtocols`. Veil 2 for Windows uses server API 2 and peer generation 2
+(Loro). Veil 1.x and the legacy web client use server API 2 and peer generation 1
+(Yjs). A shared session requires everyone to use the same peer generation.
+Update every participant to Veil 2 before sharing. Server capabilities advertise `compatibility: 1`, `serverVersion`
 and `serverProtocols`. Package versions are descriptive; mutually implemented
 protocol generations determine whether admission is supported.
 
@@ -221,6 +223,15 @@ Never declare unsupported generations or infer compatibility from equal versions
 
 ## Short links and guest approval
 
+Within one desktop workspace, a session can be open in only one tab. The workspace
+remembers hosted links, including previous reset links, and reserves links as soon
+as a join starts. Reusing a known link is rejected locally before any server
+request, including while another tab is still resolving it. Retained invitations
+that contain a session identity are also checked locally. An unfamiliar short
+link still requires lookup to discover its encrypted session identity; that
+identity is checked before admission. Closing a session or cancelling a join
+releases that tab's reservations. Link history is held only in memory.
+
 The server address remains readable; the 22-character unpadded Base64url code
 contains 128 random bits. It is a secret: share privately and redact the entire
 link from reports. Opening or pasting only validates the link locally. Lookup and
@@ -234,8 +245,10 @@ cancel and requests expire after two minutes. Pending tickets cannot request rel
 credentials or exchange established signaling. The host withholds its signed key
 exchange and document transport until it approves.
 
-Changing mode keeps the same link and affects new requests. Existing waiting
-requests still require a decision, and connected collaborators remain connected.
+Changing mode keeps the same link. Selecting Auto join also admits existing
+waiting requests once their encrypted guest handshakes have been validated.
+Selecting Require approval affects new requests; already admitted collaborators
+remain connected.
 Guests retry the encrypted initial handshake every two seconds until the host
 authenticates or the join deadline expires (two minutes for short links, thirty
 seconds for retained long links). Cancellation stops retries. This recovers a
@@ -261,3 +274,22 @@ accepted. Upgrade the server before distributing this client. Source PRs do not
 authorize deployment or release publication.
 
 Coordinated short-link server support: [server PR #5](https://github.com/ahmad-fatayerji/veil-server/pull/5).
+
+## Markdown presence in the Windows client
+
+The focused editor in the active window publishes the participant's activity.
+Typing and selecting return to in-document activity after two idle seconds.
+Blur and tab switches clear the cursor. Only editors in the same mode draw
+each other's cursors and selections. Mixed views still show activity in People.
+
+Peer generation 2 supports an optional `markdownV1` binary value in the Loro
+presence map. Its 40 bytes contain the SHA-256 digest of the canonical Markdown
+serialization and two little-endian unsigned 32-bit UTF-8 byte offsets for the
+anchor and head. The sender omits rich `anchor` and `head` fields in source mode.
+Older peers ignore the extra key and continue receiving activity. The server
+does not interpret this peer data. Signaling and relay behavior are unchanged.
+
+Each editor maps local Markdown spelling to matching spans in the canonical
+serialization. A remote edit moves the local sticky selection and refreshes
+the published offsets. Unmatched spans, mismatched document revisions and
+invalid byte boundaries hide the marker until it can be placed safely.

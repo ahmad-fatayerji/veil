@@ -59,6 +59,23 @@ test('the aggregate gate rejects unexpected skips and accepts only explicit omis
   assert.ok(ci.on.schedule.length);
   assert.match(ci.jobs.networking.env.VEIL_NETWORK_MODE, /extended/);
 });
+test('all document tests run in parallel with the rest of the Rust workspace', () => {
+  const { rust, document, javascript } = workflow('ci').jobs;
+  assert.ok(
+    rust.steps.some(
+      (s) =>
+        s.run === 'cargo test --workspace --exclude veil-doc --locked --timings --no-fail-fast',
+    ),
+  );
+  assert.ok(
+    document.steps.some((s) => s.run === 'cargo test -p veil-doc --release --locked --timings'),
+  );
+  assert.ok(document.steps.some((s) => s.run?.includes('--test perf -- --ignored')));
+  assert.equal(
+    javascript.steps.find((s) => s.run === 'pnpm test:release').if,
+    "needs.plan.outputs.release != 'true'",
+  );
+});
 test('signing waits for exact-source validation and stable release excludes feature merges', () => {
   for (const name of ['beta', 'release']) {
     const value = workflow(name);
@@ -87,8 +104,16 @@ test('unsigned compilation and gated packaging do not repeat frontend or desktop
   assert.equal(build.permissions.contents, 'read');
   assert.equal(build.jobs.build.steps[0].with.ref, '${{ inputs.ref }}');
   const buildCommands = build.jobs.build.steps.map((step) => step.run ?? '').join('\n');
-  assert.match(buildCommands, /tauri build --no-bundle -- --locked --timings/);
-  assert.doesNotMatch(buildCommands, /pnpm build|tauri bundle/);
+  assert.match(buildCommands, /cargo build --release --locked --timings -p veil --bin veil/);
+  assert.match(buildCommands, /ProductVersion -cne \$env:VEIL_RELEASE_VERSION/);
+  assert.doesNotMatch(buildCommands, /pnpm build|tauri build|tauri bundle/);
+  assert.ok(
+    publish.jobs.publish.steps.some((step) =>
+      step.run?.includes('tauri bundle --bundles nsis --no-binary-patching'),
+    ),
+  );
+  const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.gpui.conf.json', 'utf8'));
+  assert.equal(config.bundle.windows.webviewInstallMode.type, 'skip');
   const steps = publish.jobs.publish.steps;
   const index = (text) => steps.findIndex((step) => step.run?.includes(text));
   for (const command of [
@@ -223,6 +248,17 @@ test('stable publication skips validation only when identical full validation is
 
 test('relay transports run as parallel network regression jobs', () => {
   const job = workflow('ci').jobs.networking;
+  const server = job.steps.find((step) => step.with?.repository === 'ahmad-fatayerji/veil-server');
+  assert.match(server.with.ref, /^[a-f0-9]{40}$/);
+  assert.equal(server.with.path, '.ci/veil-server');
+  assert.equal(job.env.VEIL_SERVER_SOURCE, '${{ github.workspace }}/.ci/veil-server');
+  assert.ok(
+    job.steps.some(
+      (step) =>
+        step.run?.startsWith('cmp ') &&
+        step.run.includes('.ci/veil-server/fixtures/signaling-v2.json'),
+    ),
+  );
   assert.deepEqual(job.strategy.matrix.transport, ['udp', 'tcp']);
   assert.equal(job.strategy['fail-fast'], false);
   assert.equal(job.env.VEIL_TURN_TRANSPORT, '${{ matrix.transport }}');

@@ -7,3 +7,4 @@ dist/
 test-results/
 playwright-report/
 apps/desktop/src-tauri/gen/
+vendor/

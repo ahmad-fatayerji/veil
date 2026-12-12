@@ -50,6 +50,23 @@ The required **CI gate** accepts a skipped job only when the successful selector
 
 Full validation runs for PRs into `main`, protected branch pushes, explicit dispatches, release workflow calls and the nightly schedule (02:23 UTC on the default branch). It includes both transports and the extended six-peer handover, recovery, capacity and signaling outage suite. The UDP and TCP relay passes run as parallel jobs. Stable publication reuses the release PR's gate instead of validating again when that gate ran full validation on exactly the merged source tree (it logs `CI_SOURCE_TREE` and `CI_FULL_VALIDATION`); otherwise it validates normally. Draft release PRs still cannot satisfy stable merge policy until finalized; beta publication uses **Candidate validation**. Browser tests compile the embedded host separately before starting Playwright, avoiding compilation within its startup deadline. PR Rust caches restore but do not upload; protected branch/full runs maintain the shared caches. Superseded runs cancel and browser failure artifacts are retained. PR checks never receive signing secrets. Interactive overlay/P2P/update acceptance remains separate.
 
+## Native Windows release
+
+Veil 2 ships the GPUI client. The release coordinator still owns the version
+in the root package and the installer configuration. Unsigned compilation
+passes that version to the Rust build as `VEIL_RELEASE_VERSION`. The app uses
+it for Windows resources, sharing metadata, Settings and the signed updater.
+Unversioned developer builds keep update installation disabled.
+
+The build job compiles `veil.exe` with Cargo and checks its Windows product
+version and original filename. It hands that binary to the existing signed
+NSIS process under the installed name `veil-desktop.exe`. The bundler uses
+`tauri.gpui.conf.json` to skip WebView2 and `--no-binary-patching` to preserve
+the verified executable. The separate preview installer remains isolated.
+
+Server API 2 supports both generations. Native clients require peer generation 2.
+Veil 1.x clients use generation 1 and must update before joining a Veil 2 session.
+
 ## Build performance and release gates
 
 Beta and stable releases select one exact source SHA, then run candidate validation and unsigned production compilation concurrently. Publication requires both to succeed. The unsigned build receives no release/signing secrets and uploads only `veil-desktop.exe` and `native-build.json`, with source SHA, version, platform, SHA-256 checksum, run ID and attempt. Publication downloads that named artifact from its own workflow run, checks provenance against the checkout, performs release preflight, and runs `tauri bundle --bundles nsis` to package/sign the existing executable. No frontend or desktop compilation runs in publication. Earlier successful build attempts from the same run may be reused when failed publication jobs are retried; artifacts from another run, another SHA/version, or a future attempt are rejected.
@@ -58,7 +75,7 @@ Installer signature/version/tamper verification lives in the lightweight `veil-r
 
 Windows Rust caches use explicit purpose-specific namespaces: `windows-rust-checks-v1`, `windows-desktop-debug-v1`, `windows-desktop-release-v1` (shared by beta and stable), and `windows-release-verifier-v1`. Cache keys retain toolchain, Cargo manifests/lockfile and compiler-environment invalidation. Dependency caches exclude workspace executables and incremental artifacts; the executable handoff uses a same-run artifact instead. Cold runs after this cache migration still need to populate their new namespaces.
 
-Windows CI sets `CARGO_PROFILE_DEV_DEBUG=1` and `CARGO_PROFILE_TEST_DEBUG=1`, retaining line diagnostics with smaller debug artifacts. Local development defaults and production optimization are unchanged. Tauri's existing build hook builds web and desktop assets once; Windows Rust checks and JavaScript validation still build the frontend where needed. The `pnpm ... exec -- tauri ... -- --locked --timings` form preserves Cargo arguments through pnpm's command-line parser.
+Windows CI sets `CARGO_PROFILE_DEV_DEBUG=1` and `CARGO_PROFILE_TEST_DEBUG=1`, retaining line diagnostics with smaller debug artifacts. The Windows document job runs the complete veil-doc suite in release mode alongside the rest of the workspace tests. It reuses that compilation for performance budgets. The aggregate gate requires both jobs for native changes. Local development defaults and production optimization are unchanged. Tauri's existing build hook builds web and desktop assets once; Windows Rust checks and JavaScript validation still build the frontend where needed. The `pnpm ... exec -- tauri ... -- --locked --timings` form preserves Cargo arguments through pnpm's command-line parser.
 
 Linux jobs pin `ubuntu-24.04` rather than following `ubuntu-latest` image migrations. JavaScript Actions use Node 24-compatible releases; the application toolchain remains Node 22 and pnpm 10 as declared in the repository. Node setup runs before pnpm installation, and pnpm's setup Action owns dependency caching. Workflow maintenance follows feature/stabilization PRs; management Actions running on `main` adopt those changes when the reviewed release merges.
 
