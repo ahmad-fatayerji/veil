@@ -577,7 +577,11 @@ impl Handle {
 }
 
 /// The strip above the text that holds the grab bar and the header.
-const STRIP_HEIGHT: f32 = 26.;
+const STRIP_HEIGHT: f32 = 28.;
+/// The edge and corner resize zones (`resize_handles`): the header's
+/// controls stay clear of them so a press never resizes by surprise.
+const EDGE: f32 = 6.;
+const CORNER: f32 = 12.;
 
 /// The overlay window's root view.
 pub struct OverlayView {
@@ -811,7 +815,7 @@ impl OverlayView {
         let grip = div()
             .debug_selector(|| "overlay-grip".into())
             .absolute()
-            .top(px(8.))
+            .top(px(12.))
             .left_0()
             .right_0()
             .flex()
@@ -919,12 +923,14 @@ impl OverlayView {
                 let theme = theme.clone();
                 left.child(
                     div()
+                        .flex()
                         .min_w_0()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             Button::new("overlay-switcher")
                                 .ghost()
                                 .xsmall()
+                                .max_w_full()
                                 .label(title.clone())
                                 .icon(icon(IconName::ChevronDown, 12., theme.fg_muted))
                                 .tooltip(format!("Switch document, current: {title}"))
@@ -1029,6 +1035,7 @@ impl OverlayView {
         };
         let close_overlay = self.overlay.clone();
         let close = icon_button("overlay-close", IconName::X, close_tooltip, false, theme)
+            .flex_shrink_0()
             .on_click(move |_, _, cx| {
                 close_overlay.update(cx, |o, cx| o.set_visible(false, cx));
             });
@@ -1039,8 +1046,10 @@ impl OverlayView {
             .flex()
             .items_center()
             .gap(px(4.))
-            .pl(px(10.))
-            .pr(px(3.))
+            // Below the top resize band and inside the corner zones.
+            .pt(px(EDGE))
+            .pl(px(CORNER))
+            .pr(px(CORNER))
             .bg(theme.surface_raised)
             .border_b_1()
             .border_color(theme.fg.opacity(0.08))
@@ -1086,7 +1095,7 @@ impl OverlayView {
                 // The overlay has no toolbar row: a saved Toolbar choice
                 // means the selection bubble.
                 .when(controls != Formatting::None, |d| {
-                    d.children(toolbar::bubble(editor, theme, window, cx))
+                    d.children(toolbar::bubble(editor, px(STRIP_HEIGHT), theme, window, cx))
                 })
                 .into_any_element()
         } else {
@@ -1181,8 +1190,6 @@ fn arrow_cursor() -> impl IntoElement {
 /// The edge and corner grab areas.
 fn resize_handles(excluded: bool, cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
     use Edge::*;
-    const EDGE: f32 = 6.;
-    const CORNER: f32 = 12.;
     [
         North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest,
     ]

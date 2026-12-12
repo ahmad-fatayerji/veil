@@ -356,10 +356,14 @@ pub fn render(
 
 /// The bubble's width, for centring it on the selection.
 const BUBBLE_WIDTH: f32 = 148.;
+/// The bubble's height.
+const BUBBLE_HEIGHT: f32 = 34.;
 
 /// Selection actions float above the text and stay inside the overlay.
+/// `top` is the window y where the editor's view starts.
 pub(crate) fn bubble(
     editor: &Entity<Editor>,
+    top: gpui::Pixels,
     theme: &Theme,
     window: &Window,
     cx: &App,
@@ -371,10 +375,12 @@ pub(crate) fn bubble(
     }
     let start = e.window_point_for_offset(selection.range().start);
     let end = e.window_point_for_offset(selection.range().end);
-    if end.y < px(32.) || start.y > window.viewport_size().height {
+    // Hidden once the selection has scrolled out of view above.
+    if end.y < top || start.y > window.viewport_size().height {
         return None;
     }
-    let below = start.y < px(76.);
+    // Below the selection when there is no room for the bubble above it.
+    let below = start.y < top + px(BUBBLE_HEIGHT + 8.);
     let x = if start.y == end.y {
         (start.x + end.x) / 2.
     } else {
