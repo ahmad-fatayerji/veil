@@ -14,9 +14,15 @@ path = "src/main.rs"
 name = "veil_setup"
 path = "src/lib.rs"
 
+[features]
+# Embeds veil-desktop.exe and the uninstaller (see build.rs). Without it,
+# the binary is the uninstaller.
+payload = ["dep:zstd"]
+
 [dependencies]
 semver = "1"
 tempfile = "3"
+zstd = { version = "0.13", optional = true }
 dirs = "7"
 
 [target.'cfg(windows)'.dependencies]
@@ -29,12 +35,14 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_Security_Credentials",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]
 semver = "1"
+zstd = { version = "0.13", optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
