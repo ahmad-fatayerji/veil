@@ -624,6 +624,12 @@ impl SettingsView {
         )
     }
 
+    /// Whether the name field has the caret.
+    pub fn editing_name(&self, window: &Window, cx: &gpui::App) -> bool {
+        use gpui::Focusable as _;
+        self.name.focus_handle(cx).contains_focused(window, cx)
+    }
+
     pub(crate) fn choices<T: Copy + Eq + 'static>(
         theme: &Theme,
         current: T,
@@ -997,7 +1003,10 @@ impl SettingsView {
             .child(group("Profile", theme).child(card(theme).child(row(
                 "Your name",
                 Some("Shown to people in your documents."),
-                div().w(px(220.)).child(Input::new(&self.name)),
+                div()
+                    .debug_selector(|| "settings-name".into())
+                    .w(px(220.))
+                    .child(Input::new(&self.name)),
                 true,
                 theme,
             ))))
@@ -1363,9 +1372,13 @@ impl Render for SettingsView {
         let workspace = self.workspace.clone();
         let narrow = window.viewport_size().width <= px(700.);
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
+        let release = workspace.clone();
         let card = div()
             .id("settings")
             .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                let _ = release.update(cx, |w, cx| w.release_field(window, cx));
+            })
             .debug_selector(|| "settings-card".into())
             .w(px(760.))
             .max_w(window.viewport_size().width - px(32.))

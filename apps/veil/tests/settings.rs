@@ -337,3 +337,24 @@ fn accent_button_stays_inside_row_and_toggles_palette(cx: &mut TestAppContext) {
     click("accent-disclosure", cx);
     assert!(cx.debug_bounds("accent-grid").is_none());
 }
+
+#[gpui::test]
+fn clicking_away_leaves_the_name_field(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, _, cx) = open(&dir, cx);
+    let view = settings(&workspace, Section::General, cx);
+    let editing =
+        |cx: &mut VisualTestContext| view.update_in(cx, |s, window, cx| s.editing_name(window, cx));
+
+    click("settings-name", cx);
+    assert!(editing(cx), "clicking the field puts the caret in it");
+
+    // Empty space in the card, beside the Settings heading.
+    let card = cx.debug_bounds("settings-card").unwrap();
+    cx.simulate_click(
+        card.origin + gpui::point(gpui::px(320.), gpui::px(30.)),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(!editing(cx), "clicking elsewhere leaves the field");
+}

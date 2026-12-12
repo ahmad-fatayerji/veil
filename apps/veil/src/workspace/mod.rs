@@ -1037,6 +1037,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A press on empty space in a dialog, Settings or the start screen
+    /// leaves the text field it came from. Inputs and buttons mark their own
+    /// presses (`prevent_default`) and keep them; the workspace takes focus,
+    /// so its shortcuts keep working.
+    pub fn release_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.default_prevented() && !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }

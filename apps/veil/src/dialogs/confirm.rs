@@ -53,6 +53,10 @@ pub fn modal(
             div()
                 .id("modal-card")
                 .occlude()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|w, _, window, cx| w.release_field(window, cx)),
+                )
                 .max_h(gpui::relative(0.92))
                 .overflow_y_scroll()
                 .w(px(480.))

@@ -368,6 +368,10 @@ pub fn render(
         .relative()
         .size_full()
         .id("start-scroll")
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|w, _, window, cx| w.release_field(window, cx)),
+        )
         .overflow_y_scroll()
         .flex()
         .flex_col()
