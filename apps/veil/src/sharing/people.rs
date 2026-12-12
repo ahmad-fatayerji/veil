@@ -521,7 +521,7 @@ pub fn panel(
                         .tooltip(if done { "Copied" } else { "Copy invite link" })
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
-                            let _ = workspace.update(cx, |w, cx| w.copy_invite(id, false, cx));
+                            let _ = workspace.update(cx, |w, cx| w.copy_invite(id, true, cx));
                             copied.update(cx, |copied, cx| {
                                 *copied = true;
                                 cx.notify();

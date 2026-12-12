@@ -513,7 +513,7 @@ pub fn render(
                 ),
         )
         .child(muted(
-            "The control panel remains capturable. Results vary by tool and mode; test before sharing.",
+            "The control panel remains capturable. Results vary by capture tool and mode, so check a recording before relying on it.",
             theme,
         ));
 

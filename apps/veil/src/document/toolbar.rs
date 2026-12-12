@@ -13,7 +13,6 @@ use veil_editor::{Command, Editor, EditorMode};
 
 use crate::{
     theme::Theme,
-    ui::ButtonExt as _,
     ui::{icon, kbd, separator, IconName},
 };
 
@@ -242,7 +241,6 @@ pub(crate) fn toolbar(
     let more_editor = editor.clone();
     let menu_theme = theme.clone();
     let style_button = Button::new("text-style")
-        .sized()
         .ghost()
         .w(px(if narrow {
             84.

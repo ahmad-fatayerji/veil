@@ -93,7 +93,13 @@ pub fn render(
         let color = if problem { theme.danger } else { theme.accent };
         let fill = theme.hover_fill(1.);
         motion::rise_in(
-            SharedString::from(format!("statusbar-update-{label}")),
+            // Keyed on the kind of note, not its text: progress must not
+            // replay the entrance on every percent.
+            if problem {
+                "statusbar-update-problem"
+            } else {
+                "statusbar-update"
+            },
             div()
                 .id("statusbar-update")
                 .debug_selector(|| "statusbar-update".into())

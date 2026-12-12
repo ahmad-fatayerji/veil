@@ -35,7 +35,6 @@ use crate::{
     app::AppDirs,
     keybinds::Keybinds,
     theme::Theme,
-    ui::ButtonExt as _,
     ui::{icon, kbd, IconName},
     workspace::{Connection, TabId, TabKind, Workspace, WorkspaceEvent},
 };
@@ -814,7 +813,6 @@ impl OverlayView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             Button::new("overlay-switcher")
-                                .sized()
                                 .ghost()
                                 .label(title.clone())
                                 .icon(icon(IconName::ChevronDown, 14., theme.fg_muted))

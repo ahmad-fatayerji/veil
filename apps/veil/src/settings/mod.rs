@@ -1424,7 +1424,12 @@ impl Render for SettingsView {
                                             && crate::updates::attention(cx),
                                         |d| {
                                             d.child(
-                                                div().size(px(7.)).rounded_full().bg(theme.accent),
+                                                div()
+                                                    .ml_auto()
+                                                    .text_size(px(11.))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(theme.accent)
+                                                    .child("Update"),
                                             )
                                         },
                                     )

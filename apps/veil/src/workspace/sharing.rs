@@ -763,8 +763,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Copy invite link (menu, shortcut, People); the dialog's Copy says "Link copied.".
-    pub fn copy_invite(&mut self, id: TabId, from_dialog: bool, cx: &mut Context<Self>) {
+    /// Copy invite link. The menu and shortcut announce it with a notice; the
+    /// dialog and People copy buttons confirm it themselves (`quiet`).
+    pub fn copy_invite(&mut self, id: TabId, quiet: bool, cx: &mut Context<Self>) {
         let Some(link) = self
             .tab(id)
             .and_then(|t| t.session.as_ref())
@@ -774,14 +775,9 @@ impl Workspace {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
-        self.show_notice(
-            if from_dialog {
-                "Link copied."
-            } else {
-                "Invite link copied."
-            },
-            cx,
-        );
+        if !quiet {
+            self.show_notice("Invite link copied.", cx);
+        }
     }
 
     // People ----------------------------------------------------------------
