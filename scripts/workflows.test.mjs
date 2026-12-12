@@ -104,8 +104,16 @@ test('unsigned compilation and gated packaging do not repeat frontend or desktop
   assert.equal(build.permissions.contents, 'read');
   assert.equal(build.jobs.build.steps[0].with.ref, '${{ inputs.ref }}');
   const buildCommands = build.jobs.build.steps.map((step) => step.run ?? '').join('\n');
-  assert.match(buildCommands, /tauri build --no-bundle -- --locked --timings/);
-  assert.doesNotMatch(buildCommands, /pnpm build|tauri bundle/);
+  assert.match(buildCommands, /cargo build --release --locked --timings -p veil --bin veil/);
+  assert.match(buildCommands, /ProductVersion -cne \$env:VEIL_RELEASE_VERSION/);
+  assert.doesNotMatch(buildCommands, /pnpm build|tauri build|tauri bundle/);
+  assert.ok(
+    publish.jobs.publish.steps.some((step) =>
+      step.run?.includes('tauri bundle --bundles nsis --no-binary-patching'),
+    ),
+  );
+  const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.gpui.conf.json', 'utf8'));
+  assert.equal(config.bundle.windows.webviewInstallMode.type, 'skip');
   const steps = publish.jobs.publish.steps;
   const index = (text) => steps.findIndex((step) => step.run?.includes(text));
   for (const command of [

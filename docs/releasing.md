@@ -50,6 +50,23 @@ The required **CI gate** accepts a skipped job only when the successful selector
 
 Full validation runs for PRs into `main`, protected branch pushes, explicit dispatches, release workflow calls and the nightly schedule (02:23 UTC on the default branch). It includes both transports and the extended six-peer handover, recovery, capacity and signaling outage suite. The UDP and TCP relay passes run as parallel jobs. Stable publication reuses the release PR's gate instead of validating again when that gate ran full validation on exactly the merged source tree (it logs `CI_SOURCE_TREE` and `CI_FULL_VALIDATION`); otherwise it validates normally. Draft release PRs still cannot satisfy stable merge policy until finalized; beta publication uses **Candidate validation**. Browser tests compile the embedded host separately before starting Playwright, avoiding compilation within its startup deadline. PR Rust caches restore but do not upload; protected branch/full runs maintain the shared caches. Superseded runs cancel and browser failure artifacts are retained. PR checks never receive signing secrets. Interactive overlay/P2P/update acceptance remains separate.
 
+## Native Windows release
+
+Veil 2 ships the GPUI client. The release coordinator still owns the version
+in the root package and the installer configuration. Unsigned compilation
+passes that version to the Rust build as `VEIL_RELEASE_VERSION`. The app uses
+it for Windows resources, sharing metadata, Settings and the signed updater.
+Unversioned developer builds keep update installation disabled.
+
+The build job compiles `veil.exe` with Cargo and checks its Windows product
+version and original filename. It hands that binary to the existing signed
+NSIS process under the installed name `veil-desktop.exe`. The bundler uses
+`tauri.gpui.conf.json` to skip WebView2 and `--no-binary-patching` to preserve
+the verified executable. The separate preview installer remains isolated.
+
+Server API 2 supports both generations. Native clients require peer generation 2.
+Veil 1.x clients use generation 1 and must update before joining a Veil 2 session.
+
 ## Build performance and release gates
 
 Beta and stable releases select one exact source SHA, then run candidate validation and unsigned production compilation concurrently. Publication requires both to succeed. The unsigned build receives no release/signing secrets and uploads only `veil-desktop.exe` and `native-build.json`, with source SHA, version, platform, SHA-256 checksum, run ID and attempt. Publication downloads that named artifact from its own workflow run, checks provenance against the checkout, performs release preflight, and runs `tauri bundle --bundles nsis` to package/sign the existing executable. No frontend or desktop compilation runs in publication. Earlier successful build attempts from the same run may be reused when failed publication jobs are retried; artifacts from another run, another SHA/version, or a future attempt are rejected.

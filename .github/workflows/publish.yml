@@ -72,7 +72,14 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm --filter @veil/desktop exec -- tauri bundle --bundles nsis
+        run: pnpm --filter @veil/desktop exec -- tauri bundle --bundles nsis --no-binary-patching --config src-tauri/tauri.gpui.conf.json
+      - name: Check that packaging preserved the validated executable
+        shell: pwsh
+        run: |
+          $expected = (Get-FileHash target/native-build/veil-desktop.exe).Hash
+          if ((Get-FileHash target/release/veil-desktop.exe).Hash -cne $expected) {
+            throw 'Packaging changed the validated GPUI executable.'
+          }
       - name: Generate verified release assets
         shell: pwsh
         run: |
