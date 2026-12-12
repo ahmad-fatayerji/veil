@@ -7,7 +7,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
-    Disableable as _, Sizable as _,
+    Disableable as _,
 };
 use veil_platform::{overlay_settings::Formatting, CaptureSupport};
 
@@ -285,6 +285,7 @@ pub fn render(
                 div()
                     .flex()
                     .items_end()
+                    .gap(px(8.))
                     .child(
                         div().flex_1().min_w_0().child(range_row(
                             "Window opacity",
@@ -302,44 +303,6 @@ pub fn render(
                             theme,
                         )),
                     )
-                    // The link sits on the divider, so both sliders are the
-                    // same length.
-                    .child({
-                        let line = if linked {
-                            theme.accent.opacity(0.55)
-                        } else {
-                            theme.border
-                        };
-                        div()
-                            .flex_shrink_0()
-                            .w(px(28.))
-                            .self_stretch()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(div().w(px(1.)).flex_1().bg(line))
-                            .child(
-                                Button::new("overlay-link")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(icon(
-                                        if linked {
-                                            IconName::Link2
-                                        } else {
-                                            IconName::Unlink2
-                                        },
-                                        14.,
-                                        if linked { theme.accent } else { theme.fg_muted },
-                                    ))
-                                    .tooltip(if linked {
-                                        "Unlink opacities"
-                                    } else {
-                                        "Link opacities"
-                                    })
-                                    .on_click(link),
-                            )
-                            .child(div().w(px(1.)).h(px(10.)).bg(line))
-                    })
                     .child(
                         div().flex_1().min_w_0().child(range_row(
                             "Text opacity",
@@ -358,6 +321,15 @@ pub fn render(
                         )),
                     ),
             )
+            .child(row(
+                "Link opacities",
+                Some("Move the window and text sliders together."),
+                div()
+                    .debug_selector(|| "overlay-link".into())
+                    .child(Switch::new("overlay-link").checked(linked).on_click(link)),
+                false,
+                theme,
+            ))
             .child(
                 div()
                     .border_t_1()
