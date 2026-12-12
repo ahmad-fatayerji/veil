@@ -168,8 +168,8 @@ pub fn remove_identity(layout: &Layout, dir: &Path) -> io::Result<()> {
     if is(read(layout, LOCATION, ""), &dir.to_string_lossy()) {
         remove_value(layout, LOCATION, "")?;
         if let Ok(key) = CURRENT_USER.open(path(layout, LOCATION)) {
-            let empty = key.keys().map_or(false, |mut k| k.next().is_none())
-                && key.values().map_or(false, |mut v| v.next().is_none());
+            let empty = key.keys().is_ok_and(|mut k| k.next().is_none())
+                && key.values().is_ok_and(|mut v| v.next().is_none());
             drop(key);
             if empty {
                 remove_tree(layout, LOCATION)?;

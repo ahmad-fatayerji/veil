@@ -169,6 +169,7 @@ mod tests {
         std::fs::create_dir_all(&profile).unwrap();
         let held = std::fs::OpenOptions::new()
             .create(true)
+            .truncate(true)
             .write(true)
             .share_mode(0)
             .open(profile.join("app.json"))
