@@ -80,6 +80,8 @@ pub struct Search {
     scroll: ScrollHandle,
     /// The selected row moved down last (for the highlight's morph).
     downward: bool,
+    /// Closed, and fading out; it no longer takes input.
+    pub(crate) closing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -135,6 +137,7 @@ impl Search {
             labels: HashMap::new(),
             scroll: ScrollHandle::new(),
             downward: true,
+            closing: false,
             _subscriptions: vec![changes, keys],
         };
         search.refresh(snapshot, true, cx);

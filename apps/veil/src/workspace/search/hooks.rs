@@ -13,6 +13,15 @@ use crate::{
     workspace::{TabId, TabKind, Workspace, WorkspaceEvent},
 };
 
+/// How long a closed box stays on screen fading out.
+const CLOSE_FADE: std::time::Duration = std::time::Duration::from_millis(140);
+
+/// A closed box fading out, and the timer that removes it.
+pub(crate) struct Closing {
+    view: Entity<Search>,
+    _remove: gpui::Task<()>,
+}
+
 /// The open search box and the workspace's subscription to it.
 pub(crate) struct OpenSearch {
     pub view: Entity<Search>,
@@ -98,7 +107,29 @@ impl Workspace {
     /// Closes search and clears its highlights, without moving focus.
     pub(crate) fn dismiss_search(&mut self, cx: &mut Context<Self>) -> Option<Entity<Search>> {
         let open = self.search.take()?;
-        open.view.update(cx, |s, cx| s.clear_highlights(cx));
+        open.view.update(cx, |s, cx| {
+            s.clear_highlights(cx);
+            s.closing = true;
+        });
+        // Everything that matters has already happened; the box only fades.
+        self.search_closing = (!cx.reduce_motion()).then(|| {
+            let id = open.view.entity_id();
+            Closing {
+                view: open.view.clone(),
+                _remove: cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(CLOSE_FADE).await;
+                    let _ = this.update(cx, |w, cx| {
+                        if w.search_closing
+                            .as_ref()
+                            .is_some_and(|c| c.view.entity_id() == id)
+                        {
+                            w.search_closing = None;
+                            cx.notify();
+                        }
+                    });
+                }),
+            }
+        });
         cx.notify();
         Some(open.view)
     }
@@ -253,10 +284,10 @@ impl Workspace {
         }
     }
 
-    /// The search box, over the top of the document area.
-    pub(crate) fn render_search_layer(&self) -> Option<AnyElement> {
-        let open = self.search.as_ref()?;
-        Some(
+    /// The search box over the top of the document area, and a closed one
+    /// still fading out.
+    pub(crate) fn render_search_layers(&self) -> Vec<AnyElement> {
+        let layer = |view: &Entity<Search>| {
             div()
                 .absolute()
                 .top(px(40.))
@@ -266,8 +297,17 @@ impl Workspace {
                 .px(px(16.))
                 .flex()
                 .justify_center()
-                .child(open.view.clone())
-                .into_any_element(),
-        )
+                .child(view.clone())
+                .into_any_element()
+        };
+        let closing = self
+            .search_closing
+            .as_ref()
+            .filter(|c| self.search.as_ref().is_none_or(|o| o.view != c.view))
+            .map(|c| layer(&c.view));
+        closing
+            .into_iter()
+            .chain(self.search.as_ref().map(|o| layer(&o.view)))
+            .collect()
     }
 }

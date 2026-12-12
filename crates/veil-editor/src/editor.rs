@@ -1,4 +1,8 @@
-use std::{ops::Range, sync::Arc, time::Duration};
+use std::{
+    ops::Range,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{
@@ -69,6 +73,10 @@ pub struct Editor {
     pub(crate) search_current: Option<usize>,
     /// Centre this offset's line at the next paint, unless it is visible.
     pub(crate) pending_reveal: Option<usize>,
+    /// The current match's highlight moving to a new match.
+    pub(crate) search_glide: Option<Glide>,
+    /// The current match's first rect at the last paint (document space).
+    pub(crate) last_current_rect: Option<Bounds<Pixels>>,
     pub(crate) drag: Drag,
     /// Marks for the next typed text, toggled on a caret; valid only while
     /// the caret stays at that offset.
@@ -84,6 +92,14 @@ pub struct Editor {
     _doc_task: Task<()>,
     _blink: Task<()>,
     _focus: [Subscription; 2],
+}
+
+/// The current search match changed: its highlight glides from where the
+/// old one was painted, or fades in when that place is off screen.
+#[derive(Clone, Copy)]
+pub(crate) struct Glide {
+    pub from: Option<Bounds<Pixels>>,
+    pub started: Instant,
 }
 
 struct StoredSelection {
@@ -204,6 +220,8 @@ impl Editor {
             search: Vec::new(),
             search_current: None,
             pending_reveal: None,
+            search_glide: None,
+            last_current_rect: None,
             drag: Drag::None,
             pending_marks: None,
             marked: None,
@@ -249,8 +267,19 @@ impl Editor {
         if ranges == self.search && current == self.search_current {
             return;
         }
+        let old = self.search_current.map(|i| self.search[i].clone());
         self.search_current = current.filter(|&i| i < ranges.len());
+        let new = self.search_current.map(|i| ranges[i].clone());
         self.search = ranges;
+        if new.is_none() {
+            self.search_glide = None;
+            self.last_current_rect = None;
+        } else if new != old {
+            self.search_glide = Some(Glide {
+                from: old.and(self.last_current_rect),
+                started: Instant::now(),
+            });
+        }
         cx.notify();
     }
 

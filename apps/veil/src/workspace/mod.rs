@@ -194,6 +194,7 @@ pub struct Workspace {
     working: bool,
     settings: Option<Entity<SettingsView>>,
     search: Option<search::hooks::OpenSearch>,
+    search_closing: Option<search::hooks::Closing>,
     pub(crate) share: sharing::ShareUi,
     /// The display name sessions last heard.
     shared_name: String,
@@ -235,6 +236,7 @@ impl Workspace {
             working: false,
             settings: None,
             search: None,
+            search_closing: None,
             share: sharing::ShareUi::new(window, cx),
             shared_name: sharing::display_name(cx),
             _watch: Vec::new(),
@@ -1793,7 +1795,7 @@ impl Render for Workspace {
                         .child(view);
                 crate::motion::fade_in("settings-scrim-enter", scrim)
             }))
-            .children(self.render_search_layer())
+            .children(self.render_search_layers())
             .children(self.render_share_layers(&theme, window, cx))
             .children(
                 self.prompt

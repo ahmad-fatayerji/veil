@@ -155,6 +155,56 @@ impl Search {
             .into_any_element()
     }
 
+    /// The counter; a new value fades up instead of snapping.
+    fn render_counter(&self, theme: &Theme) -> AnyElement {
+        let text = self.counter();
+        let id = SharedString::from(format!("search-counter-{text}"));
+        div()
+            .id(id.clone())
+            .flex_none()
+            .text_size(px(12.))
+            .text_color(theme.fg_muted)
+            .debug_selector(|| "search-counter".into())
+            .child(text)
+            .with_animation(id, motion::enter(motion::FAST, Duration::ZERO), |d, t| {
+                d.opacity(0.4 + 0.6 * t)
+            })
+            .into_any_element()
+    }
+
+    /// The list's height follows its content with a critically damped
+    /// spring, so the box grows and shrinks smoothly as results change. The
+    /// rows themselves update in the same frame as the keystroke.
+    fn render_list_frame(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = self.results.rows.len();
+        let max = f32::from(window.viewport_size().height) * 0.6;
+        let content = if rows == 0 {
+            0.
+        } else {
+            // Top and bottom padding, the top border, labels and rows.
+            LIST_PAD
+                + 6.
+                + 1.
+                + self.results.groups.len() as f32 * LABEL_HEIGHT
+                + rows as f32 * ROW_HEIGHT
+        };
+        div()
+            .id("search-list-frame")
+            .overflow_hidden()
+            .when(rows > 0, |d| d.child(self.render_list(theme, window, cx)))
+            .with_spring(
+                "search-list-height",
+                SpringAnimation::new(motion::LEAD).to(content.min(max)),
+                |d, height: f32| d.h(px(height.max(0.))),
+            )
+            .into_any_element()
+    }
+
     /// One highlight behind the selected row that slides from row to row:
     /// its top and bottom edges follow separate springs, the leading edge
     /// first, like the Settings nav bar.
@@ -233,10 +283,10 @@ impl Render for Search {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let query_empty = self.query(cx).trim().is_empty();
-        div()
+        let box_ = div()
             .id("search-box")
             .debug_selector(|| "search-box".into())
-            .occlude()
+            .when(!self.closing, |d| d.occlude())
             .w(px(560.))
             .max_w_full()
             .flex()
@@ -262,26 +312,33 @@ impl Render for Search {
                             .flex_1()
                             .child(Input::new(&self.input).appearance(false)),
                     )
-                    .when(!query_empty, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.))
-                                .text_color(theme.fg_muted)
-                                .debug_selector(|| "search-counter".into())
-                                .child(self.counter()),
-                        )
-                    }),
+                    .when(!query_empty, |d| d.child(self.render_counter(&theme))),
             )
-            .when(!self.results.rows.is_empty(), |d| {
-                d.child(self.render_list(&theme, window, cx))
-            })
-            // Opens with a short rise; closing is instant (gpui has no unmount
-            // hook). Reduced motion renders the end state.
-            .with_animation(
-                "search-box-enter",
-                motion::enter(motion::FAST, Duration::ZERO),
-                |d, t| d.relative().top(px(4. * (1. - t))).opacity(t),
-            )
+            .child(self.render_list_frame(&theme, window, cx))
+            .into_any_element();
+        // Opens with a short rise and leaves with a short fall. gpui has no
+        // unmount hook, so the workspace keeps a closing box for one fade
+        // (see `Workspace::dismiss_search`). Reduced motion shows end states.
+        if self.closing {
+            div()
+                .id("search-box-exit")
+                .child(box_)
+                .with_animation(
+                    "search-box-exit",
+                    motion::enter(motion::FAST, Duration::ZERO),
+                    |d, t| d.relative().top(px(4. * t)).opacity(1. - t),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("search-box-enter")
+                .child(box_)
+                .with_animation(
+                    "search-box-enter",
+                    motion::enter(motion::FAST, Duration::ZERO),
+                    |d, t| d.relative().top(px(4. * (1. - t))).opacity(t),
+                )
+                .into_any_element()
+        }
     }
 }

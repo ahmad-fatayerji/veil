@@ -38,8 +38,8 @@ struct RemotePaint {
 pub(crate) struct Prepaint {
     layout: Arc<DocumentLayout>,
     selection: Vec<Bounds<Pixels>>,
-    /// Search match rows on screen; `true` for the current match.
-    search: Vec<(Bounds<Pixels>, bool)>,
+    /// Search match rows on screen, with their fill.
+    search: Vec<(Bounds<Pixels>, Hsla)>,
     /// IME composition rows, underlined.
     marked: Vec<Bounds<Pixels>>,
     caret: Option<Bounds<Pixels>>,
@@ -263,7 +263,10 @@ impl Element for EditorElement {
                 }
             })
             .collect();
-        let search = search_rects(&self.editor.read(cx).search_highlights(), &layout);
+        let search = self.editor.update(cx, |editor, cx| {
+            let rects = search_rects(&editor.search_highlights(), &layout);
+            search_paint(editor, rects, scroll_top, viewport, &style, window, cx)
+        });
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         Prepaint {
             layout,
@@ -350,13 +353,8 @@ impl Element for EditorElement {
         let layout = &prepaint.layout;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_groups(layout, style, &at, window);
-            for (rect, current) in &prepaint.search {
-                let color = if *current {
-                    style.search_current
-                } else {
-                    style.search_match
-                };
-                window.paint_quad(fill(Bounds::new(at(rect.origin), rect.size), color));
+            for (rect, color) in &prepaint.search {
+                window.paint_quad(fill(Bounds::new(at(rect.origin), rect.size), *color));
             }
             for cursor in &prepaint.remote {
                 // index.tsx selectionRender: 22 % of the collaborator's color.
@@ -420,6 +418,82 @@ impl Element for EditorElement {
             }
         });
     }
+}
+
+/// How long the current match's highlight takes to glide or fade in.
+const GLIDE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// The fills for the search rects. While the current match changes, its
+/// highlight glides from the old match's place when that was on screen, and
+/// otherwise fades in; frames are requested only while it moves.
+fn search_paint(
+    editor: &mut Editor,
+    rects: Vec<(Bounds<Pixels>, bool)>,
+    scroll_top: Pixels,
+    viewport: Pixels,
+    style: &EditorStyle,
+    window: &mut Window,
+    cx: &App,
+) -> Vec<(Bounds<Pixels>, Hsla)> {
+    let target = rects.iter().find(|(_, current)| *current).map(|(r, _)| *r);
+    let glide = editor
+        .search_glide
+        .filter(|_| !cx.reduce_motion() && target.is_some());
+    let progress = glide.map(|g| (g.started.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.));
+    let mut paint: Vec<(Bounds<Pixels>, Hsla)> = Vec::with_capacity(rects.len() + 1);
+    match (glide, progress, target) {
+        (Some(glide), Some(t), Some(to)) if t < 1. => {
+            window.request_animation_frame();
+            let eased = 1. - (1. - t).powi(3);
+            let visible =
+                |r: &Bounds<Pixels>| r.bottom() > scroll_top && r.top() < scroll_top + viewport;
+            match glide.from.filter(visible) {
+                Some(from) => {
+                    // The other matches stay plain; one rect travels.
+                    paint.extend(rects.iter().map(|(r, _)| (*r, style.search_match)));
+                    let lerp = |a: Pixels, b: Pixels| a + (b - a) * eased;
+                    let moving = Bounds::from_corners(
+                        point(lerp(from.left(), to.left()), lerp(from.top(), to.top())),
+                        point(
+                            lerp(from.right(), to.right()),
+                            lerp(from.bottom(), to.bottom()),
+                        ),
+                    );
+                    paint.push((moving, style.search_current));
+                }
+                None => {
+                    let (low, high) = (style.search_match.a, style.search_current.a);
+                    let current = Hsla {
+                        a: low + (high - low) * eased,
+                        ..style.search_current
+                    };
+                    paint.extend(rects.iter().map(|(r, is_current)| {
+                        (
+                            *r,
+                            if *is_current {
+                                current
+                            } else {
+                                style.search_match
+                            },
+                        )
+                    }));
+                }
+            }
+        }
+        _ => {
+            editor.search_glide = None;
+            paint.extend(rects.iter().map(|(r, is_current)| {
+                let color = if *is_current {
+                    style.search_current
+                } else {
+                    style.search_match
+                };
+                (*r, color)
+            }));
+        }
+    }
+    editor.last_current_rect = target;
+    paint
 }
 
 /// Rects of the search matches that fall in the laid-out blocks. The matches
