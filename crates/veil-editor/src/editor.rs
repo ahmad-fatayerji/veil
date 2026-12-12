@@ -78,6 +78,8 @@ pub struct Editor {
     /// The last painted layout and the element bounds it was painted in.
     pub(crate) last_layout: Arc<DocumentLayout>,
     pub(crate) last_bounds: Option<Bounds<Pixels>>,
+    /// The scroll position, shared with a scrollbar.
+    pub(crate) scroll: crate::EditorScroll,
     /// Local selection as veil-doc cursors, so remote edits never move it.
     selection: StoredSelection,
     /// Column kept across vertical motion.
@@ -227,6 +229,7 @@ impl Editor {
             layout_state: LayoutState::new(&doc, &style),
             last_layout: Arc::default(),
             last_bounds: None,
+            scroll: crate::EditorScroll::default(),
             rich: doc.clone(),
             source: None,
             doc,
@@ -353,6 +356,11 @@ impl Editor {
         self.pending_reveal = None;
         self.layout_state.set_anchor(line, anchor.offset);
         cx.notify();
+    }
+
+    /// A handle on the scroll position, for a scrollbar.
+    pub fn scroll(&self) -> crate::EditorScroll {
+        self.scroll.clone()
     }
 
     /// The scroll position, for restoring it later.
