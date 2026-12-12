@@ -273,8 +273,23 @@ impl Overlay {
             if visible {
                 self.place(native);
                 self.sync_window(cx);
-                // Exclusion is confirmed before the window is ever shown.
-                self.capture = apply_capture(native, self.settings.capture_exclusion);
+                let exclude = self.settings.capture_exclusion;
+                let hidden = !native.is_visible();
+                // Reasserting the same affinity can leave a black surface on
+                // restore. Cycle it only while hidden, never on a focus request.
+                let reset = hidden && exclude && native.capture_excluded();
+                if reset {
+                    // Even if clearing fails, always reapply and verify below.
+                    let _ = native.set_capture_excluded(false);
+                }
+                self.capture = apply_capture(native, exclude);
+                if (reset && self.capture.status != "applied")
+                    || (hidden && exclude && self.capture.status == "error")
+                {
+                    self.error = Some(self.capture.message.clone());
+                    cx.notify();
+                    return;
+                }
             }
             if let Err(error) = native.set_visible(visible) {
                 self.error = Some(error.message.into());
