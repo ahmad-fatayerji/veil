@@ -1,5 +1,7 @@
 //! Search highlights, reveal and the scroll snapshot.
 
+#![allow(clippy::single_range_in_vec_init)]
+
 use std::sync::Arc;
 
 use gpui::{hsla, px, TestAppContext};
