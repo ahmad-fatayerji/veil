@@ -107,7 +107,6 @@ pub struct Overlay {
     pub(crate) recovery_available: bool,
     /// The global show/hide shortcut is registered.
     pub(crate) toggle_available: bool,
-    capture_test: bool,
     window: Option<AnyWindowHandle>,
     native: Option<NativeWindow>,
     gesture: Option<Task<()>>,
@@ -148,7 +147,6 @@ impl Overlay {
             error: None,
             recovery_available: false,
             toggle_available: false,
-            capture_test: false,
             window: None,
             native: None,
             gesture: None,
@@ -202,10 +200,6 @@ impl Overlay {
                 .unwrap_or_default()
                 .toggle_overlay
         })
-    }
-
-    pub fn capture_test(&self) -> bool {
-        self.capture_test
     }
 
     /// Shown and accepting the mouse.
@@ -266,34 +260,6 @@ impl Overlay {
         self.settings = next;
         let _ = cx;
         Ok(())
-    }
-
-    /// Reapplies capture exclusion and reads back what Windows reports.
-    pub fn recheck_capture(&mut self, apply: bool, cx: &mut Context<Self>) {
-        if let Some(native) = self.native {
-            self.capture = if apply {
-                apply_capture(native, self.settings.capture_exclusion)
-            } else {
-                let excluded = native.capture_excluded();
-                if excluded == self.settings.capture_exclusion {
-                    CaptureStatus::of(Ok(()), excluded)
-                } else {
-                    CaptureStatus::of(
-                        Err(PlatformError::new(
-                            "CAPTURE_MISMATCH",
-                            "Windows did not confirm the requested capture setting. Reapply it and test your capture mode.",
-                        )),
-                        self.settings.capture_exclusion,
-                    )
-                }
-            };
-        }
-        cx.notify();
-    }
-
-    pub fn set_capture_test(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.capture_test = on;
-        cx.notify();
     }
 
     pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {
@@ -797,7 +763,6 @@ impl OverlayView {
         let excluded = settings.capture_exclusion;
         let recovery = overlay.recovery_available();
         let toggle_available = overlay.toggle_available();
-        let capture_test = overlay.capture_test();
         let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
         let workspace = self.workspace.upgrade();
         let tab = self.tab();
@@ -933,7 +898,7 @@ impl OverlayView {
                     .child(label)
             }))
             .children(info.as_ref().and_then(|(_, connection, people, _)| {
-                (*connection != Connection::Local && !capture_test)
+                (*connection != Connection::Local)
                     .then(|| {
                         strip::render(
                             people,
@@ -944,7 +909,7 @@ impl OverlayView {
                     })
                     .flatten()
             }))
-            .when(info.is_some() && !capture_test && interactive, |d| {
+            .when(info.is_some() && interactive, |d| {
                 let markdown = self.mode == EditorMode::Markdown;
                 d.child(
                     icon_button(
@@ -1008,9 +973,7 @@ impl OverlayView {
             .try_global::<Keybinds>()
             .map(|k| k.recover_controls.clone())
             .unwrap_or_else(|| Keybinds::default().recover_controls);
-        let content = if overlay.capture_test() {
-            capture_card().into_any_element()
-        } else if let Some((_, editor)) = &self.bound {
+        let content = if let Some((_, editor)) = &self.bound {
             use crate::document::toolbar;
             use veil_platform::overlay_settings::Formatting;
             let controls = if overlay.interactive() {
@@ -1109,35 +1072,6 @@ fn icon_button(
         ))
         .tooltip(tooltip.into())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-}
-
-/// The capture test card (`.capture-test-card`): deliberately loud, fixed
-/// colors so it is unmistakable in a recording.
-fn capture_card() -> impl IntoElement {
-    div()
-        .m(px(12.))
-        .p(px(24.))
-        .border(px(6.))
-        .border_color(gpui::rgb(0x174faf))
-        .bg(gpui::rgb(0xfff36c))
-        .text_color(gpui::rgb(0x151515))
-        .text_size(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(22.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child("VEIL CAPTURE TEST"),
-        )
-        .child("This card is visible on your desktop.")
-        .child("Check the recording or remote viewer for this card.")
-        .child(
-            div()
-                .text_size(px(13.))
-                .child("Local test card · no document changes"),
-        )
 }
 
 /// The edge and corner grab areas.

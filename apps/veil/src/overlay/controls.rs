@@ -32,7 +32,6 @@ pub struct ControlsState {
     font: Entity<SliderState>,
     /// Text minus window opacity, in percent, captured when linking.
     gap: f32,
-    capture_open: bool,
     retried_shortcuts: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -94,7 +93,6 @@ impl ControlsState {
             opacity,
             text,
             font,
-            capture_open: false,
             retried_shortcuts: false,
             _subscriptions: subscriptions,
         }
@@ -229,7 +227,6 @@ pub fn render(
     let capture = o.capture().clone();
     let recovery = o.recovery_available();
     let unsupported = o.capture_support() == CaptureSupport::Unsupported;
-    let capture_test = o.capture_test();
     let error = o.error().cloned().or_else(|| o.warning.clone());
     let shortcut_warning = o.shortcut_warning.clone();
     let visible = settings.visible;
@@ -518,101 +515,7 @@ pub fn render(
         .child(muted(
             "The control panel remains capturable. Results vary by tool and mode; test before sharing.",
             theme,
-        ))
-        .child(
-            div()
-                .id("capture-disclosure")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .child("Capture compatibility test")
-                .child(icon(
-                    if state.capture_open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    },
-                    16.,
-                    theme.fg_muted,
-                ))
-                .on_click(cx.listener(|s: &mut SettingsView, _, _, cx| {
-                    let c = s.overlay_controls_mut();
-                    c.capture_open = !c.capture_open;
-                    cx.notify();
-                })),
-        )
-        .when(state.capture_open, |d| {
-            let (test, check, reapply) = (overlay.clone(), overlay.clone(), overlay.clone());
-            let steps = [
-                "Show the test card. It temporarily replaces the overlay document on this device.",
-                "With exclusion off, record or share the screen containing the overlay. Confirm the card appears in the recorded output or on another device.",
-                "Enable exclusion and repeat with the same tool and mode. Compare the actual output, not just your desktop or the native status.",
-                "Record your Windows build, tool version, capture mode and result: excluded, visible, blank/black or not tested. Repeat after changing tools or modes.",
-            ];
-            d.child(
-                card(theme)
-                    .p(px(16.))
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Check your capture mode"),
-                    )
-                    .children(steps.iter().enumerate().map(|(i, step)| {
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .text_size(px(13.))
-                            .child(format!("{}.", i + 1))
-                            .child(div().flex_1().child(*step))
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("capture-test").sized()
-                                    .label(if capture_test {
-                                        "Return to document"
-                                    } else {
-                                        "Show test card"
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        test.update(cx, |o, cx| o.set_capture_test(!capture_test, cx))
-                                    }),
-                            )
-                            .child(
-                                Button::new("capture-check").sized()
-                                    .ghost()
-                                    .label("Recheck native setting")
-                                    .on_click(move |_, _, cx| {
-                                        check.update(cx, |o, cx| o.recheck_capture(false, cx))
-                                    }),
-                            )
-                            .when(
-                                settings.capture_exclusion || capture.status == "error",
-                                |d| {
-                                    d.child(
-                                        Button::new("capture-reapply").sized()
-                                            .ghost()
-                                            .label("Reapply setting")
-                                            .on_click(move |_, _, cx| {
-                                                reapply
-                                                    .update(cx, |o, cx| o.recheck_capture(true, cx))
-                                            }),
-                                    )
-                                },
-                            ),
-                    )
-                    .child(muted(
-                        "A confirmed native setting does not certify OBS, Teams, Discord or every capture method. A visible or black card means this mode did not exclude it as expected.",
-                        theme,
-                    )),
-            )
-        });
+        ));
 
     div()
         .flex()

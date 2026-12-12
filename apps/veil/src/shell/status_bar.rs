@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{
     div, px, Animation, AnimationExt as _, App, ClickEvent, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use crate::{
@@ -43,10 +43,11 @@ impl ConnectionNote {
 pub fn render(
     connection: Option<ConnectionNote>,
     note: impl Into<SharedString>,
-    attention: bool,
+    update: Option<(SharedString, bool)>,
     theme: &Theme,
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let on_settings = std::rc::Rc::new(on_settings);
     let connection = connection.map(|c| {
         let marker = if c.people {
             icon(IconName::Users, 14., theme.fg_muted).into_any_element()
@@ -86,35 +87,46 @@ pub fn render(
                 .child(c.label),
         )
     });
+    // An update that wants attention says so in words, beside the gear.
+    let update = update.map(|(label, problem)| {
+        let open = on_settings.clone();
+        let color = if problem { theme.danger } else { theme.accent };
+        let fill = theme.hover_fill(1.);
+        motion::rise_in(
+            SharedString::from(format!("statusbar-update-{label}")),
+            div()
+                .id("statusbar-update")
+                .debug_selector(|| "statusbar-update".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(color)
+                .cursor_pointer()
+                .hover(move |s| s.bg(fill))
+                .child(icon(
+                    if problem {
+                        IconName::CircleAlert
+                    } else {
+                        IconName::CircleArrowUp
+                    },
+                    14.,
+                    color,
+                ))
+                .child(label)
+                .on_click(move |e, window, cx| open(e, window, cx)),
+            4.,
+            Duration::ZERO,
+        )
+    });
     let settings = IconButton::new("settings-button", IconName::Settings)
         .selector("settings-button")
-        .tooltip(if attention {
-            "About & updates"
-        } else {
-            "Settings"
-        })
-        .on_click(on_settings);
-    let settings = if attention {
-        // `.attention-dot`, ringed in the bar colour; it pops in once.
-        settings.child(
-            div()
-                .absolute()
-                .right(px(4.))
-                .top(px(4.))
-                .size(px(10.))
-                .rounded_full()
-                .border_2()
-                .border_color(theme.bg)
-                .bg(theme.accent)
-                .with_animation(
-                    "attention-pop",
-                    motion::enter(motion::BASE, Duration::ZERO),
-                    |d, t| d.opacity(t),
-                ),
-        )
-    } else {
-        settings
-    };
+        .tooltip("Settings")
+        .on_click(move |e, window, cx| on_settings(e, window, cx));
     div()
         .flex_shrink_0()
         .h(px(36.))
@@ -143,5 +155,13 @@ pub fn render(
                         .child(note.into()),
                 ),
         )
-        .child(settings)
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children(update)
+                .child(settings),
+        )
 }

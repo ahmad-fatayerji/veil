@@ -54,8 +54,8 @@ fn watermark(theme: &Theme) -> impl IntoElement {
             let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             // viewBox="38 44 180 168", anchored 50px left of centre as in
             // 1.x, scaled to fit inside the padding on every side.
-            let pad = (height * 0.08).clamp(32., 64.);
-            let anchor = width / 2. - 50.;
+            let pad = (height * 0.045).clamp(24., 40.);
+            let anchor = width / 2. - 80.;
             let scale = ((height - 2. * pad) / 168.).min((width - anchor - pad) / 180.);
             if scale <= 0. {
                 return;
@@ -380,31 +380,12 @@ pub fn render(
                 .child(motion::rise_in(
                     "start-header",
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .mb(px(28.))
-                        .child(brand_tile(48., theme))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .font_family(theme::FONT_DISPLAY)
-                                        .text_size(px(28.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .line_height(gpui::relative(1.2))
-                                        .child("Veil"),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(theme.fg_muted)
-                                        .text_size(px(15.))
-                                        .child("Shared notes with a private overlay."),
-                                ),
-                        ),
+                        .mb(px(24.))
+                        .font_family(theme::FONT_DISPLAY)
+                        .text_size(px(22.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .line_height(gpui::relative(1.3))
+                        .child("Shared notes with a private overlay."),
                     6.,
                     Duration::ZERO,
                 ))

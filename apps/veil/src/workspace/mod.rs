@@ -1722,7 +1722,7 @@ impl Render for Workspace {
             .child(status_bar::render(
                 connection,
                 note,
-                crate::updates::attention(cx),
+                crate::updates::status_note(cx),
                 &theme,
                 cx.listener(|w, _, window, cx| {
                     let section = if crate::updates::attention(cx) {

@@ -217,7 +217,7 @@ impl SettingsView {
                 Tone::Success,
             ),
             Stage::Available => (
-                icon(IconName::Sparkles, 14., theme.accent).into_any_element(),
+                icon(IconName::CircleArrowUp, 14., theme.accent).into_any_element(),
                 format!("Veil {} is available", version.clone().unwrap_or_default()),
                 Tone::Accent,
             ),
@@ -507,17 +507,8 @@ impl SettingsView {
                     .flex()
                     .items_start()
                     .gap(px(12.))
-                    .child(
-                        div()
-                            .size(px(36.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.))
-                            .bg(theme.accent_soft)
-                            .child(icon(IconName::Sparkles, 18., theme.accent)),
-                    )
+                    // The new release wears the app's own icon, as a store listing would.
+                    .child(brand_tile(36., theme).flex_none())
                     .child(
                         div()
                             .flex_1()
@@ -623,7 +614,7 @@ impl SettingsView {
         let mut index = 0;
         for section in &parsed.sections {
             let (glyph, color) = match section.kind {
-                Kind::Features => (IconName::Sparkles, theme.accent),
+                Kind::Features => (IconName::CirclePlus, theme.accent),
                 Kind::Fixes => (IconName::Wrench, theme.success),
                 Kind::Named(_) => (IconName::Info, theme.fg_muted),
                 Kind::Other => (IconName::Info, theme.fg_muted),
