@@ -88,6 +88,12 @@ pub struct Editor {
     pub(crate) search_current: Option<usize>,
     /// Centre this offset's line at the next paint, unless it is visible.
     pub(crate) pending_reveal: Option<usize>,
+    /// The caret's glide, from its first paint while focused.
+    pub(crate) caret_glide: Option<crate::caret::Glide>,
+    /// Collaborators' carets' glides, by peer.
+    pub(crate) remote_glides: std::collections::HashMap<u64, crate::caret::Glide>,
+    /// When the caret last blinked; `None` while it is held lit.
+    pub(crate) blink_at: Option<Instant>,
     /// The current match's highlight moving to a new match.
     pub(crate) search_glide: Option<Glide>,
     /// The current match's first rect at the last paint (document space).
@@ -237,6 +243,9 @@ impl Editor {
             pending_reveal: None,
             search_glide: None,
             last_current_rect: None,
+            caret_glide: None,
+            remote_glides: Default::default(),
+            blink_at: None,
             drag: Drag::None,
             pending_marks: None,
             marked: None,
@@ -379,6 +388,8 @@ impl Editor {
         self.pending_marks = None;
         self.goal_x = None;
         // Offsets of the old document mean nothing in the new one.
+        self.caret_glide = None;
+        self.remote_glides.clear();
         self.search.clear();
         self.search_current = None;
         self.pending_reveal = None;
@@ -457,6 +468,7 @@ impl Editor {
         };
         self.caret_visible = true;
         self.blink_hold = true;
+        self.blink_at = None;
         if changed {
             cx.emit(EditorEvent::SelectionChanged);
             if !selection.is_caret() {
@@ -471,6 +483,7 @@ impl Editor {
             return;
         }
         self.caret_visible = !self.caret_visible;
+        self.blink_at = Some(Instant::now());
         cx.notify();
     }
 }

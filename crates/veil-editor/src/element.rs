@@ -8,8 +8,10 @@ use gpui::{
 };
 
 use crate::{
+    caret::{blink_alpha, CaretFrame, Glide, SmoothCaret},
     editor::Editor,
     layout::{BlockLayout, DocumentLayout, Marker, CODE_PAD_X, QUOTE_BAR},
+    motion::Drag,
     style::EditorStyle,
 };
 
@@ -42,7 +44,8 @@ pub(crate) struct Prepaint {
     search: Vec<(Bounds<Pixels>, Hsla)>,
     /// IME composition rows, underlined.
     marked: Vec<Bounds<Pixels>>,
-    caret: Option<Bounds<Pixels>>,
+    /// The caret's frame and opacity.
+    caret: Option<(CaretFrame, f32)>,
     remote: Vec<RemotePaint>,
     scroll_top: Pixels,
     markers: Vec<Label>,
@@ -118,6 +121,9 @@ impl Element for EditorElement {
         let text_system = window.text_system().clone();
         let focused = self.editor.read(cx).focus_handle.is_focused(window);
         let viewport = bounds.size.height;
+        let smooth = !cx.reduce_motion() && cx.try_global::<SmoothCaret>().is_none_or(|s| s.0);
+        let now = std::time::Instant::now();
+        let mut animating = false;
         let (layout, scroll_top, style, selection, marked, caret) =
             self.editor.update(cx, |editor, _| {
                 let lay_out = |editor: &mut Editor| {
@@ -172,8 +178,41 @@ impl Element for EditorElement {
                     .marked_range()
                     .map(|range| layout.selection_rects(range))
                     .unwrap_or_default();
-                let caret =
-                    (focused && editor.caret_visible).then(|| layout.caret_bounds(current.head));
+                let caret = if focused {
+                    let target = layout.caret_bounds(current.head);
+                    // A drag selection keeps the caret on the pointer.
+                    let frame = if smooth && matches!(editor.drag, Drag::None) {
+                        editor
+                            .caret_glide
+                            .get_or_insert_with(|| Glide::at(target))
+                            .step(target, now)
+                    } else {
+                        editor.caret_glide = Some(Glide::at(target));
+                        CaretFrame {
+                            bar: target,
+                            tail: None,
+                            moving: false,
+                        }
+                    };
+                    let alpha = match editor.blink_at {
+                        None => 1.,
+                        Some(at) if smooth => {
+                            let (alpha, fading) = blink_alpha(
+                                editor.caret_visible,
+                                now.saturating_duration_since(at),
+                            );
+                            animating |= fading;
+                            alpha
+                        }
+                        Some(_) => f32::from(u8::from(editor.caret_visible)),
+                    };
+                    animating |= frame.moving;
+                    Some((frame, alpha))
+                } else {
+                    // The next focus starts where the caret is, not where it was.
+                    editor.caret_glide = None;
+                    None
+                };
                 (
                     layout,
                     editor.layout_state.scroll_top(),
@@ -233,13 +272,36 @@ impl Element for EditorElement {
                 checks.push((point(x, area.top()), line, area.size.height));
             }
         }
-        let remote = self
-            .editor
-            .read(cx)
-            .remote_to_paint()
+        let cursors = self.editor.update(cx, |editor, _| {
+            let cursors = editor.remote_to_paint();
+            editor
+                .remote_glides
+                .retain(|peer, _| cursors.iter().any(|c| c.peer_id == *peer));
+            cursors
+                .into_iter()
+                .map(|cursor| {
+                    let target = layout.caret_bounds(cursor.head);
+                    let caret = if smooth {
+                        let frame = editor
+                            .remote_glides
+                            .entry(cursor.peer_id)
+                            .or_insert_with(|| Glide::at(target))
+                            .step(target, now);
+                        animating |= frame.moving;
+                        frame.bar
+                    } else {
+                        target
+                    };
+                    (cursor, caret)
+                })
+                .collect::<Vec<_>>()
+        });
+        if animating {
+            window.request_animation_frame();
+        }
+        let remote = cursors
             .into_iter()
-            .map(|cursor| {
-                let caret = layout.caret_bounds(cursor.head);
+            .map(|(cursor, caret)| {
                 let label = cursor.label.then(|| {
                     let line = shape(
                         window,
@@ -412,9 +474,28 @@ impl Element for EditorElement {
                 );
                 window.paint_quad(fill(underline, style.text));
             }
-            if let Some(caret) = prepaint.caret {
+            if let Some((frame, alpha)) = &prepaint.caret {
                 // document.css:171 `caret-color: var(--fg)`.
-                window.paint_quad(fill(Bounds::new(at(caret.origin), caret.size), style.text));
+                let color = style.text.opacity(*alpha);
+                if let Some((tail, moving_right)) = frame.tail {
+                    // Fades out away from the bar.
+                    let (from, to) = (color.opacity(0.), color.opacity(0.35));
+                    let (from, to) = if moving_right { (from, to) } else { (to, from) };
+                    window.paint_quad(fill(
+                        Bounds::new(at(tail.origin), tail.size),
+                        gpui::linear_gradient(
+                            90.,
+                            gpui::linear_color_stop(from, 0.),
+                            gpui::linear_color_stop(to, 1.),
+                        ),
+                    ));
+                }
+                if *alpha > 0. {
+                    window.paint_quad(fill(
+                        Bounds::new(at(frame.bar.origin), frame.bar.size),
+                        color,
+                    ));
+                }
             }
         });
     }

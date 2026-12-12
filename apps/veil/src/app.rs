@@ -95,6 +95,7 @@ pub fn update_prefs(cx: &mut App, f: impl FnOnce(&mut AppPrefs)) -> Result<(), S
     }
     let dir = cx.global::<AppDirs>().config.clone();
     crate::prefs::save_prefs_to(&dir, &prefs).map_err(|_| "Could not save settings.".to_owned())?;
+    cx.set_global(veil_editor::SmoothCaret(prefs.smooth_caret));
     cx.set_global(Prefs(prefs));
     apply_theme(cx.window_appearance(), cx);
     cx.refresh_windows();
@@ -105,6 +106,7 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
     cx.set_global(dirs);
     gpui_component::init(cx);
     veil_editor::init(cx);
+    cx.set_global(veil_editor::SmoothCaret(prefs.smooth_caret));
     cx.set_global(Prefs(prefs));
     cx.set_global(Keybinds::load(&cx.global::<AppDirs>().config.clone()));
     cx.set_global(crate::hosting::Hosting(std::sync::Arc::new(

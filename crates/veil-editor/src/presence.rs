@@ -17,6 +17,7 @@ pub(crate) struct Labels {
 
 /// A resolved remote cursor, ready to paint.
 pub(crate) struct ResolvedCursor {
+    pub peer_id: u64,
     pub color: Hsla,
     pub name: String,
     pub range: Range<usize>,
@@ -90,6 +91,7 @@ impl Editor {
                 let anchor = self.doc.resolve_cursor(&c.anchor)?;
                 let head = self.doc.resolve_cursor(&c.head)?;
                 Some(ResolvedCursor {
+                    peer_id: c.peer_id,
                     color: c.color,
                     name: c.name.clone(),
                     range: anchor.min(head)..anchor.max(head),

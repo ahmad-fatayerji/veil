@@ -1020,7 +1020,22 @@ impl SettingsView {
                             true,
                             theme,
                         ))
-                        .children(self.accent_rows(theme, window, cx)),
+                        .children(self.accent_rows(theme, window, cx))
+                        .child(row(
+                            "Smooth cursor",
+                            Some("The text cursor glides as you type."),
+                            div().debug_selector(|| "smooth-caret".into()).child(
+                                Switch::new("smooth-caret")
+                                    .checked(cx.global::<crate::app::Prefs>().0.smooth_caret)
+                                    .on_click(cx.listener(|s, checked: &bool, _, cx| {
+                                        let checked = *checked;
+                                        s.update_prefs(cx, |p| p.smooth_caret = checked);
+                                        cx.notify();
+                                    })),
+                            ),
+                            false,
+                            theme,
+                        )),
                 ),
             )
 
