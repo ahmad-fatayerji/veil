@@ -11109,6 +11109,7 @@ dependencies = [
  "veil-net",
  "veil-platform",
  "veil-protocol",
+ "veil-theme",
  "windows-registry 0.6.1",
 ]
 
@@ -11258,6 +11259,15 @@ dependencies = [
  "base64 0.22.1",
  "minisign-verify",
  "serde_json",
+]
+
+[[package]]
+name = "veil-theme"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "windows-registry 0.6.1",
 ]
 
 [[package]]
