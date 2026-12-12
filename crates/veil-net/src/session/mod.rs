@@ -957,6 +957,11 @@ pub struct SessionHandle {
 type Started = (SessionHandle, broadcast::Receiver<SessionEvent>);
 
 impl SessionHandle {
+    /// Local-only measurements keyed by the remote document peer.
+    pub async fn connection_stats(&self) -> HashMap<u64, crate::LinkStats> {
+        self.sync.connection_stats().await
+    }
+
     /// Starts hosting `doc` and publishes a short sharing link (see [`SessionEvent::Link`]).
     pub async fn share(
         doc: Arc<VeilDoc>,
@@ -992,6 +997,10 @@ impl SessionHandle {
             events: actor.events.clone(),
         };
         let mut participants = sync.participants();
+        // Presence refreshes on its own task, so this participant's entry may
+        // already be in the watch and count as seen. Send the current list
+        // first, or a host alone in a session never learns about itself.
+        participants.mark_changed();
         let events = actor.events.clone();
         tokio::spawn(async move {
             while participants.changed().await.is_ok() {
@@ -1194,6 +1203,7 @@ fn presence(cfg: &ShareConfig) -> LocalPresence {
         color: cfg.color.clone(),
         activity: crate::Activity::Document,
         cursor: None,
+        markdown: None,
     }
 }
 

@@ -1,13 +1,16 @@
 //! The status bar (`shell/StatusBar.tsx`).
 
+use std::time::Duration;
+
 use gpui::{
-    div, prelude::FluentBuilder as _, px, App, ClickEvent, InteractiveElement, IntoElement,
+    div, px, Animation, AnimationExt as _, App, ClickEvent, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use crate::{
+    motion,
     theme::Theme,
-    ui::{icon, IconName},
+    ui::{dot, icon, IconButton, IconName},
 };
 
 /// The connection shown before the note (`statusbar-connection`).
@@ -40,20 +43,118 @@ impl ConnectionNote {
 pub fn render(
     connection: Option<ConnectionNote>,
     note: impl Into<SharedString>,
-    overlay: Option<gpui::AnyElement>,
-    attention: bool,
+    update: Option<(SharedString, bool)>,
     theme: &Theme,
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let on_settings = std::rc::Rc::new(on_settings);
+    let connection = connection.map(|c| {
+        let marker = if c.people {
+            icon(IconName::Users, 14., theme.fg_muted).into_any_element()
+        } else {
+            let color = if c.danger {
+                theme.danger
+            } else {
+                theme.warning
+            };
+            let marker = dot(color, 7.);
+            if c.danger {
+                marker.into_any_element()
+            } else {
+                // Connecting: a slow pulse.
+                marker
+                    .with_animation(
+                        "connecting-pulse",
+                        Animation::new(Duration::from_millis(1200))
+                            .repeat()
+                            .with_easing(gpui::pulsating_between(0.35, 1.)),
+                        |d, t| d.opacity(t),
+                    )
+                    .into_any_element()
+            }
+        };
+        motion::fade_in(
+            SharedString::from(format!("statusbar-connection-{}", c.label)),
+            div()
+                .id("statusbar-connection")
+                .debug_selector(|| "statusbar-connection".into())
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(theme.fg)
+                .child(marker)
+                .child(c.label),
+        )
+    });
+    // An update that wants attention says so in words, beside the gear.
+    let update = update.map(|(label, problem)| {
+        let open = on_settings.clone();
+        let color = if problem { theme.danger } else { theme.accent };
+        let fill = theme.hover_fill(1.);
+        motion::rise_in(
+            // Keyed on the kind of note, not its text: progress must not
+            // replay the entrance on every percent.
+            if problem {
+                "statusbar-update-problem"
+            } else {
+                "statusbar-update"
+            },
+            div()
+                .id("statusbar-update")
+                .debug_selector(|| "statusbar-update".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(color)
+                .cursor_pointer()
+                .hover(move |s| s.bg(fill))
+                .child(icon(
+                    if problem {
+                        IconName::CircleAlert
+                    } else {
+                        IconName::CircleArrowUp
+                    },
+                    14.,
+                    color,
+                ))
+                // The words cross-fade as the update moves along; the note
+                // itself stays put.
+                .child(motion::fade_in(
+                    // Keyed without digits, so progress ticks don't replay it.
+                    SharedString::from(format!(
+                        "statusbar-update-text-{}",
+                        label
+                            .chars()
+                            .filter(|c| !c.is_ascii_digit())
+                            .collect::<String>()
+                    )),
+                    div().child(label.clone()),
+                ))
+                .on_click(move |e, window, cx| open(e, window, cx)),
+            4.,
+            Duration::ZERO,
+        )
+    });
+    let settings = IconButton::new("settings-button", IconName::Settings)
+        .selector("settings-button")
+        .tooltip("Settings")
+        // The gear turns a little as the pointer arrives.
+        .turn_on_hover(std::f32::consts::FRAC_PI_3)
+        .on_click(move |e, window, cx| on_settings(e, window, cx));
     div()
         .flex_shrink_0()
-        .h(px(40.))
+        .h(px(36.))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(12.))
         .px(px(8.))
-        .pb(px(1.))
         .border_t_1()
         .border_color(theme.border)
         .bg(theme.bg)
@@ -65,33 +166,7 @@ pub fn render(
                 .items_center()
                 .gap(px(12.))
                 .text_size(px(12.))
-                .children(connection.map(|c| {
-                    let color = if c.people {
-                        theme.fg
-                    } else if c.danger {
-                        theme.danger
-                    } else {
-                        theme.warning
-                    };
-                    div()
-                        .id("statusbar-connection")
-                        .debug_selector(|| "statusbar-connection".into())
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_color(theme.fg)
-                        .child(if c.people {
-                            icon(IconName::Users, 14., theme.fg).into_any_element()
-                        } else {
-                            div()
-                                .size(px(7.))
-                                .rounded_full()
-                                .bg(color)
-                                .into_any_element()
-                        })
-                        .child(c.label)
-                }))
+                .children(connection)
                 .child(
                     div()
                         .min_w_0()
@@ -102,90 +177,11 @@ pub fn render(
         )
         .child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .children(overlay)
-                .child(
-                    div()
-                        .id("settings-button")
-                        .debug_selector(|| "settings-button".into())
-                        .size(px(28.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .hover(|s| s.bg(theme.hover))
-                        .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(if attention {
-                                "About & updates"
-                            } else {
-                                "Settings"
-                            })
-                            .build(window, cx)
-                        })
-                        .relative()
-                        .child(icon(IconName::Settings, 18., theme.fg_muted))
-                        .when(attention, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .right(px(2.))
-                                    .top(px(2.))
-                                    .rounded_full()
-                                    .size(px(8.))
-                                    .bg(theme.accent),
-                            )
-                        })
-                        .on_click(on_settings),
-                ),
+                .children(update)
+                .child(settings),
         )
-}
-
-/// `OverlayStatus`: whether the overlay is shown, what capture exclusion
-/// achieves, and the show/hide shortcut. Opens Settings → Overlay.
-pub fn overlay(
-    shown: bool,
-    capture: &'static str,
-    shortcut: Option<String>,
-    theme: &Theme,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> gpui::AnyElement {
-    let problem = capture.starts_with("Capture exclusion");
-    div()
-        .id("statusbar-overlay")
-        .debug_selector(|| "statusbar-overlay".into())
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(28.))
-        .px(px(8.))
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .text_color(theme.fg_muted)
-        .hover(|s| s.bg(theme.hover))
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Overlay settings").build(window, cx)
-        })
-        .child(div().size(px(7.)).rounded_full().bg(if problem {
-            theme.danger
-        } else if shown {
-            theme.success
-        } else {
-            theme.fg_muted
-        }))
-        .child(if shown {
-            "Overlay shown"
-        } else {
-            "Overlay hidden"
-        })
-        .child("·")
-        .child(
-            div()
-                .when(problem, |d| d.text_color(theme.danger))
-                .child(capture),
-        )
-        .children(shortcut.map(|s| crate::ui::kbd(s, theme)))
-        .on_click(on_click)
-        .into_any_element()
 }

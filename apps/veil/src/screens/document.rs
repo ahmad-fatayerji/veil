@@ -1,11 +1,11 @@
 //! The document screen: title, toolbar, editor and status bar
 //! (`DocumentScreen.tsx` and `AutomaticApp.tsx`).
 
-use gpui::{div, px, Context, IntoElement, ParentElement, Styled, Window};
-use gpui_component::input::Input;
+use gpui::{div, px, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
+use gpui_component::{input::Input, menu::ContextMenuExt};
 
 use crate::{
-    document::toolbar,
+    document::{context_menu, toolbar},
     theme::{self, Theme},
     workspace::{Tab, Workspace},
 };
@@ -64,6 +64,16 @@ pub fn render(
                             .text_color(theme.fg),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(tab.editor.clone())),
+            .child({
+                let editor = tab.editor.clone();
+                div()
+                    .id("document-editor")
+                    .flex_1()
+                    .min_h_0()
+                    .child(tab.editor.clone())
+                    .context_menu(move |menu, window, cx| {
+                        context_menu::build(menu, Some(&editor), window, cx)
+                    })
+            }),
     )
 }

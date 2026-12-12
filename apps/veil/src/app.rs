@@ -95,6 +95,7 @@ pub fn update_prefs(cx: &mut App, f: impl FnOnce(&mut AppPrefs)) -> Result<(), S
     }
     let dir = cx.global::<AppDirs>().config.clone();
     crate::prefs::save_prefs_to(&dir, &prefs).map_err(|_| "Could not save settings.".to_owned())?;
+    cx.set_global(veil_editor::SmoothCaret(prefs.smooth_caret));
     cx.set_global(Prefs(prefs));
     apply_theme(cx.window_appearance(), cx);
     cx.refresh_windows();
@@ -105,6 +106,7 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
     cx.set_global(dirs);
     gpui_component::init(cx);
     veil_editor::init(cx);
+    cx.set_global(veil_editor::SmoothCaret(prefs.smooth_caret));
     cx.set_global(Prefs(prefs));
     cx.set_global(Keybinds::load(&cx.global::<AppDirs>().config.clone()));
     cx.set_global(crate::hosting::Hosting(std::sync::Arc::new(
@@ -114,6 +116,7 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
         crate::sharing::NetSharing::new(),
     )));
     apply_theme(cx.window_appearance(), cx);
+    crate::motion::sync_reduce_motion(cx);
 }
 
 /// Opens the main window, restores recovery, then opens `args` (from the
@@ -135,7 +138,12 @@ pub fn open_main_window(
     };
     cx.open_window(options, move |window, cx| {
         window
-            .observe_window_appearance(|window, cx| apply_theme(window.appearance(), cx))
+            .observe_window_appearance(|window, cx| {
+                apply_theme(window.appearance(), cx);
+                // "Animation effects" is read at startup and again whenever
+                // the appearance changes; toggling it alone may need a restart.
+                crate::motion::sync_reduce_motion(cx);
+            })
             .detach();
         let view = cx.new(|cx| {
             let mut workspace = Workspace::new(window, cx);

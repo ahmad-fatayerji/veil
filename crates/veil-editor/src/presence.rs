@@ -17,6 +17,7 @@ pub(crate) struct Labels {
 
 /// A resolved remote cursor, ready to paint.
 pub(crate) struct ResolvedCursor {
+    pub peer_id: u64,
     pub color: Hsla,
     pub name: String,
     pub range: Range<usize>,
@@ -32,7 +33,10 @@ impl Editor {
             .iter()
             .filter(|c| {
                 !self.remote_cursors.iter().any(|old| {
-                    old.peer_id == c.peer_id && old.anchor == c.anchor && old.head == c.head
+                    old.peer_id == c.peer_id
+                        && old.anchor == c.anchor
+                        && old.head == c.head
+                        && old.markdown == c.markdown
                 })
             })
             .map(|c| c.peer_id)
@@ -83,13 +87,17 @@ impl Editor {
         self.remote_cursors
             .iter()
             .map(|c| {
-                // Source-mode offsets are not the document's.
-                if self.source.is_some() || c.anchor.is_empty() || c.head.is_empty() {
-                    return None;
-                }
-                let anchor = self.doc.resolve_cursor(&c.anchor)?;
-                let head = self.doc.resolve_cursor(&c.head)?;
+                let (anchor, head) = match (&self.source, &c.markdown) {
+                    (Some(_), Some(markdown)) => self.resolve_markdown(markdown)?,
+                    (None, None) if !c.anchor.is_empty() && !c.head.is_empty() => (
+                        self.doc.resolve_cursor(&c.anchor)?,
+                        self.doc.resolve_cursor(&c.head)?,
+                    ),
+                    // Offsets do not cross modes. Activity is shared in both.
+                    _ => return None,
+                };
                 Some(ResolvedCursor {
+                    peer_id: c.peer_id,
                     color: c.color,
                     name: c.name.clone(),
                     range: anchor.min(head)..anchor.max(head),

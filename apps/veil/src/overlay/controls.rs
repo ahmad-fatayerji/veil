@@ -4,17 +4,22 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+    input::{Input, InputEvent, InputState},
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
     Disableable as _,
 };
-use veil_platform::{overlay_settings::Formatting, CaptureSupport};
+use veil_platform::{
+    overlay_settings::{Formatting, OverlaySettings},
+    CaptureSupport,
+};
 
 use super::Overlay;
 use crate::{
     settings::{card, group, muted, row, SettingsView},
     theme::Theme,
+    ui::ButtonExt as _,
     ui::{icon, IconName},
 };
 
@@ -25,13 +30,43 @@ enum Range {
     Font,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Window,
+    Text,
+    Font,
+    Width,
+    Height,
+}
+
+impl Field {
+    const ALL: [Self; 5] = [
+        Self::Window,
+        Self::Text,
+        Self::Font,
+        Self::Width,
+        Self::Height,
+    ];
+
+    fn value(self, settings: &OverlaySettings) -> u32 {
+        match self {
+            Self::Window => percent(settings.opacity) as u32,
+            Self::Text => percent(settings.text_opacity) as u32,
+            Self::Font => settings.font_size,
+            Self::Width => settings.width,
+            Self::Height => settings.height,
+        }
+    }
+}
+
 pub struct ControlsState {
+    inputs: [Entity<InputState>; Field::ALL.len()],
+    editing: Option<(Field, u32)>,
     opacity: Entity<SliderState>,
     text: Entity<SliderState>,
     font: Entity<SliderState>,
     /// Text minus window opacity, in percent, captured when linking.
     gap: f32,
-    capture_open: bool,
     retried_shortcuts: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -57,6 +92,45 @@ impl ControlsState {
         let text = slider(0., 100., 1., percent(settings.text_opacity), cx);
         let font = slider(12., 48., 2., settings.font_size as f32, cx);
         let mut subscriptions = Vec::new();
+        let inputs = Field::ALL.map(|field| {
+            let digits = match field {
+                Field::Window | Field::Text => 3,
+                Field::Font => 2,
+                Field::Width | Field::Height => 4,
+            };
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(field.value(&settings).to_string())
+                    .validate(move |s, _| {
+                        s.len() <= digits && s.bytes().all(|b| b.is_ascii_digit())
+                    })
+            });
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |s, input, event: &InputEvent, window, cx| {
+                    let controls = s.overlay_controls_mut();
+                    match event {
+                        InputEvent::Focus => {
+                            if let Some(overlay) = Overlay::global(cx) {
+                                controls.editing =
+                                    Some((field, field.value(overlay.read(cx).settings())));
+                            }
+                            input.update(cx, |i, cx| i.select_all(window, cx));
+                        }
+                        InputEvent::PressEnter { .. } => window.blur(cx),
+                        InputEvent::Blur => {
+                            if controls.editing.is_some_and(|(active, _)| active == field) {
+                                controls.finish_edit(window, cx);
+                            }
+                        }
+                        InputEvent::Change => return,
+                    }
+                    cx.notify();
+                },
+            ));
+            input
+        });
         for (state, range) in [
             (&opacity, Range::Opacity),
             (&text, Range::Text),
@@ -78,6 +152,7 @@ impl ControlsState {
             // Keep the sliders on the saved values (Reset, rejected values).
             subscriptions.push(cx.observe_in(&overlay, window, |s, overlay, window, cx| {
                 let settings = overlay.read(cx).settings().clone();
+                s.overlay_controls().sync_inputs(&settings, window, cx);
                 s.overlay_controls_mut().show(
                     percent(settings.opacity),
                     percent(settings.text_opacity),
@@ -89,14 +164,60 @@ impl ControlsState {
             }));
         }
         Self {
+            inputs,
+            editing: None,
             gap: percent(settings.text_opacity) - percent(settings.opacity),
             opacity,
             text,
             font,
-            capture_open: false,
             retried_shortcuts: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn sync_inputs(&self, settings: &OverlaySettings, window: &mut Window, cx: &mut App) {
+        for field in Field::ALL {
+            if self.editing.is_some_and(|(active, _)| active == field) {
+                continue;
+            }
+            let input = &self.inputs[field as usize];
+            let value = field.value(settings).to_string();
+            if input.read(cx).value().as_ref() != value {
+                input.update(cx, |i, cx| i.set_value(value, window, cx));
+            }
+        }
+    }
+
+    pub(crate) fn cancel_edit(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if self.editing.take().is_none() {
+            return false;
+        }
+        if let Some(overlay) = Overlay::global(cx) {
+            self.sync_inputs(&overlay.read(cx).settings().clone(), window, cx);
+        }
+        window.blur(cx);
+        true
+    }
+
+    pub(crate) fn finish_edit(&mut self, window: &mut Window, cx: &mut App) {
+        let Some((field, original)) = self.editing.take() else {
+            return;
+        };
+        let Some(overlay) = Overlay::global(cx) else {
+            return;
+        };
+        let text = self.inputs[field as usize].read(cx).value();
+        if let Some(value) = text.parse::<u32>().ok().filter(|v| *v != original) {
+            match field {
+                Field::Window => self.changed(Range::Opacity, value.min(100) as f32, cx),
+                Field::Text => self.changed(Range::Text, value.min(100) as f32, cx),
+                Field::Font => self.changed(Range::Font, value as f32, cx),
+                Field::Width => overlay.update(cx, |o, cx| o.resize(Some(value), None, cx)),
+                Field::Height => overlay.update(cx, |o, cx| o.resize(None, Some(value), cx)),
+            }
+            self.finish_drag(cx);
+        }
+        self.sync_inputs(&overlay.read(cx).settings().clone(), window, cx);
     }
 
     fn show(&self, opacity: f32, text: f32, font: f32, window: &mut Window, cx: &mut App) {
@@ -169,12 +290,77 @@ impl ControlsState {
             o.update(|s| s.opacity_linked = !s.opacity_linked, cx)
         });
     }
+
+    fn number(&self, field: Field, theme: &Theme) -> AnyElement {
+        let label = match field {
+            Field::Window => "Window opacity, percent",
+            Field::Text => "Text opacity, percent",
+            Field::Font => "Font size, pixels",
+            Field::Width => "Overlay width, pixels",
+            Field::Height => "Overlay height, pixels",
+        };
+        let (width, unit) = match field {
+            Field::Window | Field::Text => (28., "%"),
+            Field::Font => (21., " px"),
+            Field::Width | Field::Height => (36., ""),
+        };
+        let input = self.inputs[field as usize].clone();
+        let focused = self.editing.is_some_and(|(active, _)| active == field);
+        let (border, fill) = (theme.border, theme.hover_fill(1.));
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(24.))
+            .px(px(4.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(border.opacity(0.))
+            .when(focused, |d| d.border_color(theme.accent).bg(fill))
+            .when(!focused, |d| {
+                d.hover(move |s| s.bg(fill).border_color(border))
+            })
+            .when(focused, |d| {
+                d.on_mouse_down_out(|_, window, cx| window.blur(cx))
+            })
+            .cursor_text()
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .text_color(if focused { theme.fg } else { theme.fg_muted })
+            .child(
+                Input::new(&input)
+                    .aria_label(label)
+                    .appearance(false)
+                    .p_0()
+                    .h(px(20.))
+                    .w(px(width))
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .text_color(if focused { theme.fg } else { theme.fg_muted })
+                    .map(|i| {
+                        if !unit.is_empty() {
+                            i.text_right()
+                        } else {
+                            i.text_center()
+                        }
+                    }),
+            )
+            .when(!unit.is_empty(), |d| {
+                d.child(div().child(unit).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    move |_, window, cx| {
+                        input.update(cx, |i, cx| i.focus(window, cx));
+                    },
+                ))
+            })
+            .into_any_element()
+    }
 }
 
 fn range_row(
     label: &'static str,
     description: Option<String>,
-    output: String,
+    output: AnyElement,
     slider: &Entity<SliderState>,
     id: &'static str,
     theme: &Theme,
@@ -192,18 +378,15 @@ fn range_row(
             div()
                 .flex()
                 .justify_between()
+                .items_center()
                 .child(
                     div()
                         .text_size(px(14.))
+                        .line_height(px(20.))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .child(label),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.fg_muted)
-                        .child(output),
-                ),
+                .child(output),
         )
         .children(description.map(|d| muted(d, theme)))
         .child(
@@ -216,7 +399,7 @@ fn range_row(
 pub fn render(
     view: &SettingsView,
     theme: &Theme,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let Some(overlay) = Overlay::global(cx) else {
@@ -228,12 +411,10 @@ pub fn render(
     let capture = o.capture().clone();
     let recovery = o.recovery_available();
     let unsupported = o.capture_support() == CaptureSupport::Unsupported;
-    let capture_test = o.capture_test();
     let error = o.error().cloned().or_else(|| o.warning.clone());
     let shortcut_warning = o.shortcut_warning.clone();
     let visible = settings.visible;
     let linked = settings.opacity_linked;
-    let pct = |v: f64| format!("{}%", percent(v) as i32);
 
     let ov = overlay.clone();
     let heading = div()
@@ -258,6 +439,7 @@ pub fn render(
         .child(
             div().debug_selector(|| "overlay-visibility".into()).child(
                 Button::new("overlay-visibility")
+                    .sized()
                     .icon(icon(
                         if visible {
                             IconName::EyeOff
@@ -276,16 +458,40 @@ pub fn render(
             ),
         );
 
-    let link = cx.listener(|s: &mut SettingsView, _, _, cx| {
-        s.overlay_controls_mut().toggle_link(cx);
-        cx.notify();
-    });
+    let (glyph, action, tint) = if linked {
+        (IconName::Link2, "Unlink opacities", theme.accent)
+    } else {
+        (IconName::Link2Off, "Link opacities", theme.fg_muted)
+    };
+    let link = Button::new("overlay-link")
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(tint.opacity(if linked { 0.8 } else { 0.4 }))
+                .foreground(tint)
+                .hover(tint.opacity(0.24))
+                .active(tint.opacity(0.32)),
+        )
+        .size(px(32.))
+        .rounded(px(8.))
+        .icon(icon(glyph, 18., tint))
+        .accessibility_label(action)
+        .tooltip(action)
+        .on_click(cx.listener(|s: &mut SettingsView, _, _, cx| {
+            s.overlay_controls_mut().toggle_link(cx);
+            cx.notify();
+        }));
+    let divider_color = if linked {
+        theme.accent.opacity(0.55)
+    } else {
+        theme.border
+    };
+    let divider = || div().w(px(1.)).flex_1().bg(divider_color);
     let appearance = group("Appearance", theme).child(
         card(theme)
             .child(
                 div()
                     .flex()
-                    .items_end()
+                    .items_center()
                     .child(
                         div().flex_1().min_w_0().child(range_row(
                             "Window opacity",
@@ -297,58 +503,39 @@ pub fn render(
                                 }
                                 .into(),
                             ),
-                            pct(settings.opacity),
+                            state.number(Field::Window, theme),
                             &state.opacity,
                             "overlay-opacity",
                             theme,
                         )),
                     )
                     .child(
-                        div().pb(px(12.)).child(
-                            Button::new("overlay-link")
-                                .ghost()
-                                .icon(icon(
-                                    if linked {
-                                        IconName::Link2
-                                    } else {
-                                        IconName::Unlink2
-                                    },
-                                    14.,
-                                    if linked { theme.accent } else { theme.fg_muted },
-                                ))
-                                .tooltip(if linked {
-                                    "Unlink opacities"
-                                } else {
-                                    "Link opacities"
-                                })
-                                .on_click(link),
-                        ),
+                        div()
+                            .flex_shrink_0()
+                            .self_stretch()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .child(divider())
+                            .child(div().debug_selector(|| "overlay-link".into()).child(link))
+                            .child(divider()),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .border_l_1()
-                            .border_color(if linked {
-                                theme.accent.opacity(0.55)
-                            } else {
-                                theme.border
-                            })
-                            .child(range_row(
-                                "Text opacity",
-                                Some(
-                                    if linked {
-                                        "Linked with window"
-                                    } else {
-                                        "Text only"
-                                    }
-                                    .into(),
-                                ),
-                                pct(settings.text_opacity),
-                                &state.text,
-                                "overlay-text-opacity",
-                                theme,
-                            )),
+                        div().flex_1().min_w_0().child(range_row(
+                            "Text opacity",
+                            Some(
+                                if linked {
+                                    "Linked with window"
+                                } else {
+                                    "Text only"
+                                }
+                                .into(),
+                            ),
+                            state.number(Field::Text, theme),
+                            &state.text,
+                            "overlay-text-opacity",
+                            theme,
+                        )),
                     ),
             )
             .child(
@@ -358,7 +545,7 @@ pub fn render(
                     .child(range_row(
                         "Font size",
                         None,
-                        format!("{} px", settings.font_size),
+                        state.number(Field::Font, theme),
                         &state.font,
                         "overlay-font-size",
                         theme,
@@ -383,10 +570,13 @@ pub fn render(
                     .child(muted("Shortcuts and Markdown typing always work.", theme))
                     .child(SettingsView::choices(
                         theme,
-                        settings.formatting,
+                        // A saved Toolbar choice also opens the selection menu.
+                        match settings.formatting {
+                            Formatting::None => Formatting::None,
+                            _ => Formatting::Bubble,
+                        },
                         &[
                             (Formatting::Bubble, "On selection", "format-bubble"),
-                            (Formatting::Toolbar, "Toolbar", "format-toolbar"),
                             (Formatting::None, "Shortcuts only", "format-none"),
                         ],
                         |_, choice, cx| {
@@ -396,6 +586,7 @@ pub fn render(
                                 });
                             }
                         },
+                        window,
                         cx,
                     )),
             ),
@@ -453,10 +644,12 @@ pub fn render(
             let (restore, reset) = (overlay.clone(), overlay.clone());
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.))
                 .child(
                     Button::new("overlay-restore")
+                        .sized()
                         .label("Restore interaction")
                         .on_click(move |_, _, cx| {
                             restore.update(cx, |o, cx| o.restore_controls(cx));
@@ -464,6 +657,7 @@ pub fn render(
                 )
                 .child(
                     Button::new("overlay-reset")
+                        .sized()
                         .ghost()
                         .icon(icon(IconName::RotateCcw, 14., theme.fg))
                         .label("Reset position & size")
@@ -471,9 +665,15 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(14.))
+                        .line_height(px(20.))
                         .text_color(theme.fg_muted)
-                        .child(format!("{} × {} px", settings.width, settings.height)),
+                        .flex()
+                        .items_center()
+                        .child(state.number(Field::Width, theme))
+                        .child("×")
+                        .child(state.number(Field::Height, theme))
+                        .child("px"),
                 )
         })
         .child(muted(
@@ -512,103 +712,9 @@ pub fn render(
                 ),
         )
         .child(muted(
-            "The control panel remains capturable. Results vary by tool and mode; test before sharing.",
+            "The control panel remains capturable. Results vary by capture tool and mode, so check a recording before relying on it.",
             theme,
-        ))
-        .child(
-            div()
-                .id("capture-disclosure")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .child("Capture compatibility test")
-                .child(icon(
-                    if state.capture_open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    },
-                    16.,
-                    theme.fg_muted,
-                ))
-                .on_click(cx.listener(|s: &mut SettingsView, _, _, cx| {
-                    let c = s.overlay_controls_mut();
-                    c.capture_open = !c.capture_open;
-                    cx.notify();
-                })),
-        )
-        .when(state.capture_open, |d| {
-            let (test, check, reapply) = (overlay.clone(), overlay.clone(), overlay.clone());
-            let steps = [
-                "Show the test card. It temporarily replaces the overlay document on this device.",
-                "With exclusion off, record or share the screen containing the overlay. Confirm the card appears in the recorded output or on another device.",
-                "Enable exclusion and repeat with the same tool and mode. Compare the actual output, not just your desktop or the native status.",
-                "Record your Windows build, tool version, capture mode and result: excluded, visible, blank/black or not tested. Repeat after changing tools or modes.",
-            ];
-            d.child(
-                card(theme)
-                    .p(px(16.))
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Check your capture mode"),
-                    )
-                    .children(steps.iter().enumerate().map(|(i, step)| {
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .text_size(px(13.))
-                            .child(format!("{}.", i + 1))
-                            .child(div().flex_1().child(*step))
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("capture-test")
-                                    .label(if capture_test {
-                                        "Return to document"
-                                    } else {
-                                        "Show test card"
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        test.update(cx, |o, cx| o.set_capture_test(!capture_test, cx))
-                                    }),
-                            )
-                            .child(
-                                Button::new("capture-check")
-                                    .ghost()
-                                    .label("Recheck native setting")
-                                    .on_click(move |_, _, cx| {
-                                        check.update(cx, |o, cx| o.recheck_capture(false, cx))
-                                    }),
-                            )
-                            .when(
-                                settings.capture_exclusion || capture.status == "error",
-                                |d| {
-                                    d.child(
-                                        Button::new("capture-reapply")
-                                            .ghost()
-                                            .label("Reapply setting")
-                                            .on_click(move |_, _, cx| {
-                                                reapply
-                                                    .update(cx, |o, cx| o.recheck_capture(true, cx))
-                                            }),
-                                    )
-                                },
-                            ),
-                    )
-                    .child(muted(
-                        "A confirmed native setting does not certify OBS, Teams, Discord or every capture method. A visible or black card means this mode did not exclude it as expected.",
-                        theme,
-                    )),
-            )
-        });
+        ));
 
     div()
         .flex()
@@ -636,7 +742,7 @@ pub fn render(
                             } else {
                                 "Quit any other copies of Veil, then retry."
                             }, theme)))
-                        .child(Button::new("retry-shortcuts").label("Retry").on_click(
+                        .child(Button::new("retry-shortcuts").sized().label("Retry").on_click(
                             cx.listener(|view: &mut SettingsView, _, _, cx| {
                                 view.overlay_controls_mut().retried_shortcuts = true;
                                 crate::shortcuts::retry_missing(cx);

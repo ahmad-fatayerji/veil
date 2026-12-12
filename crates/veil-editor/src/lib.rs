@@ -2,6 +2,7 @@
 //! [`veil_doc::VeilDoc`]. No networking, file IO or platform APIs.
 
 mod actions;
+mod caret;
 mod clipboard;
 mod commands;
 mod editor;
@@ -18,7 +19,8 @@ mod source;
 mod style;
 
 pub use actions::{init, KEY_CONTEXT};
+pub use caret::SmoothCaret;
 pub use commands::{command_for, ActiveFormat, Command};
-pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor};
+pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor, ScrollAnchor};
 pub use selection::Selection;
 pub use style::EditorStyle;

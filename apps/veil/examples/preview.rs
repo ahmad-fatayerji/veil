@@ -63,6 +63,7 @@ impl veil_app::sharing::SharingBackend for PreviewSharing {
             color: color.into(),
             activity,
             cursor: None,
+            markdown: None,
             is_host: false,
         };
         for event in [

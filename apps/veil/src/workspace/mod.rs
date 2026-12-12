@@ -2,9 +2,12 @@
 //! (`DocumentWorkspace` in apps/desktop/src/workspace.tsx).
 
 mod document_menu;
+mod search;
 mod sharing;
+mod switcher;
 mod tab_bar;
 
+pub use search::{Row as SearchRow, Search, SearchAction};
 pub use sharing::{display_name, Connection};
 
 use std::{
@@ -35,6 +38,7 @@ use crate::{
     settings::{Section, SettingsView},
     shell::{status_bar, toast, window_controls::WindowControls},
     theme::{self, Theme},
+    ui::ButtonExt as _,
 };
 
 /// Recovery writes 700 ms after the last change, and at least every 5 s.
@@ -57,6 +61,7 @@ pub enum TabKind {
 }
 
 pub struct Tab {
+    last_active: std::time::Instant,
     pub id: TabId,
     pub kind: TabKind,
     pub doc: Arc<VeilDoc>,
@@ -87,8 +92,14 @@ impl Tab {
             .iter()
             .filter(|p| p.peer_id != local)
             .filter_map(|p| {
-                let (anchor, head) = p.cursor.clone()?;
+                if p.activity == veil_net::Activity::Away
+                    || (p.cursor.is_none() && p.markdown.is_none())
+                {
+                    return None;
+                }
+                let (anchor, head) = p.cursor.clone().unwrap_or_default();
                 Some(veil_editor::RemoteCursor {
+                    markdown: p.markdown.clone(),
                     peer_id: p.peer_id,
                     name: p.name.clone(),
                     color: crate::theme::hex(&p.color)?,
@@ -140,11 +151,6 @@ impl Tab {
         }
         .into()
     }
-
-    /// A Home tab nobody has started anything in.
-    fn is_blank_home(&self) -> bool {
-        matches!(self.kind, TabKind::Home | TabKind::Join) && !self.start.busy
-    }
 }
 
 /// A prompt's answer (`Choice` in workspace.tsx).
@@ -165,11 +171,21 @@ pub enum WorkspaceEvent {
     /// A tab's participants (and their cursors) changed.
     PresenceChanged(TabId),
     QuitResolved,
+    /// The user landed on a search match: the overlay shows it too when it
+    /// shows that tab in the same mode.
+    RevealMatch {
+        tab: TabId,
+        range: std::ops::Range<usize>,
+        mode: veil_editor::EditorMode,
+    },
 }
 
 pub struct Workspace {
+    /// Home is pinned at index zero, outside the scrolling tab strip.
     tabs: Vec<Tab>,
+    recent: Vec<PathBuf>,
     selected: TabId,
+    window_title: String,
     tab_scroll: gpui::ScrollHandle,
     next_id: u64,
     focus: FocusHandle,
@@ -183,6 +199,11 @@ pub struct Workspace {
     /// A close or quit is in progress.
     working: bool,
     settings: Option<Entity<SettingsView>>,
+    switcher: Option<switcher::Switcher>,
+    search: Option<search::hooks::OpenSearch>,
+    search_closing: Option<search::hooks::Closing>,
+    /// Each tab's searchable text, kept between searches.
+    search_cache: std::rc::Rc<std::cell::RefCell<search::text::TextCache>>,
     pub(crate) share: sharing::ShareUi,
     /// The display name sessions last heard.
     shared_name: String,
@@ -210,7 +231,9 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut workspace = Self {
             tabs: Vec::new(),
+            recent: files::recent_files(&cx.global::<AppDirs>().data),
             selected: TabId(0),
+            window_title: String::new(),
             tab_scroll: gpui::ScrollHandle::new(),
             next_id: 1,
             focus: cx.focus_handle(),
@@ -223,6 +246,10 @@ impl Workspace {
             recovery_deadline: None,
             working: false,
             settings: None,
+            switcher: None,
+            search: None,
+            search_closing: None,
+            search_cache: Default::default(),
             share: sharing::ShareUi::new(window, cx),
             shared_name: sharing::display_name(cx),
             _watch: Vec::new(),
@@ -250,7 +277,17 @@ impl Workspace {
                 }
             },
         );
-        workspace._watch = vec![watch_name, watch_prefs, watch_invite];
+        let activation = cx.observe_window_activation(window, |w, window, cx| {
+            if let Some(editor) = w.selected().map(|t| t.editor.clone()) {
+                let active =
+                    window.is_window_active() && editor.focus_handle(cx).is_focused(window);
+                w.on_editor_event(w.selected, &editor, &EditorEvent::Focused, active, cx);
+            }
+            if !window.is_window_active() && w.switcher.take().is_some() {
+                cx.notify();
+            }
+        });
+        workspace._watch = vec![watch_name, watch_prefs, watch_invite, activation];
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
         workspace.tabs.push(home);
@@ -282,9 +319,18 @@ impl Workspace {
             },
         );
         let subscriptions = vec![
-            cx.subscribe(&editor, move |w, _, event: &EditorEvent, cx| {
-                w.on_editor_event(id, event, cx)
-            }),
+            cx.subscribe_in(
+                &editor,
+                window,
+                move |w, editor, event: &EditorEvent, window, cx| {
+                    if matches!(event, EditorEvent::Focused) {
+                        w.dismiss_search(cx);
+                    }
+                    let active =
+                        window.is_window_active() && editor.focus_handle(cx).is_focused(window);
+                    w.on_editor_event(id, editor, event, active, cx)
+                },
+            ),
             watch_join_name,
             submit_invitation,
             // Join session enables once there is a link.
@@ -305,12 +351,21 @@ impl Workspace {
         });
         let watch = cx.spawn(async move |this, cx| {
             while changes.next().await.is_some() {
-                if this.update(cx, |w, cx| w.changed(cx)).is_err() {
+                // One search per burst of changes, not one per change.
+                while changes.try_recv().is_ok() {}
+                if this
+                    .update(cx, |w, cx| {
+                        w.search_doc_changed(cx);
+                        w.changed(cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
         });
         Tab {
+            last_active: std::time::Instant::now(),
             id,
             kind,
             saved_fingerprint: doc.fingerprint(),
@@ -393,7 +448,7 @@ impl Workspace {
         self.tabs.iter().position(|t| t.id == id)
     }
 
-    /// `add`: a new tab, replacing the selected Home tab if it is blank.
+    /// Add a tab alongside the pinned Home tab.
     fn add(&mut self, kind: TabKind, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let tab = self.make_tab(kind, window, cx);
         self.insert_tab(tab, window, cx)
@@ -401,15 +456,7 @@ impl Workspace {
 
     fn insert_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let id = tab.id;
-        let kind = tab.kind;
-        let replace = kind != TabKind::Home
-            && self
-                .selected()
-                .is_some_and(|t| t.kind == TabKind::Home && t.is_blank_home());
-        match self.index_of(self.selected).filter(|_| replace) {
-            Some(index) => self.tabs[index] = tab,
-            None => self.tabs.push(tab),
-        }
+        self.tabs.push(tab);
         cx.emit(WorkspaceEvent::TabsChanged);
         self.select(id, cx);
         self.focus_selected(window, cx);
@@ -426,35 +473,39 @@ impl Workspace {
         self.add(TabKind::Join, window, cx)
     }
 
-    /// The start screen's New document: this tab becomes the document.
-    pub(crate) fn start_document(
+    pub(crate) fn cancel_join_tab(
         &mut self,
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.index_of(id) {
-            self.tabs[index].kind = TabKind::Document;
-            cx.emit(WorkspaceEvent::TabsChanged);
-            self.focus_selected(window, cx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_join_open(&mut self, id: TabId, open: bool, cx: &mut Context<Self>) {
-        if let Some(index) = self.index_of(id) {
-            let tab = &mut self.tabs[index];
-            if tab.kind != TabKind::Document {
-                tab.kind = if open { TabKind::Join } else { TabKind::Home };
-                tab.start.join_open = open;
-            }
-            cx.notify();
+        if self
+            .tab(id)
+            .is_some_and(|t| t.kind == TabKind::Join && !t.start.busy)
+        {
+            self.select_index(0, window, cx);
+            self.remove(id, window, cx);
         }
     }
 
     pub fn select(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(index) = self.index_of(id).filter(|_| self.selected != id) {
-            self.tab_scroll.scroll_to_item(index);
+            self.dismiss_search(cx);
+            if let Some(session) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == self.selected)
+                .and_then(|t| t.session.as_mut())
+            {
+                session.idle = None;
+                session.presence_editor = None;
+                self.publish_presence(self.selected, Some(veil_net::Activity::Away), cx);
+            }
+            if index > 0 {
+                self.tab_scroll.scroll_to_item(index - 1);
+            }
+            self.switcher = None;
+            self.tabs[index].last_active = std::time::Instant::now();
             self.selected = id;
             cx.emit(WorkspaceEvent::SelectedChanged(id));
         }
@@ -494,7 +545,7 @@ impl Workspace {
     /// Closes a tab. Unsaved changes are confirmed first (Task 4).
     /// Closes a tab, asking about unsaved changes and live sessions first.
     pub fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.working {
+        if self.working || self.tab(id).is_none_or(|t| t.kind == TabKind::Home) {
             return;
         }
         self.working = true;
@@ -648,7 +699,10 @@ impl Workspace {
         cx: &mut AsyncWindowContext,
     ) -> anyhow::Result<bool> {
         let (selected, ids) = this.read_with(cx, |w, _| {
-            (w.selected, w.tabs.iter().map(|t| t.id).collect::<Vec<_>>())
+            (
+                w.selected,
+                w.tabs.iter().skip(1).map(|t| t.id).collect::<Vec<_>>(),
+            )
         })?;
         let mut decisions = Vec::new();
         for id in ids {
@@ -721,6 +775,7 @@ impl Workspace {
         let Some(index) = self.index_of(id) else {
             return;
         };
+        self.switcher = None;
         self.tabs.remove(index);
         if self.share.dialog == Some(id) {
             self.share.dialog = None;
@@ -737,14 +792,14 @@ impl Workspace {
         {
             self.share.joining = None;
         }
-        if self.tabs.is_empty() {
-            let home = self.make_tab(TabKind::Home, window, cx);
-            self.tabs.push(home);
-        }
         if self.selected == id {
+            self.dismiss_search(cx);
             let next = index.min(self.tabs.len() - 1);
+            self.tabs[next].last_active = std::time::Instant::now();
             self.selected = self.tabs[next].id;
-            self.tab_scroll.scroll_to_item(next);
+            if next > 0 {
+                self.tab_scroll.scroll_to_item(next - 1);
+            }
             cx.emit(WorkspaceEvent::SelectedChanged(self.selected));
         }
         cx.emit(WorkspaceEvent::TabsChanged);
@@ -754,6 +809,28 @@ impl Workspace {
 
     // Files ---------------------------------------------------------------
 
+    fn remember_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.recent.first() == Some(&path) {
+            return;
+        }
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(files::RECENT_LIMIT);
+        self.save_recent(cx);
+    }
+
+    pub(crate) fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        self.recent.clear();
+        self.save_recent(cx);
+    }
+
+    fn save_recent(&mut self, cx: &mut Context<Self>) {
+        if files::save_recent(&cx.global::<AppDirs>().data, &self.recent).is_err() {
+            self.show_notice("Could not save the recent file list.", cx);
+        }
+        cx.notify();
+    }
+
     /// Opens a Markdown file, or selects its tab if it is already open.
     pub fn open_path(
         &mut self,
@@ -762,6 +839,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<TabId, FileError> {
         let result = self.try_open(path, window, cx);
+        if let Ok(id) = &result {
+            if let Some(path) = self.tab(*id).and_then(|t| t.file.clone()) {
+                self.remember_file(path, cx);
+            }
+        }
         if let Err(error) = &result {
             self.fail(error.to_string(), cx);
         }
@@ -961,6 +1043,7 @@ impl Workspace {
         let fingerprint = tab.doc.fingerprint();
         let text = veil_doc::save_markdown(&tab.doc);
         let stamp = files::write_markdown(&path, &text, expected)?;
+        self.remember_file(path.clone(), cx);
         let tab = &mut self.tabs[index];
         tab.file = Some(path);
         tab.file_stamp = Some(stamp);
@@ -1034,6 +1117,16 @@ impl Workspace {
             });
         }));
         cx.notify();
+    }
+
+    /// A press on empty space in a dialog, Settings or the start screen
+    /// leaves the text field it came from. Inputs and buttons mark their own
+    /// presses (`prevent_default`) and keep them; the workspace takes focus,
+    /// so its shortcuts keep working.
+    pub fn release_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.default_prevented() && !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
     }
 
     pub fn notice(&self) -> Option<&str> {
@@ -1186,63 +1279,38 @@ impl Workspace {
         }
     }
 
-    fn render_overlay_toggle(&self, theme: &Theme, cx: &App) -> Option<gpui::AnyElement> {
-        use crate::ui::{icon, IconName};
+    fn render_overlay_toggle(&self, cx: &App) -> Option<gpui::AnyElement> {
+        use crate::ui::{IconButton, IconName};
         let overlay = crate::overlay::Overlay::global(cx)?;
         let state = overlay.read(cx);
-        let visible = state.settings().visible;
+        let settings = state.settings();
+        let visible = settings.visible;
+        // The status bar no longer names the capture state, so a failed
+        // capture exclusion shows here, on the overlay's own control.
+        let capture = state.capture().label(settings.capture_exclusion);
+        let problem = capture.starts_with("Capture exclusion");
         let (glyph, label) = if visible {
             (IconName::Eye, "Hide overlay")
         } else {
             (IconName::EyeOff, "Show overlay")
         };
-        let tooltip = if let Some(shortcut) = state.toggle_shortcut(cx) {
+        let mut tooltip = if let Some(shortcut) = state.toggle_shortcut(cx) {
             format!("{label} ({shortcut})")
         } else {
             label.to_owned()
         };
+        if problem {
+            tooltip = format!("{tooltip}\n{capture}");
+        }
         Some(
-            div()
-                .id("document-overlay-toggle")
-                .debug_selector(|| "document-overlay-toggle".into())
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .hover(|s| s.bg(theme.hover))
-                .child(icon(
-                    glyph,
-                    18.,
-                    if visible { theme.accent } else { theme.fg },
-                ))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                })
+            IconButton::new("document-overlay-toggle", glyph)
+                .selector("document-overlay-toggle")
+                .pressed(visible)
+                .danger(problem)
+                .tooltip(tooltip)
                 .on_click(move |_, _, cx| overlay.update(cx, |o, cx| o.toggle_visible(cx)))
                 .into_any_element(),
         )
-    }
-
-    fn render_overlay_status(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let overlay = crate::overlay::Overlay::global(cx)?;
-        let o = overlay.read(cx);
-        let settings = o.settings();
-        let shortcut = o.toggle_shortcut(cx);
-        Some(status_bar::overlay(
-            settings.visible,
-            o.capture().label(settings.capture_exclusion),
-            shortcut,
-            theme,
-            cx.listener(|w, _, window, cx| {
-                w.open_settings(crate::settings::Section::Overlay, window, cx);
-            }),
-        ))
     }
 
     /// Opens Settings at `section` (it keeps its state while open).
@@ -1287,9 +1355,25 @@ impl Workspace {
     }
 
     /// App keybinds and tab shortcuts, ahead of the editor (capture phase).
+    pub(crate) fn can_use_tray_actions(&self) -> bool {
+        !self.working
+            && self.prompt.is_none()
+            && self.settings.is_none()
+            && self.share.dialog.is_none()
+            && self.share.capacity.is_none()
+            && self.share.joining.is_none()
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher.is_some() {
+            self.switcher_key(event, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if !event.is_held && event.keystroke.key == "escape" {
-            if self.prompt.is_some() {
+            if self.search.is_some() {
+                self.close_search(true, window, cx);
+            } else if self.prompt.is_some() {
                 self.resolve_prompt(Choice::Cancel, cx);
             } else if self.share.capacity.is_some() {
                 self.resolve_capacity(false, false, window, cx);
@@ -1299,6 +1383,10 @@ impl Workspace {
                 self.close_share_dialog(window, cx);
             } else if let Some(view) = &self.settings {
                 if view.read(cx).recording().is_some() {
+                    return;
+                }
+                if view.update(cx, |s, cx| s.overlay_controls_mut().cancel_edit(window, cx)) {
+                    cx.stop_propagation();
                     return;
                 }
                 self.close_settings(window, cx);
@@ -1327,14 +1415,16 @@ impl Workspace {
             .unwrap_or_default()
             .action_for(keystroke);
         let handled = if m.control && !m.alt && keystroke.key == "tab" {
-            let count = self.tabs.len();
-            let index = self.index_of(self.selected).unwrap_or(0);
-            let next = if m.shift {
-                (index + count - 1) % count
-            } else {
-                (index + 1) % count
-            };
-            self.select_index(next, window, cx);
+            self.begin_switch(m.shift, window, cx);
+            true
+        } else if action.is_none()
+            && m.control
+            && !m.alt
+            && !m.shift
+            && !m.platform
+            && keystroke.key == "k"
+        {
+            self.open_search(window, cx);
             true
         } else if let (None, Some(digit)) = (action, physical_digit(keystroke)) {
             // Ctrl+1–8 select a tab and Ctrl+9 the last one, unless a
@@ -1342,7 +1432,7 @@ impl Workspace {
             let index = if digit == 9 {
                 self.tabs.len() - 1
             } else {
-                digit as usize - 1
+                digit as usize
             };
             self.select_index(index, window, cx);
             true
@@ -1405,7 +1495,6 @@ fn physical_digit(keystroke: &gpui::Keystroke) -> Option<u8> {
 
 impl Workspace {
     fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_component::Sizable as _;
         let notice = self
             .notice
             .clone()
@@ -1427,7 +1516,7 @@ impl Workspace {
             let lower = text.to_ascii_lowercase();
             let action = (lower.contains("protocol") || lower.contains("update")).then(|| {
                 gpui_component::button::Button::new("open-updates")
-                    .small()
+                    .slim()
                     .label("Open updates")
                     .on_click(cx.listener(|w, _, window, cx| {
                         w.error = None;
@@ -1475,7 +1564,6 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        use gpui_component::{button::ButtonVariants as _, Disableable as _, Sizable as _};
         let id = tab.id;
         let session = tab.session.as_ref()?;
         let disconnected = self.connection(id) == Connection::Disconnected;
@@ -1484,6 +1572,11 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(12.))
+                .child(crate::ui::icon(
+                    crate::ui::IconName::CircleAlert,
+                    16.,
+                    theme.warning,
+                ))
                 .py(px(8.))
                 .px(px(12.))
                 .rounded(px(8.))
@@ -1495,7 +1588,8 @@ impl Workspace {
         if !disconnected && session.warning.is_none() {
             return None;
         }
-        Some(
+        Some(crate::motion::rise_in(
+            "app-banners",
             div()
                 .flex()
                 .flex_col()
@@ -1510,9 +1604,9 @@ impl Workspace {
                             ))
                             .child(
                                 gpui_component::button::Button::new("banner-reconnect")
-                                    .small()
+                                    .slim()
                                     .label("Reconnect")
-                                    .disabled(self.share.busy)
+                                    .off(self.share.busy, theme)
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.reconnect(id, window, cx)
                                     })),
@@ -1523,53 +1617,43 @@ impl Workspace {
                     banner(theme)
                         .child(div().flex_1().child(SharedString::from(warning)))
                         .child(
-                            gpui_component::button::Button::new("banner-dismiss")
-                                .ghost()
+                            crate::ui::IconButton::new("banner-dismiss", crate::ui::IconName::X)
                                 .small()
-                                .icon(crate::ui::icon(crate::ui::IconName::X, 14., theme.fg_muted))
+                                .tooltip("Dismiss")
                                 .on_click(
                                     cx.listener(move |w, _, _, cx| w.dismiss_warning(id, cx)),
                                 ),
                         )
                 })),
-        )
+            -8.,
+            std::time::Duration::ZERO,
+        ))
     }
 
     /// The title bar's Share (hosts and local documents only).
-    fn render_share_button(
-        &self,
-        tab: &Tab,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn render_share_button(&self, tab: &Tab, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        use crate::ui::{IconButton, IconName};
         if tab.session.as_ref().is_some_and(|s| !s.hosted) {
             return None;
         }
         let id = tab.id;
         let sharing = tab.session.as_ref().is_some_and(|s| s.link.is_some());
-        let (glyph, color) = if sharing {
-            (crate::ui::IconName::Radio, theme.accent)
+        let glyph = if sharing {
+            IconName::Radio
         } else {
-            (crate::ui::IconName::UserPlus, theme.fg)
+            IconName::UserPlus
         };
-        let busy = self.share.busy;
         Some(
-            div()
-                .id("share-button")
-                .debug_selector(|| "share-button".into())
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .hover(|s| s.bg(theme.hover))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Share").build(window, cx)
+            IconButton::new("share-button", glyph)
+                .selector("share-button")
+                .pressed(sharing)
+                .tooltip(if sharing {
+                    "Sharing: manage invite"
+                } else {
+                    "Share"
                 })
-                .child(crate::ui::icon(glyph, 18., color))
-                .when(!busy, |d| {
-                    d.on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx)))
-                }),
+                .disabled(self.share.busy)
+                .on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx))),
         )
     }
 
@@ -1598,13 +1682,20 @@ impl Workspace {
     }
 
     /// Share, joining and capacity dialogs, each on its own layer.
-    fn render_share_layers(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    fn render_share_layers(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let layer = |id: &'static str| div().id(id).absolute().inset_0();
         let mut layers = Vec::new();
         if let Some(tab) = self.share.dialog.and_then(|id| self.tab(id)) {
             layers.push(
                 layer("share-layer")
-                    .child(crate::sharing::share_dialog::render(tab, self, theme, cx))
+                    .child(crate::sharing::share_dialog::render(
+                        tab, self, theme, window, cx,
+                    ))
                     .into_any_element(),
             );
         }
@@ -1634,6 +1725,16 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Windows uses the native title for taskbar previews and Alt+Tab,
+        // independently of the tabs drawn in our custom title bar.
+        let title = match self.selected() {
+            Some(tab) => format!("{} — Veil", tab.label()),
+            None => "Veil".to_owned(),
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         let theme = cx.global::<Theme>().clone();
         let connection = self
             .selected()
@@ -1650,7 +1751,7 @@ impl Render for Workspace {
                     .map(IntoElement::into_any_element);
                 let document = screens::document::render(tab, requests, &theme, window, cx);
                 let people = (self.share.people_open && tab.session.is_some())
-                    .then(|| crate::sharing::people::panel(tab, self, &theme, cx));
+                    .then(|| crate::sharing::people::panel(tab, self, &theme, window, cx));
                 div()
                     .size_full()
                     .flex()
@@ -1666,14 +1767,26 @@ impl Render for Workspace {
                     .children(people)
                     .into_any_element()
             }
-            Some(tab) => screens::start::render(tab, &theme, window, cx).into_any_element(),
+            Some(tab) => {
+                screens::start::render(tab, &self.recent, &theme, window, cx).into_any_element()
+            }
             None => div().into_any_element(),
+        };
+        // Switching tabs fades the new tab's content in.
+        let body = match self.selected() {
+            Some(tab) => crate::motion::fade_in(
+                ("tab-body", tab.id.0 as usize),
+                div().size_full().child(body),
+            )
+            .into_any_element(),
+            None => body,
         };
         div()
             .id("workspace")
             .key_context("VeilWorkspace")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_key_down))
+            .on_modifiers_changed(cx.listener(Self::switch_modifiers))
             .relative()
             .size_full()
             .flex()
@@ -1712,11 +1825,12 @@ impl Render for Workspace {
                                             t,
                                             self.share.people_open,
                                             &theme,
+                                            window,
                                             cx,
                                         )
                                     }))
-                                    .children(self.render_overlay_toggle(&theme, cx))
-                                    .children(self.render_share_button(t, &theme, cx))
+                                    .children(self.render_overlay_toggle(cx))
+                                    .children(self.render_share_button(t, cx))
                                     .child(document_menu::render(
                                         t.id,
                                         &t.doc.title(),
@@ -1735,8 +1849,7 @@ impl Render for Workspace {
             .child(status_bar::render(
                 connection,
                 note,
-                self.render_overlay_status(&theme, cx),
-                crate::updates::attention(cx),
+                crate::updates::status_note(cx),
                 &theme,
                 cx.listener(|w, _, window, cx| {
                     let section = if crate::updates::attention(cx) {
@@ -1749,25 +1862,27 @@ impl Render for Workspace {
             ))
             .child(self.render_toasts(&theme, cx))
             .children(self.settings.clone().map(|view| {
-                div()
-                    .id("settings-scrim")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme.scrim)
-                    .occlude()
-                    .child(
-                        div()
-                            .id("settings-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .on_click(cx.listener(|w, _, window, cx| w.close_settings(window, cx))),
-                    )
-                    .child(view)
+                let scrim =
+                    div()
+                        .id("settings-scrim")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme.scrim)
+                        .occlude()
+                        .child(
+                            div().id("settings-backdrop").absolute().inset_0().on_click(
+                                cx.listener(|w, _, window, cx| w.close_settings(window, cx)),
+                            ),
+                        )
+                        .child(view);
+                crate::motion::fade_in("settings-scrim-enter", scrim)
             }))
-            .children(self.render_share_layers(&theme, cx))
+            .children(self.render_search_layers())
+            .children(self.render_switcher(&theme, window, cx))
+            .children(self.render_share_layers(&theme, window, cx))
             .children(
                 self.prompt
                     .as_ref()

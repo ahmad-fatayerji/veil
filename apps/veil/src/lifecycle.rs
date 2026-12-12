@@ -5,6 +5,8 @@
 //! overlay running. Every quit, from the window or the tray, goes through
 //! the workspace's unsaved-changes flow and exits only once it resolves.
 
+mod tray_menu;
+
 use futures::{channel::mpsc, StreamExt};
 use gpui::{App, Global, Window};
 use veil_platform::{
@@ -90,7 +92,39 @@ pub fn show_main(cx: &mut App) {
 
 pub fn tray_command(command: TrayCommand, cx: &mut App) {
     match command {
+        TrayCommand::Menu(anchor) => tray_menu::open(anchor, cx),
         TrayCommand::ShowMain => show_main(cx),
+        TrayCommand::NewDocument
+        | TrayCommand::OpenDocument
+        | TrayCommand::Join
+        | TrayCommand::Settings => {
+            show_main(cx);
+            let Some(main) = cx.try_global::<MainWindow>() else {
+                return;
+            };
+            let (handle, workspace) = (main.window, main.workspace.clone());
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = workspace.update(cx, |w, cx| {
+                    if !w.can_use_tray_actions() {
+                        return;
+                    }
+                    w.close_search(false, window, cx);
+                    match command {
+                        TrayCommand::NewDocument => {
+                            w.new_document(window, cx);
+                        }
+                        TrayCommand::OpenDocument => w.open(window, cx),
+                        TrayCommand::Join => {
+                            w.join_tab(window, cx);
+                        }
+                        TrayCommand::Settings => {
+                            w.open_settings(crate::settings::Section::General, window, cx);
+                        }
+                        _ => unreachable!(),
+                    }
+                });
+            });
+        }
         TrayCommand::ToggleOverlay => {
             if let Some(overlay) = Overlay::global(cx) {
                 overlay.update(cx, |o, cx| o.toggle_visible(cx));

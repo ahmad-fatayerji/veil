@@ -16,7 +16,9 @@ use crate::{
     keybinds::{shortcut_from_keystroke, KeybindAction, Keybinds},
     theme::Theme,
     ui::kbd,
+    ui::ButtonExt as _,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 
 /// Recording state for the Keybinds section.
 pub struct KeybindState {
@@ -170,12 +172,13 @@ impl SettingsView {
                     } else {
                         kbd(current.clone(), theme).into_any_element()
                     })
-                    .tooltip(move |window, cx| {
+                    .managed_tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(format!("Rebind {label}: {current}"))
                             .build(window, cx)
                     })
                     .on_click(cx.listener(move |s, _, window, cx| s.record(action, window, cx)));
                 let reset = Button::new(("reset-keybind", index))
+                    .sized()
                     .ghost()
                     .label("Reset")
                     .tooltip(format!("Reset {label}"))
@@ -214,7 +217,7 @@ impl SettingsView {
             .child(card(theme).children(rows))
             .child(
                 div().child(
-                    Button::new("reset-all-keybinds")
+                    Button::new("reset-all-keybinds").sized()
                         .label("Reset all keybinds")
                         .on_click(cx.listener(|s, _, _, cx| s.reset_all_keybinds(cx))),
                 ),

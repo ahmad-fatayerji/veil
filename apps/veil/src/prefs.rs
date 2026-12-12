@@ -27,6 +27,13 @@ pub struct AppPrefs {
     pub theme: ThemeChoice,
     /// `"veil"`, `"windows"` or `"#rrggbb"`; `None` follows Windows, as 1.x.
     pub accent: Option<String>,
+    /// The text caret glides as you type. Missing in older files: on.
+    #[serde(default = "smooth_caret_default")]
+    pub smooth_caret: bool,
+}
+
+fn smooth_caret_default() -> bool {
+    true
 }
 
 impl Default for AppPrefs {
@@ -36,6 +43,7 @@ impl Default for AppPrefs {
             display_name: None,
             theme: ThemeChoice::System,
             accent: None,
+            smooth_caret: true,
         }
     }
 }
@@ -94,6 +102,14 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smooth_caret_defaults_on_for_older_files() {
+        let prefs: AppPrefs = serde_json::from_str(r#"{"version":1,"theme":"dark"}"#).unwrap();
+        assert!(prefs.smooth_caret);
+        let json = serde_json::to_value(AppPrefs::default()).unwrap();
+        assert_eq!(json["smoothCaret"], true);
+    }
 
     #[test]
     fn prefs_round_trip_and_defaults() {

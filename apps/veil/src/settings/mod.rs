@@ -5,10 +5,11 @@ mod keybinds;
 mod updates;
 
 use gpui::{
-    div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context, Entity, FontWeight,
-    Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    div, prelude::FluentBuilder, px, AnimationExt as _, AnyElement, App, AppContext, Context,
+    Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
@@ -19,8 +20,10 @@ use gpui_component::{
 use crate::{
     app::{self, Prefs},
     hosting::Hosting,
+    motion,
     prefs::{normalize_accent, ThemeChoice},
     theme::{self, Theme},
+    ui::ButtonExt as _,
     ui::{icon, IconName},
     workspace::Workspace,
 };
@@ -468,6 +471,7 @@ impl SettingsView {
 
     /// `discardHostingChanges`, when Settings closes.
     pub(crate) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.finish_edit(window, cx);
         self.overlay.finish_drag(cx);
         self.clear_credential(window, cx);
         self.hosting.status = SharedString::default();
@@ -489,11 +493,11 @@ impl SettingsView {
 // Rendering ------------------------------------------------------------------
 
 pub(crate) fn group(title: &'static str, theme: &Theme) -> gpui::Div {
-    div().flex().flex_col().gap(px(8.)).child(
+    div().flex().flex_col().gap(px(10.)).child(
         div()
-            .text_size(px(14.))
+            .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.fg)
+            .text_color(theme.fg_muted)
             .child(title),
     )
 }
@@ -520,6 +524,7 @@ pub(crate) fn row(
         .items_center()
         .justify_between()
         .gap(px(20.))
+        .min_h(px(60.))
         .py(px(12.))
         .px(px(16.))
         .when(!first, |d| d.border_t_1().border_color(theme.border))
@@ -559,14 +564,72 @@ fn swatch(color: Hsla, size: f32, theme: &Theme) -> gpui::Div {
 }
 
 impl SettingsView {
-    fn segmented(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn segmented(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current = cx.global::<Prefs>().0.theme;
         let options = [
             (ThemeChoice::System, "System", "theme-system"),
             (ThemeChoice::Light, "Light", "theme-light"),
             (ThemeChoice::Dark, "Dark", "theme-dark"),
         ];
-        Self::choices(theme, current, &options, Self::set_theme, cx)
+        Self::choices(theme, current, &options, Self::set_theme, window, cx)
+    }
+
+    /// The nav's accent bar: one bar that morphs from item to item. Its top
+    /// and bottom edges follow separate springs, the leading edge first, so
+    /// it stretches toward the new section and settles back to size.
+    fn nav_bar(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use gpui::SpringAnimation;
+        // Items are 36px tall, 2px apart, inside 12px of padding.
+        let index = Section::ALL
+            .iter()
+            .position(|(section, _, _)| *section == self.section)
+            .unwrap_or(0);
+        let travel = window.use_keyed_state("settings-nav-travel", cx, |_, _| (index, true));
+        let downward = travel.update(cx, |(last, down), _| {
+            if *last != index {
+                *down = index > *last;
+                *last = index;
+            }
+            *down
+        });
+        let top = 12. + index as f32 * 38. + 10.;
+        let bottom = top + 16.;
+        let (top_spring, bottom_spring) = if downward {
+            (motion::TRAIL, motion::LEAD)
+        } else {
+            (motion::LEAD, motion::TRAIL)
+        };
+        let accent = theme.accent;
+        div().absolute().inset_0().with_spring(
+            "settings-nav-bar-top",
+            SpringAnimation::new(top_spring).to(top),
+            move |d, top: f32| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .w(px(3.))
+                        .rounded_full()
+                        .bg(accent)
+                        .with_spring(
+                            "settings-nav-bar-bottom",
+                            SpringAnimation::new(bottom_spring).to(bottom),
+                            move |d, bottom: f32| d.top(px(top)).h(px((bottom - top).max(3.))),
+                        ),
+                )
+            },
+        )
+    }
+
+    /// Whether the name field has the caret.
+    pub fn editing_name(&self, window: &Window, cx: &gpui::App) -> bool {
+        use gpui::Focusable as _;
+        self.name.focus_handle(cx).contains_focused(window, cx)
     }
 
     pub(crate) fn choices<T: Copy + Eq + 'static>(
@@ -574,38 +637,28 @@ impl SettingsView {
         current: T,
         options: &[(T, &'static str, &'static str)],
         select: fn(&mut Self, T, &mut Context<Self>),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .flex()
-            .p(px(2.))
-            .gap(px(2.))
-            .rounded(px(6.))
-            .bg(theme.surface_sunken)
-            .children(options.iter().copied().map(|(choice, label, selector)| {
-                let selected = choice == current;
+        let selected = options
+            .iter()
+            .position(|(choice, _, _)| *choice == current)
+            .unwrap_or(0);
+        let key = options
+            .first()
+            .map_or("choices", |(_, _, selector)| *selector);
+        let segments = options
+            .iter()
+            .copied()
+            .map(|(choice, label, selector)| {
                 div()
                     .id(selector)
                     .debug_selector(move || selector.into())
-                    .h(px(28.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(13.))
-                    .when(selected, |d| {
-                        d.bg(theme.surface_raised)
-                            .font_weight(FontWeight::MEDIUM)
-                            .shadow_sm()
-                    })
-                    .when(!selected, |d| {
-                        d.text_color(theme.fg_muted)
-                            .hover(|s| s.text_color(theme.fg))
-                    })
                     .child(label)
                     .on_click(cx.listener(move |s, _, _, cx| select(s, choice, cx)))
-            }))
-            .into_any_element()
+            })
+            .collect();
+        crate::ui::segmented(key, selected, segments, theme, window, cx).into_any_element()
     }
 
     fn accent_rows(
@@ -657,25 +710,56 @@ impl SettingsView {
         }
         if accent != "windows" || palette.is_none() {
             let shown = theme::hex(&accent).unwrap_or_else(|| theme::hex(VEIL_BLUE).unwrap());
-            let (label, chevron) = if self.colors_open {
-                ("Hide colors", IconName::ChevronUp)
+            let name: SharedString = if accent.starts_with('#') {
+                accent.to_uppercase().into()
             } else {
-                ("Choose color", IconName::ChevronDown)
+                "Veil blue".into()
             };
-            let toggle = Button::new("accent-disclosure")
-                .w(px(150.))
-                .child(swatch(shown, 16., theme))
-                .child(label)
-                .child(icon(chevron, 16., theme.fg_muted))
+            let open = self.colors_open;
+            // A select-like trigger: same size open or closed.
+            let hover = motion::Hover::of("accent-trigger", window, cx);
+            let t = theme.clone();
+            let chevron = icon(IconName::ChevronDown, 14., theme.fg_muted).with_spring(
+                "accent-chevron",
+                motion::toward(open),
+                |i, v: f32| i.rotate(gpui::Radians(v * std::f32::consts::PI)),
+            );
+            let toggle = div()
+                .id("accent-trigger")
+                .w(px(156.))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .border_1()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .on_hover(hover.listener())
+                .child(swatch(shown, 16., theme).rounded_full())
+                .child(div().flex_1().truncate().child(name))
+                .child(chevron)
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.colors_open = !s.colors_open;
                     cx.notify();
-                }));
+                }))
+                .with_spring(
+                    "accent-trigger",
+                    motion::toward(hover.hovered(cx) || open),
+                    move |d, v: f32| {
+                        let (base, lifted, _) = t.button_fills();
+                        d.bg(base.blend(lifted.opacity(v))).border_color(
+                            t.border_strong
+                                .blend(t.accent.opacity(if open { 0.7 } else { 0. })),
+                        )
+                    },
+                );
             let mut body = div()
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .pb(px(if self.colors_open { 12. } else { 0. }))
+                .pb(px(if self.colors_open { 16. } else { 0. }))
                 .child(
                     row(
                         "Accent color",
@@ -692,28 +776,52 @@ impl SettingsView {
             if self.colors_open {
                 let options = std::iter::once(("veil", VEIL_BLUE))
                     .chain(WINDOWS_COLORS.iter().map(|c| (*c, *c)));
+                let ring = theme.accent;
                 let grid = div()
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .w(px(9. * 28. + 8. * 6.))
+                    // Veil blue and the 48 Windows colours fill a 7 × 7 grid.
+                    .w(px(7. * 30. + 6. * 6.))
                     .children(options.enumerate().map(|(index, (value, color))| {
                         let checked = value == accent;
+                        let fill = theme::hex(color).unwrap_or(theme.accent);
                         let label = if value == "veil" {
                             "Veil blue (default)".to_owned()
                         } else {
                             value.to_uppercase()
                         };
+                        // A 2px ring with a 2px gap marks the choice.
+                        let hover_ring = theme.fg.opacity(0.35);
                         div()
                             .id(("accent", index))
-                            .size(px(28.))
-                            .rounded(px(4.))
-                            .bg(theme::hex(color).unwrap_or(theme.accent))
-                            .border_1()
-                            .border_color(theme.fg.opacity(0.14))
-                            .when(checked, |d| d.border_2().border_color(theme.fg))
-                            .hover(|s| s.border_2().border_color(theme.fg.opacity(0.45)))
-                            .tooltip(move |window, cx| {
+                            .size(px(30.))
+                            .p(px(2.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(if checked { ring } else { ring.opacity(0.) })
+                            .when(!checked, |d| d.hover(move |s| s.border_color(hover_ring)))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(fill)
+                                    .border_1()
+                                    .border_color(theme.fg.opacity(0.12))
+                                    .when(checked, |d| {
+                                        let mark = if fill.l > 0.6 {
+                                            gpui::black()
+                                        } else {
+                                            gpui::white()
+                                        };
+                                        d.child(icon(IconName::Check, 12., mark))
+                                    }),
+                            )
+                            .managed_tooltip(move |window, cx| {
                                 gpui_component::tooltip::Tooltip::new(label.clone())
                                     .build(window, cx)
                             })
@@ -721,32 +829,68 @@ impl SettingsView {
                                 let _ = s.set_accent(value, window, cx);
                             }))
                     }));
-                body = body
-                    .child(
-                        div()
-                            .px(px(16.))
-                            .debug_selector(|| "accent-grid".into())
-                            .child(grid),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(16.))
-                            .flex_wrap()
-                            .child(muted("Custom color", theme))
-                            .child(
-                                div()
-                                    .w(px(120.))
-                                    .child(Input::new(&self.custom_accent).small()),
-                            )
-                            .children(self.accent_error.map(|e| {
-                                div().text_size(px(13.)).text_color(theme.danger).child(e)
-                            })),
-                    );
+                let typed = self.custom_accent.read(cx).value().trim().to_owned();
+                let preview = crate::prefs::normalize_accent(&typed)
+                    .filter(|v| v.starts_with('#'))
+                    .and_then(|v| theme::hex(&v));
+                body = body.child(motion::rise_in(
+                    "accent-palette",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .mx(px(16.))
+                        .p(px(14.))
+                        .rounded(px(8.))
+                        .bg(theme.surface_sunken)
+                        .child(div().debug_selector(|| "accent-grid".into()).child(grid))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child("Custom"),
+                                )
+                                .child(
+                                    swatch(preview.unwrap_or(theme.surface), 20., theme)
+                                        .rounded_full(),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(120.))
+                                        .child(Input::new(&self.custom_accent).small()),
+                                )
+                                .child(
+                                    Button::new("accent-apply")
+                                        .slim()
+                                        .label("Apply")
+                                        .off(typed.is_empty(), theme)
+                                        .on_click(cx.listener(|s, _, window, cx| {
+                                            let value =
+                                                s.custom_accent.read(cx).value().trim().to_owned();
+                                            let _ = s.set_accent(&value, window, cx);
+                                        })),
+                                )
+                                .children(self.accent_error.map(|e| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .text_size(px(13.))
+                                        .text_color(theme.danger)
+                                        .child(icon(IconName::CircleAlert, 14., theme.danger))
+                                        .child(e)
+                                })),
+                        ),
+                    -6.,
+                    std::time::Duration::ZERO,
+                ));
             }
-            let _ = window;
             rows.push(body.into_any_element());
         }
         rows
@@ -861,7 +1005,10 @@ impl SettingsView {
             .child(group("Profile", theme).child(card(theme).child(row(
                 "Your name",
                 Some("Shown to people in your documents."),
-                div().w(px(220.)).child(Input::new(&self.name)),
+                div()
+                    .debug_selector(|| "settings-name".into())
+                    .w(px(220.))
+                    .child(Input::new(&self.name)),
                 true,
                 theme,
             ))))
@@ -871,11 +1018,26 @@ impl SettingsView {
                         .child(row(
                             "Theme",
                             Some("Applies to the control panel and the overlay."),
-                            self.segmented(theme, cx),
+                            self.segmented(theme, window, cx),
                             true,
                             theme,
                         ))
-                        .children(self.accent_rows(theme, window, cx)),
+                        .children(self.accent_rows(theme, window, cx))
+                        .child(row(
+                            "Smooth cursor",
+                            Some("The text cursor glides as you type."),
+                            div().debug_selector(|| "smooth-caret".into()).child(
+                                Switch::new("smooth-caret")
+                                    .checked(cx.global::<crate::app::Prefs>().0.smooth_caret)
+                                    .on_click(cx.listener(|s, checked: &bool, _, cx| {
+                                        let checked = *checked;
+                                        s.update_prefs(cx, |p| p.smooth_caret = checked);
+                                        cx.notify();
+                                    })),
+                            ),
+                            false,
+                            theme,
+                        )),
                 ),
             )
 
@@ -920,7 +1082,7 @@ impl SettingsView {
                                 Some("Minimize to tray keeps your document, connections and overlay running."),
                                 if tray {
                                     Self::choices(theme, close, &[(Tray, "Minimize to tray", "close-tray"), (Quit, "Quit app", "close-quit")],
-                                        Self::set_close_behavior, cx)
+                                        Self::set_close_behavior, window, cx)
                                 } else {
                                     muted("Quit app", theme).into_any_element()
                                 },
@@ -974,6 +1136,14 @@ impl SettingsView {
                 theme.surface_raised.blend(theme.accent_soft.opacity(0.6))
             } else {
                 theme.surface_raised.blend(theme.fg.opacity(0.02))
+            })
+            .when(!checked && !busy, |d| {
+                let (border, fill) = (
+                    theme.border_strong,
+                    theme.surface_raised.blend(theme.fg.opacity(0.05)),
+                );
+                d.cursor_pointer()
+                    .hover(move |s| s.border_color(border).bg(fill))
             })
             .when(busy, |d| d.opacity(0.6))
             .child(
@@ -1130,13 +1300,13 @@ impl SettingsView {
                 .child(
                     div().child(
                         Button::new("hosting-test")
-                            .small()
+                            .slim()
                             .label(if self.hosting.testing {
                                 "Testing…"
                             } else {
                                 "Test connection"
                             })
-                            .disabled(busy || !has_server)
+                            .off(busy || !has_server, theme)
                             .on_click(cx.listener(|s, _, window, cx| s.test_hosting(window, cx))),
                     ),
                 )
@@ -1166,16 +1336,18 @@ impl SettingsView {
             .child(
                 div().debug_selector(|| "hosting-save".into()).child(
                     Button::new("hosting-save")
+                        .sized()
                         .primary()
                         .label("Save settings")
                         .loading(self.hosting.saving)
-                        .disabled(busy || !has_server)
+                        .off(busy || !has_server, theme)
                         .on_click(cx.listener(|s, _, window, cx| s.save_hosting(window, cx))),
                 ),
             )
             .when(self.hosting.mode == HostingMode::Custom, |d| {
                 d.child(
                     Button::new("hosting-forget")
+                        .sized()
                         .ghost()
                         .label("Forget credential")
                         .disabled(busy || self.hosting.saved_server.is_empty())
@@ -1205,7 +1377,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let content = match self.section {
-            Section::Updates => self.updates(&theme, cx),
+            Section::Updates => self.updates(&theme, window, cx),
             Section::General => self.general(&theme, window, cx),
             Section::Sharing => self.sharing(&theme, cx),
             Section::Overlay => crate::overlay::controls::render(self, &theme, window, cx),
@@ -1217,9 +1389,13 @@ impl Render for SettingsView {
         let workspace = self.workspace.clone();
         let narrow = window.viewport_size().width <= px(700.);
         let height = (f32::from(window.viewport_size().height) - 120.).clamp(240., 560.);
-        div()
+        let release = workspace.clone();
+        let card = div()
             .id("settings")
             .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                let _ = release.update(cx, |w, cx| w.release_field(window, cx));
+            })
             .debug_selector(|| "settings-card".into())
             .w(px(760.))
             .max_w(window.viewport_size().width - px(32.))
@@ -1242,16 +1418,9 @@ impl Render for SettingsView {
                     .border_color(theme.border)
                     .child(heading("Settings"))
                     .child(
-                        div()
-                            .id("settings-close")
-                            .debug_selector(|| "settings-close".into())
-                            .size(px(32.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .hover(|s| s.bg(theme.hover))
-                            .child(icon(IconName::X, 18., theme.fg_muted))
+                        crate::ui::IconButton::new("settings-close", IconName::X)
+                            .selector("settings-close")
+                            .tooltip("Close")
                             .on_click(move |_, window, cx| {
                                 let _ = workspace.update(cx, |w, cx| w.close_settings(window, cx));
                             }),
@@ -1283,34 +1452,28 @@ impl Render for SettingsView {
                                     .px(px(12.))
                                     .rounded(px(6.))
                                     .text_size(px(14.))
-                                    .hover(|s| s.bg(theme.hover))
+                                    .text_color(if current { theme.fg } else { theme.fg_muted })
+                                    .hover(|s| s.bg(theme.hover_fill(1.)).text_color(theme.fg))
                                     .when(current, |d| {
-                                        d.bg(theme.hover).font_weight(FontWeight::MEDIUM).child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(px(10.))
-                                                .w(px(3.))
-                                                .h(px(16.))
-                                                .rounded_full()
-                                                .bg(theme.accent),
-                                        )
+                                        d.bg(theme.hover_fill(1.)).font_weight(FontWeight::MEDIUM)
                                     })
-                                    .child(icon(glyph, 16., theme.fg_muted))
-                                    .child(label)
-                                    .when(
-                                        section == Section::Updates
-                                            && crate::updates::attention(cx),
-                                        |d| {
-                                            d.child(
-                                                div().size(px(7.)).rounded_full().bg(theme.accent),
-                                            )
+                                    .child(icon(
+                                        glyph,
+                                        16.,
+                                        if current {
+                                            theme.accent
+                                        } else {
+                                            theme.fg_muted
                                         },
-                                    )
+                                    ))
+                                    .child(label)
                                     .on_click(
                                         cx.listener(move |s, _, _, cx| s.set_section(section, cx)),
                                     )
-                            })),
+                            }))
+                            .when(!narrow, |d| {
+                                d.relative().child(self.nav_bar(&theme, window, cx))
+                            }),
                     )
                     .child(
                         div()
@@ -1323,9 +1486,14 @@ impl Render for SettingsView {
                             .pt(px(16.))
                             .px(px(24.))
                             .pb(px(24.))
-                            .child(content),
+                            .child(motion::rise_in(
+                                ("settings-section", self.section as usize),
+                                div().child(content),
+                                6.,
+                                std::time::Duration::ZERO,
+                            )),
                     ),
-            )
-            .into_any_element()
+            );
+        motion::rise_in("settings-enter", card, 12., std::time::Duration::ZERO).into_any_element()
     }
 }
