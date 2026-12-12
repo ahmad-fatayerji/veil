@@ -137,7 +137,7 @@ impl Search {
             downward: true,
             _subscriptions: vec![changes, keys],
         };
-        search.refresh(snapshot, cx);
+        search.refresh(snapshot, true, cx);
         search
     }
 
@@ -199,17 +199,18 @@ impl Search {
             return;
         };
         let snapshot = workspace.read(cx).search_snapshot(cx);
-        self.refresh(snapshot, cx);
+        self.refresh(snapshot, true, cx);
     }
 
-    /// Re-runs the search after the document changed, keeping the current
-    /// match by its position and the selection on the same kind of row.
-    pub(crate) fn refresh_keeping_current(&mut self, cx: &mut Context<Self>) {
+    /// Re-runs the search after a document changed, keeping the current
+    /// match by its position.
+    pub(crate) fn refresh_keeping_current(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         let kept = self
             .current
             .and_then(|i| self.results.enter_order.get(i))
             .map(|r| r.start);
-        self.refresh_from_workspace(cx);
+        // A collaborator's edit must not scroll the document.
+        self.refresh(snapshot, false, cx);
         if let Some(start) = kept {
             let order = &self.results.enter_order;
             if let Some(i) = order
@@ -224,7 +225,7 @@ impl Search {
         }
     }
 
-    fn refresh(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+    fn refresh(&mut self, snapshot: Snapshot, reveal: bool, cx: &mut Context<Self>) {
         let query = self.query(cx).to_string();
         let keys: Vec<u64> = snapshot.tabs.iter().map(|t| t.id.0).collect();
         self.cache.retain(&keys);
@@ -275,7 +276,7 @@ impl Search {
             self.clear_highlights(cx);
             self.editor = editor;
         }
-        self.show_current(true, cx);
+        self.show_current(reveal, cx);
         if let Some(row) = self.selected {
             self.scroll_to_row(row);
         }

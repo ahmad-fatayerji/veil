@@ -317,7 +317,13 @@ impl Workspace {
         });
         let watch = cx.spawn(async move |this, cx| {
             while changes.next().await.is_some() {
-                if this.update(cx, |w, cx| w.changed(cx)).is_err() {
+                if this
+                    .update(cx, |w, cx| {
+                        w.search_doc_changed(cx);
+                        w.changed(cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }

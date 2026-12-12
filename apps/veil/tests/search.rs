@@ -297,3 +297,132 @@ fn clicking_into_the_document_closes_search(cx: &mut TestAppContext) {
     assert!(!search_open(&workspace, cx));
     assert_eq!(highlights(&workspace, cx), 0);
 }
+
+/// Selects the first row matching `pick` and lands on it with Ctrl+Enter.
+fn land_on(
+    workspace: &Entity<Workspace>,
+    pick: impl Fn(&SearchRow) -> bool,
+    cx: &mut VisualTestContext,
+) {
+    let rows = workspace.read_with(cx, |w, cx| w.search().unwrap().read(cx).rows().to_vec());
+    let target = rows.iter().position(pick).expect("a matching row");
+    for _ in 0..rows.len() {
+        let at = workspace.read_with(cx, |w, cx| {
+            let search = w.search().unwrap().read(cx);
+            search
+                .selected_row()
+                .and_then(|row| search.rows().iter().position(|r| r == row))
+        });
+        if at == Some(target) {
+            break;
+        }
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn other_tab_match_switches_tab_and_selects(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let other = document(&workspace, "far budget\n", cx);
+    document(&workspace, "nothing\n", cx);
+    find(&workspace, "budget", cx);
+    land_on(&workspace, |r| matches!(r, SearchRow::Match { .. }), cx);
+    let doc = workspace.read_with(cx, |w, _| w.selected().unwrap().doc.clone());
+    assert!(std::sync::Arc::ptr_eq(&doc, &other));
+    let at = other.text().find("budget").unwrap();
+    assert_eq!(
+        editor_selection(&workspace, cx),
+        Selection {
+            anchor: at,
+            head: at + 6
+        }
+    );
+}
+
+#[gpui::test]
+fn more_row_reopens_search_in_that_tab_with_query(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let many: String = (0..25).map(|i| format!("x{i}\n\n")).collect();
+    let other = document(&workspace, &many, cx);
+    document(&workspace, "nothing\n", cx);
+    find(&workspace, "x", cx);
+    land_on(
+        &workspace,
+        |r| matches!(r, SearchRow::More { count: 5, .. }),
+        cx,
+    );
+    assert!(search_open(&workspace, cx));
+    let doc = workspace.read_with(cx, |w, _| w.selected().unwrap().doc.clone());
+    assert!(std::sync::Arc::ptr_eq(&doc, &other));
+    let query = workspace.read_with(cx, |w, cx| w.search().unwrap().read(cx).query(cx));
+    assert_eq!(query.as_ref(), "x");
+    assert_eq!(counter(&workspace, cx), "1 of 25");
+}
+
+#[gpui::test]
+fn tab_row_switches_tab(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let first = document(&workspace, "a\n", cx);
+    first.set_title("Groceries");
+    document(&workspace, "b\n", cx);
+    find(&workspace, "groc", cx);
+    land_on(&workspace, |r| matches!(r, SearchRow::Tab { .. }), cx);
+    let doc = workspace.read_with(cx, |w, _| w.selected().unwrap().doc.clone());
+    assert!(std::sync::Arc::ptr_eq(&doc, &first));
+}
+
+#[gpui::test]
+fn title_row_focuses_title_and_selects_match(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    document(&workspace, "body\n", cx);
+    workspace.update_in(cx, |w, window, cx| {
+        let input = w.selected().unwrap().title_input.clone();
+        input.update(cx, |i, cx| i.set_value("Budget plan", window, cx));
+    });
+    cx.run_until_parked();
+    find(&workspace, "plan", cx);
+    land_on(&workspace, |r| matches!(r, SearchRow::Title { .. }), cx);
+    let focused = workspace.update_in(cx, |w, window, cx| {
+        w.selected()
+            .unwrap()
+            .title_input
+            .focus_handle(cx)
+            .is_focused(window)
+    });
+    assert!(focused);
+}
+
+#[gpui::test]
+fn remote_edit_while_open_keeps_current_match(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let doc = document(&workspace, "x one\n\nx two\n", cx);
+    find(&workspace, "x", cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(counter(&workspace, cx), "2 of 2");
+    doc.insert(0, "intro ", veil_doc::Marks::default()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(counter(&workspace, cx), "2 of 2");
+    let (ranges, current) = workspace.read_with(cx, |w, cx| {
+        let (ranges, current) = w.selected().unwrap().editor.read(cx).search_highlights();
+        (ranges.to_vec(), current)
+    });
+    let text = doc.text();
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(&text[ranges[1].clone()], "x");
+    assert_eq!(current, Some(1));
+}
+
+#[gpui::test]
+fn remote_edit_adding_a_match_updates_counter(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let doc = document(&workspace, "x one\n", cx);
+    find(&workspace, "x", cx);
+    assert_eq!(counter(&workspace, cx), "1 of 1");
+    let end = doc.len();
+    doc.insert(end, "x again\n", veil_doc::Marks::default())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(counter(&workspace, cx), "1 of 2");
+}

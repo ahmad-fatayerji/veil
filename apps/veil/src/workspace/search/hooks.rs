@@ -86,6 +86,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A document changed: search again, keeping the current match.
+    pub(crate) fn search_doc_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.search().cloned() else {
+            return;
+        };
+        let snapshot = self.search_snapshot(cx);
+        view.update(cx, |s, cx| s.refresh_keeping_current(snapshot, cx));
+    }
+
     /// Closes search and clears its highlights, without moving focus.
     pub(crate) fn dismiss_search(&mut self, cx: &mut Context<Self>) -> Option<Entity<Search>> {
         let open = self.search.take()?;
