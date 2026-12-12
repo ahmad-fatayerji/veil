@@ -471,6 +471,7 @@ impl SettingsView {
 
     /// `discardHostingChanges`, when Settings closes.
     pub(crate) fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.finish_edit(window, cx);
         self.overlay.finish_drag(cx);
         self.clear_credential(window, cx);
         self.hosting.status = SharedString::default();

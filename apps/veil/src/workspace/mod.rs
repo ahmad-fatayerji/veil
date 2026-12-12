@@ -1315,6 +1315,10 @@ impl Workspace {
                 if view.read(cx).recording().is_some() {
                     return;
                 }
+                if view.update(cx, |s, cx| s.overlay_controls_mut().cancel_edit(window, cx)) {
+                    cx.stop_propagation();
+                    return;
+                }
                 self.close_settings(window, cx);
             } else if self.share.people_open {
                 self.toggle_people(false, cx);

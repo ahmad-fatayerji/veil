@@ -5,11 +5,15 @@ use gpui::{
 };
 use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
+    input::{Input, InputEvent, InputState},
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
     Disableable as _,
 };
-use veil_platform::{overlay_settings::Formatting, CaptureSupport};
+use veil_platform::{
+    overlay_settings::{Formatting, OverlaySettings},
+    CaptureSupport,
+};
 
 use super::Overlay;
 use crate::{
@@ -26,7 +30,38 @@ enum Range {
     Font,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Window,
+    Text,
+    Font,
+    Width,
+    Height,
+}
+
+impl Field {
+    const ALL: [Self; 5] = [
+        Self::Window,
+        Self::Text,
+        Self::Font,
+        Self::Width,
+        Self::Height,
+    ];
+
+    fn value(self, settings: &OverlaySettings) -> u32 {
+        match self {
+            Self::Window => percent(settings.opacity) as u32,
+            Self::Text => percent(settings.text_opacity) as u32,
+            Self::Font => settings.font_size,
+            Self::Width => settings.width,
+            Self::Height => settings.height,
+        }
+    }
+}
+
 pub struct ControlsState {
+    inputs: [Entity<InputState>; Field::ALL.len()],
+    editing: Option<(Field, u32)>,
     opacity: Entity<SliderState>,
     text: Entity<SliderState>,
     font: Entity<SliderState>,
@@ -57,6 +92,45 @@ impl ControlsState {
         let text = slider(0., 100., 1., percent(settings.text_opacity), cx);
         let font = slider(12., 48., 2., settings.font_size as f32, cx);
         let mut subscriptions = Vec::new();
+        let inputs = Field::ALL.map(|field| {
+            let digits = match field {
+                Field::Window | Field::Text => 3,
+                Field::Font => 2,
+                Field::Width | Field::Height => 4,
+            };
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(field.value(&settings).to_string())
+                    .validate(move |s, _| {
+                        s.len() <= digits && s.bytes().all(|b| b.is_ascii_digit())
+                    })
+            });
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |s, input, event: &InputEvent, window, cx| {
+                    let controls = s.overlay_controls_mut();
+                    match event {
+                        InputEvent::Focus => {
+                            if let Some(overlay) = Overlay::global(cx) {
+                                controls.editing =
+                                    Some((field, field.value(overlay.read(cx).settings())));
+                            }
+                            input.update(cx, |i, cx| i.select_all(window, cx));
+                        }
+                        InputEvent::PressEnter { .. } => window.blur(cx),
+                        InputEvent::Blur => {
+                            if controls.editing.is_some_and(|(active, _)| active == field) {
+                                controls.finish_edit(window, cx);
+                            }
+                        }
+                        InputEvent::Change => return,
+                    }
+                    cx.notify();
+                },
+            ));
+            input
+        });
         for (state, range) in [
             (&opacity, Range::Opacity),
             (&text, Range::Text),
@@ -78,6 +152,7 @@ impl ControlsState {
             // Keep the sliders on the saved values (Reset, rejected values).
             subscriptions.push(cx.observe_in(&overlay, window, |s, overlay, window, cx| {
                 let settings = overlay.read(cx).settings().clone();
+                s.overlay_controls().sync_inputs(&settings, window, cx);
                 s.overlay_controls_mut().show(
                     percent(settings.opacity),
                     percent(settings.text_opacity),
@@ -89,6 +164,8 @@ impl ControlsState {
             }));
         }
         Self {
+            inputs,
+            editing: None,
             gap: percent(settings.text_opacity) - percent(settings.opacity),
             opacity,
             text,
@@ -96,6 +173,51 @@ impl ControlsState {
             retried_shortcuts: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn sync_inputs(&self, settings: &OverlaySettings, window: &mut Window, cx: &mut App) {
+        for field in Field::ALL {
+            if self.editing.is_some_and(|(active, _)| active == field) {
+                continue;
+            }
+            let input = &self.inputs[field as usize];
+            let value = field.value(settings).to_string();
+            if input.read(cx).value().as_ref() != value {
+                input.update(cx, |i, cx| i.set_value(value, window, cx));
+            }
+        }
+    }
+
+    pub(crate) fn cancel_edit(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if self.editing.take().is_none() {
+            return false;
+        }
+        if let Some(overlay) = Overlay::global(cx) {
+            self.sync_inputs(&overlay.read(cx).settings().clone(), window, cx);
+        }
+        window.blur(cx);
+        true
+    }
+
+    pub(crate) fn finish_edit(&mut self, window: &mut Window, cx: &mut App) {
+        let Some((field, original)) = self.editing.take() else {
+            return;
+        };
+        let Some(overlay) = Overlay::global(cx) else {
+            return;
+        };
+        let text = self.inputs[field as usize].read(cx).value();
+        if let Some(value) = text.parse::<u32>().ok().filter(|v| *v != original) {
+            match field {
+                Field::Window => self.changed(Range::Opacity, value.min(100) as f32, cx),
+                Field::Text => self.changed(Range::Text, value.min(100) as f32, cx),
+                Field::Font => self.changed(Range::Font, value as f32, cx),
+                Field::Width => overlay.update(cx, |o, cx| o.resize(Some(value), None, cx)),
+                Field::Height => overlay.update(cx, |o, cx| o.resize(None, Some(value), cx)),
+            }
+            self.finish_drag(cx);
+        }
+        self.sync_inputs(&overlay.read(cx).settings().clone(), window, cx);
     }
 
     fn show(&self, opacity: f32, text: f32, font: f32, window: &mut Window, cx: &mut App) {
@@ -168,12 +290,77 @@ impl ControlsState {
             o.update(|s| s.opacity_linked = !s.opacity_linked, cx)
         });
     }
+
+    fn number(&self, field: Field, theme: &Theme) -> AnyElement {
+        let label = match field {
+            Field::Window => "Window opacity, percent",
+            Field::Text => "Text opacity, percent",
+            Field::Font => "Font size, pixels",
+            Field::Width => "Overlay width, pixels",
+            Field::Height => "Overlay height, pixels",
+        };
+        let (width, unit) = match field {
+            Field::Window | Field::Text => (28., "%"),
+            Field::Font => (21., " px"),
+            Field::Width | Field::Height => (36., ""),
+        };
+        let input = self.inputs[field as usize].clone();
+        let focused = self.editing.is_some_and(|(active, _)| active == field);
+        let (border, fill) = (theme.border, theme.hover_fill(1.));
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(24.))
+            .px(px(4.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(border.opacity(0.))
+            .when(focused, |d| d.border_color(theme.accent).bg(fill))
+            .when(!focused, |d| {
+                d.hover(move |s| s.bg(fill).border_color(border))
+            })
+            .when(focused, |d| {
+                d.on_mouse_down_out(|_, window, cx| window.blur(cx))
+            })
+            .cursor_text()
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .text_color(if focused { theme.fg } else { theme.fg_muted })
+            .child(
+                Input::new(&input)
+                    .aria_label(label)
+                    .appearance(false)
+                    .p_0()
+                    .h(px(20.))
+                    .w(px(width))
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .text_color(if focused { theme.fg } else { theme.fg_muted })
+                    .map(|i| {
+                        if !unit.is_empty() {
+                            i.text_right()
+                        } else {
+                            i.text_center()
+                        }
+                    }),
+            )
+            .when(!unit.is_empty(), |d| {
+                d.child(div().child(unit).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    move |_, window, cx| {
+                        input.update(cx, |i, cx| i.focus(window, cx));
+                    },
+                ))
+            })
+            .into_any_element()
+    }
 }
 
 fn range_row(
     label: &'static str,
     description: Option<String>,
-    output: String,
+    output: AnyElement,
     slider: &Entity<SliderState>,
     id: &'static str,
     theme: &Theme,
@@ -191,18 +378,15 @@ fn range_row(
             div()
                 .flex()
                 .justify_between()
+                .items_center()
                 .child(
                     div()
                         .text_size(px(14.))
+                        .line_height(px(20.))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .child(label),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.fg_muted)
-                        .child(output),
-                ),
+                .child(output),
         )
         .children(description.map(|d| muted(d, theme)))
         .child(
@@ -231,7 +415,6 @@ pub fn render(
     let shortcut_warning = o.shortcut_warning.clone();
     let visible = settings.visible;
     let linked = settings.opacity_linked;
-    let pct = |v: f64| format!("{}%", percent(v) as i32);
 
     let ov = overlay.clone();
     let heading = div()
@@ -320,7 +503,7 @@ pub fn render(
                                 }
                                 .into(),
                             ),
-                            pct(settings.opacity),
+                            state.number(Field::Window, theme),
                             &state.opacity,
                             "overlay-opacity",
                             theme,
@@ -348,7 +531,7 @@ pub fn render(
                                 }
                                 .into(),
                             ),
-                            pct(settings.text_opacity),
+                            state.number(Field::Text, theme),
                             &state.text,
                             "overlay-text-opacity",
                             theme,
@@ -362,7 +545,7 @@ pub fn render(
                     .child(range_row(
                         "Font size",
                         None,
-                        format!("{} px", settings.font_size),
+                        state.number(Field::Font, theme),
                         &state.font,
                         "overlay-font-size",
                         theme,
@@ -461,6 +644,7 @@ pub fn render(
             let (restore, reset) = (overlay.clone(), overlay.clone());
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.))
                 .child(
@@ -481,9 +665,15 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(14.))
+                        .line_height(px(20.))
                         .text_color(theme.fg_muted)
-                        .child(format!("{} × {} px", settings.width, settings.height)),
+                        .flex()
+                        .items_center()
+                        .child(state.number(Field::Width, theme))
+                        .child("×")
+                        .child(state.number(Field::Height, theme))
+                        .child("px"),
                 )
         })
         .child(muted(

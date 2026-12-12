@@ -345,18 +345,56 @@ impl Overlay {
             .map(Bounds::from)
             .collect();
         let base = areas.first().copied().unwrap_or_default();
-        let bounds = overlay_settings::visible_bounds(
+        self.apply_bounds_in(
             Bounds {
                 x: base.x + default.x,
                 y: base.y + default.y,
                 ..default.bounds()
             },
             &areas,
+            cx,
         );
-        let _ = self.update(|s| s.set_bounds(bounds), cx);
+    }
+
+    fn minimum_size(&self) -> (u32, u32) {
+        let scale = self.native.map_or(1., |native| native.scale());
+        (
+            (MIN_SIZE.0 as f32 * scale).ceil() as u32,
+            (MIN_SIZE.1 as f32 * scale).ceil() as u32,
+        )
+    }
+
+    fn resize(&mut self, width: Option<u32>, height: Option<u32>, cx: &mut Context<Self>) {
+        let mut bounds = self.settings.bounds();
+        let minimum = self.minimum_size();
+        if let Some(width) = width {
+            bounds.width = width.max(minimum.0).min(4096);
+        }
+        if let Some(height) = height {
+            bounds.height = height.max(minimum.1).min(4096);
+        }
+        let areas: Vec<_> = veil_platform::work_areas()
+            .into_iter()
+            .map(Bounds::from)
+            .collect();
+        self.apply_bounds_in(bounds, &areas, cx);
+    }
+
+    fn apply_bounds_in(&mut self, bounds: Bounds, areas: &[Bounds], cx: &mut Context<Self>) {
+        let bounds = overlay_settings::visible_bounds(bounds, areas);
+        let previous = self.settings.bounds();
         if let Some(native) = self.native {
-            let _ = native.set_bounds(bounds.into());
+            if let Err(error) = native.set_bounds(bounds.into()) {
+                self.error = Some(error.message.into());
+                cx.notify();
+                return;
+            }
             self.sync_window(cx);
+        }
+        if self.update(|s| s.set_bounds(bounds), cx).is_err() {
+            if let Some(native) = self.native {
+                let _ = native.set_bounds(previous.into());
+            }
         }
     }
 
@@ -475,11 +513,8 @@ impl Overlay {
         if self.gesture.is_some() || !self.interactive() {
             return;
         }
-        let scale = native.scale();
-        let minimum = (
-            (MIN_SIZE.0 as f32 * scale).ceil() as i32,
-            (MIN_SIZE.1 as f32 * scale).ceil() as i32,
-        );
+        let (width, height) = self.minimum_size();
+        let minimum = (width as i32, height as i32);
         let run = cx
             .background_executor()
             .spawn(async move { native.run_gesture(edge, minimum) });
