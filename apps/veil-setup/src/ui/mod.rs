@@ -510,8 +510,7 @@ impl Render for Setup {
             Screen::Waiting => {
                 Some("Right-click Veil in the system tray and choose Quit. Setup carries on by itself.".into())
             }
-            Screen::Working { .. } => Some(format!("In {}", self.dir.display()).into()),
-            Screen::Done { .. } => Some(format!("In {}", self.dir.display()).into()),
+            Screen::Done { .. } => Some(format!("Version {VERSION}").into()),
             Screen::ConfirmUninstall { .. } => Some(
                 "Removes the app, its shortcuts and file associations. Your documents stay where they are."
                     .into(),
@@ -623,7 +622,26 @@ impl Render for Setup {
                     )));
                 }
             }
+            Screen::Done { .. } => {
+                content = content.child(card(&theme).child(row(
+                    "Installed in",
+                    Some(self.dir.display().to_string().into()),
+                    div(),
+                    true,
+                    &theme,
+                )));
+            }
             Screen::Working { done, total, .. } => {
+                content = content.child(card(&theme).child(row(
+                    match self.job {
+                        Some(Job::Uninstall) => "Removing from",
+                        _ => "Installing in",
+                    },
+                    Some(self.dir.display().to_string().into()),
+                    div(),
+                    true,
+                    &theme,
+                )));
                 let fraction = if *total == 0 {
                     0.08
                 } else {
