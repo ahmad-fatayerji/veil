@@ -108,6 +108,7 @@ pub struct Overlay {
     pub(crate) toggle_available: bool,
     window: Option<AnyWindowHandle>,
     native: Option<NativeWindow>,
+    cloaked: bool,
     gesture: Option<Task<()>>,
     save_geometry: Option<Task<()>>,
 }
@@ -148,6 +149,7 @@ impl Overlay {
             toggle_available: false,
             window: None,
             native: None,
+            cloaked: false,
             gesture: None,
             save_geometry: None,
         });
@@ -273,10 +275,36 @@ impl Overlay {
             if visible {
                 self.place(native);
                 self.sync_window(cx);
-                // Exclusion is confirmed before the window is ever shown.
-                self.capture = apply_capture(native, self.settings.capture_exclusion);
+                // Leave confirmed protection untouched across visibility changes.
+                let exclude = self.settings.capture_exclusion;
+                if !exclude || !native.capture_excluded() {
+                    self.capture = apply_capture(native, exclude);
+                    if exclude && self.capture.status == "error" {
+                        self.error = Some(self.capture.message.clone());
+                        cx.notify();
+                        return;
+                    }
+                }
             }
-            if let Err(error) = native.set_visible(visible) {
+            // Only undo our own cloak, including when settings changed while hidden.
+            let result = if self.cloaked {
+                if visible {
+                    native
+                        .set_overlay_cloaked(false)
+                        .map(|()| self.cloaked = false)
+                } else {
+                    Ok(())
+                }
+            } else if !visible && native.is_visible() && native.capture_excluded() {
+                // Preserve the composed surface instead of hiding the protected HWND.
+                native
+                    .set_overlay_cloaked(true)
+                    .map(|()| self.cloaked = true)
+                    .or_else(|_| native.set_visible(false))
+            } else {
+                native.set_visible(visible)
+            };
+            if let Err(error) = result {
                 self.error = Some(error.message.into());
                 cx.notify();
                 return;
