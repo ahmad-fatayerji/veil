@@ -640,6 +640,19 @@ pub struct OverlayView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Leave room for the formatting submenu when a small adjustment suffices.
+/// For selections near the right edge, keep the menu at the selection and
+/// let GPUI open children on the left using their actual measured bounds.
+fn selection_menu_x(head: gpui::Pixels, width: gpui::Pixels) -> gpui::Pixels {
+    // Budget 240 logical pixels per column including gap and edge padding.
+    let latest = width - px(2. * 240.);
+    if latest >= px(8.) && head > latest && head - latest <= px(64.) {
+        latest
+    } else {
+        head
+    }
+}
+
 impl OverlayView {
     /// The component root normally paints an opaque theme background. Only
     /// the overlay surface should paint a backdrop in this transparent window.
@@ -1230,7 +1243,10 @@ impl OverlayView {
                     };
                     d.child(gpui::deferred(
                         gpui::anchored()
-                            .position(gpui::point(head.x, y))
+                            .position(gpui::point(
+                                selection_menu_x(head.x, window.viewport_size().width),
+                                y,
+                            ))
                             .anchor(if below {
                                 gpui::Anchor::TopLeft
                             } else {
@@ -1517,5 +1533,19 @@ impl Render for OverlayView {
                 menu_overlay.update(cx, |o, cx| o.dismiss_error(cx));
                 crate::document::context_menu::build(menu, menu_editor.as_ref(), window, cx)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{px, selection_menu_x};
+
+    #[test]
+    fn selection_menu_leaves_room_for_submenus_without_drifting_from_text() {
+        let width = px(853.);
+        assert_eq!(selection_menu_x(px(410.), width), px(373.));
+        assert_eq!(selection_menu_x(px(100.), width), px(100.));
+        assert_eq!(selection_menu_x(px(740.), width), px(740.));
+        assert_eq!(selection_menu_x(px(100.), px(400.)), px(100.));
     }
 }
