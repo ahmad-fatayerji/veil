@@ -179,7 +179,7 @@ impl Element for EditorElement {
                     .map(|range| layout.selection_rects(range))
                     .unwrap_or_default();
                 let caret = if focused {
-                    let target = layout.caret_bounds(current.head);
+                    let target = layout.caret_bar(current.head);
                     // A drag selection keeps the caret on the pointer.
                     let frame = if smooth && matches!(editor.drag, Drag::None) {
                         editor
@@ -276,7 +276,7 @@ impl Element for EditorElement {
             cursors
                 .into_iter()
                 .map(|cursor| {
-                    let target = layout.caret_bounds(cursor.head);
+                    let target = layout.caret_bar(cursor.head);
                     let caret = if smooth {
                         let frame = editor
                             .remote_glides

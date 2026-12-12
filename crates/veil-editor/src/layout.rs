@@ -225,6 +225,19 @@ impl DocumentLayout {
         Bounds::new(block.caret_point(rel), size(px(2.), block.line_height))
     }
 
+    /// The caret as drawn: 1.2 times the font size tall (Monkeytype's
+    /// caret), centred on its line. [`Self::caret_bounds`] keeps the whole
+    /// line for scrolling and input.
+    pub fn caret_bar(&self, offset: usize) -> Bounds<Pixels> {
+        let line = self.caret_bounds(offset);
+        let Some(block) = self.block_for_offset(offset) else {
+            return line;
+        };
+        let height = (block.font_size * 1.2).min(line.size.height);
+        let top = line.top() + (line.size.height - height) / 2.;
+        Bounds::new(point(line.left(), top), size(line.size.width, height))
+    }
+
     /// Highlight rectangles for `range`, including a sliver for each selected
     /// line break.
     pub fn selection_rects(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {

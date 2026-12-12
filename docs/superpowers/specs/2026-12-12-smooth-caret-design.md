@@ -20,7 +20,8 @@ caret (`frontend/src/ts/components/pages/test/caret.ts`, `caret.scss`,
   and for 500 ms after.
 - **Soft pulse when idle.** Then it pulses like `caretFlashSmooth` (opacity
   0 → 1 → 0 over 1 s, CSS `ease` on each half), starting lit.
-- **Rounded bar**, like Monkeytype's caret.
+- **Rounded bar, 1.2 times the font size tall** and centred on its line, like
+  Monkeytype's caret (the full line height was too tall).
 - **Far jumps snap**: a move of more than four caret heights vertically
   (clicks in another paragraph, Ctrl+End, Page Down), a drag selection, the
   first paint after focus, and a document switch.
