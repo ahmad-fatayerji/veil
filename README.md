@@ -18,6 +18,12 @@ Collaborative Markdown notes for Windows, with an overlay that stays visible to 
 
 </div>
 
+## Upgrading to Veil 2
+
+Save your Markdown files and finish live sessions before updating. Everyone in a
+shared session needs Veil 2. The native Windows app uses a different collaboration
+format from Veil 1.x. After updating, create a new invitation.
+
 ## Features
 
 <img src="docs/media/workspace.png" alt="Veil's tabbed workspace with a shared checklist and two collaborators" width="1000" />
