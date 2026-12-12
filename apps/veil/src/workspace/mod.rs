@@ -1614,7 +1614,7 @@ impl Render for Workspace {
                     .map(IntoElement::into_any_element);
                 let document = screens::document::render(tab, requests, &theme, window, cx);
                 let people = (self.share.people_open && tab.session.is_some())
-                    .then(|| crate::sharing::people::panel(tab, self, &theme, cx));
+                    .then(|| crate::sharing::people::panel(tab, self, &theme, window, cx));
                 div()
                     .size_full()
                     .flex()
@@ -1676,6 +1676,7 @@ impl Render for Workspace {
                                             t,
                                             self.share.people_open,
                                             &theme,
+                                            window,
                                             cx,
                                         )
                                     }))
