@@ -138,8 +138,8 @@ pub fn open_main_window(
         window
             .observe_window_appearance(|window, cx| {
                 apply_theme(window.appearance(), cx);
-                // Windows reports setting changes the same way; pick up the
-                // "Animation effects" switch with them.
+                // "Animation effects" is read at startup and again whenever
+                // the appearance changes; toggling it alone may need a restart.
                 crate::motion::sync_reduce_motion(cx);
             })
             .detach();
