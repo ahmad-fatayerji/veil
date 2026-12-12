@@ -734,7 +734,8 @@ impl SettingsView {
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .w(px(12. * 30. + 11. * 6.))
+                    // Veil blue and the 48 Windows colours fill a 7 × 7 grid.
+                    .w(px(7. * 30. + 6. * 6.))
                     .children(options.enumerate().map(|(index, (value, color))| {
                         let checked = value == accent;
                         let fill = theme::hex(color).unwrap_or(theme.accent);
