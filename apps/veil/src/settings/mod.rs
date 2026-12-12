@@ -1405,7 +1405,7 @@ impl Render for SettingsView {
                         div()
                             .flex_none()
                             .flex()
-                            .when(!narrow, |d| d.flex_col().w(px(232.)).border_r_1())
+                            .when(!narrow, |d| d.flex_col().w(px(204.)).border_r_1())
                             .when(narrow, |d| d.flex_wrap().w_full().border_b_1())
                             .gap(px(2.))
                             .p(px(if narrow { 6. } else { 12. }))
@@ -1437,20 +1437,6 @@ impl Render for SettingsView {
                                         },
                                     ))
                                     .child(label)
-                                    .when(
-                                        section == Section::Updates
-                                            && crate::updates::attention(cx),
-                                        |d| {
-                                            d.child(
-                                                div()
-                                                    .ml_auto()
-                                                    .text_size(px(11.))
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(theme.accent)
-                                                    .child("Update"),
-                                            )
-                                        },
-                                    )
                                     .on_click(
                                         cx.listener(move |s, _, _, cx| s.set_section(section, cx)),
                                     )

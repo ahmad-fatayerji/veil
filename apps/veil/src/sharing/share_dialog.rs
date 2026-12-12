@@ -364,6 +364,7 @@ pub fn render(
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
@@ -375,7 +376,9 @@ pub fn render(
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_size(px(13.))
+                                        .line_height(px(20.))
                                         .text_color(theme.fg_muted)
                                         .child(
                                             "New people can’t join. Everyone already here stays connected and keeps editing.",
