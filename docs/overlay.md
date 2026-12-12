@@ -32,8 +32,11 @@ with the toolbar's commands, checked where they apply; and **Hide overlay** or
 click outside the selection first moves the caret there, so the menu acts on
 the clicked text; a right click inside the selection keeps it. Editing keyboard
 shortcuts remain available.
-The overlay's menu is drawn inside the overlay window and stays within it; Escape
-or an outside click dismisses it, and the arrow keys and Enter choose an item.
+The overlay's menu is drawn inside the overlay window and stays within it,
+scrolling when the overlay is shorter than the menu; Escape or an outside click
+dismisses it, and the arrow keys and Enter choose an item. With capture
+exclusion enabled, hovering the overlay close button or a menu item keeps the
+default arrow cursor; their visual hover highlights remain.
 You can also show it from the control panel, the tray,
 or Ctrl+Alt+Shift+V. Ctrl+Alt+V also restores interaction. In click-through mode,
 use these recovery controls before clicking the button. The overlay can hide

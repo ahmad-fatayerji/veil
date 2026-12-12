@@ -57,6 +57,10 @@ pub fn build(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let theme = cx.global::<Theme>().clone();
+    // A small overlay is shorter than the menu: it scrolls inside the window.
+    let menu = menu
+        .scrollable(true)
+        .max_h(window.viewport_size().height - px(16.));
     let menu = match editor {
         Some(editor) => editing(menu, editor, &theme, window, cx),
         None => menu,
