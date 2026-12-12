@@ -387,16 +387,8 @@ pub fn render(
                         ),
                 )
                 .child(
-                    actions()
-                        .child(
-                            Button::new("share-close")
-                                .sized()
-                                .label("Close")
-                                .on_click(cx.listener(|w, _, window, cx| {
-                                    w.close_share_dialog(window, cx)
-                                })),
-                        )
-                        .child(
+                    // The × and a click outside close the dialog.
+                    actions().child(
                             Button::new("share-enable")
                                 .sized()
                                 .primary()
