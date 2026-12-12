@@ -1,14 +1,16 @@
 # Windows overlay
 
+In **Settings → Overlay**, hover over either opacity percentage, the font size, or the window width or height to reveal an input box. Click to select the number and type a whole value. Enter or clicking away applies it. Escape cancels the edit. Opacity ranges from 0 to 100% and font size from 12 to 48 px. Window dimensions use physical pixels and stay within the overlay size limits and available work area.
+
 The desktop has two native windows: `main` is the control panel and collaborative editor; `overlay` is a compact editor for the same live document. The retained debug LAN mode adds embedded session hosting to the control panel; the overlay never starts or manages the listener. The overlay shows the same named remote cursors and colored selections as the regular document view. Its slim header holds a connection dot, the document title, participant avatars, a Markdown view toggle and the hide button. With two or more documents open, the title is a switcher listing them; choosing one also selects that tab in the control panel. Hovering an avatar shows the participant's name and their typing, selection, in-document or away activity; a typing participant's avatar pulses and away participants are dimmed. The main window relays sanitized participant snapshots, remote awareness and the open-document list initially and whenever they change; departing participants disappear and leaving clears the avatars and cursor decorations. Presence is visible in click-through mode and hidden while displaying the capture test card. In click-through mode the header shows the recovery shortcut; it is hidden while the overlay is editable.
 
-**Settings → Overlay → Formatting controls** chooses how the overlay offers formatting: a compact toolbar under the header (default), a small toolbar above a text selection, or keyboard shortcuts only. Shortcuts and Markdown typing always work. The Markdown toggle switches only the overlay's own view, as in the control panel, and the overlay's formatting controls insert Markdown syntax there. Text opacity fades the document text, not the formatting controls. Start and join a session in the control panel, then show the overlay. Disable click-through to write in it.
+**Settings → Overlay → Formatting controls** chooses how the overlay offers formatting: **On selection** (default), the same menu as right-click after you select text, with clipboard commands, formatting, text styles and blocks; or **Shortcuts only**. The overlay has no toolbar row; a previously saved toolbar choice now means On selection. The right-click menu always offers formatting. Shortcuts and Markdown typing always work. The Markdown toggle switches only the overlay's own view, as in the control panel, and the overlay's formatting controls insert Markdown syntax there. Text opacity fades the document text, not the formatting controls. Start and join a session in the control panel, then show the overlay. Disable click-through to write in it.
 
 The main window owns the collaboration network connection; normal sessions use WebRTC peers, while the retained debug LAN mode uses an authenticated WebSocket. A desktop-only native relay sends initial Yjs state and subsequent incremental updates between the two WebViews. Independent CRDT replicas preserve simultaneous edits. Each editor keeps its own local cursor and activity; the active editor publishes through the main participant's network awareness identity. This prevents a blurred control-panel editor from clearing an overlay selection, and opening the overlay does not add a participant. Remote awareness updates reach both editors separately. Leaving clears the overlay; rejoining binds a fresh replica. No credentials pass through this relay, and documents and presence are not stored with preferences. Relay commands run off the UI thread to avoid startup IPC blocking native window creation; frontend queues preserve message order.
 
 Desktop React code calls typed Tauri commands and listens for `overlay-changed`. Shared React accepts a control slot and contains no Tauri or Windows imports. Rust exposes the specification's `OverlayCapabilities` contract. Windows supports transparency, always on top, and click-through. The overlay has a capture-exclusion preference enabled by default and runtime supported/unsupported/unknown capability. The native adapter checks the actual OS build and desktop composition, sets display affinity only on this process's overlay HWND and verifies readback. A separate disabled/applied/unsupported/error status reports the outcome without claiming recorder compatibility. Other platforms report unsupported controls; they have not been runtime-tested. See [capture compatibility](capture-compatibility.md).
 
-The Windows adapter keeps native layered-window alpha at 100% and manages z-order and cursor-event controls. Window opacity (0–100%) fades only a separate WebView background layer and its outer border. Text opacity (0–100%, default 100%) independently fades overlay document content, including its collaboration decorations. At 0% window opacity, document text retains its selected opacity. A link toggle on the divider between the two sliders couples them: while linked, moving either slider moves the other by the same amount, preserving the gap captured when linking (clamped to 0–100% and restored when dragged back). The linked state is saved with the other settings. Header controls, participant activity, and the capture test card remain visible. Neither slider changes document appearance in the control panel or on another device. Existing settings retain their saved window opacity as background opacity; text defaults to 100%.
+The Windows adapter keeps native layered-window alpha at 100% and manages z-order and cursor-event controls. Window opacity (0–100%) fades only a separate WebView background layer and its outer border. Text opacity (0–100%, default 100%) independently fades overlay document content, including its collaboration decorations. At 0% window opacity, document text retains its selected opacity. The **Link opacities** button between the sliders shows an accent-colored chain when linked and a broken chain when unlinked. While linked, moving either slider moves the other by the same amount, preserving the gap captured when linking (clamped to 0–100% and restored when dragged back). The linked state is saved with the other settings. Header controls, participant activity, and the capture test card remain visible. Neither slider changes document appearance in the control panel or on another device. Existing settings retain their saved window opacity as background opacity; text defaults to 100%.
 
 Slider values update immediately while preference writes run serially, coalescing pending values. A native acknowledgment cannot overwrite a newer drag value, and sliders stay enabled throughout the gesture. Opacity and font-size changes avoid native window style calls. Showing a window or changing toolkit styles can replace extended styles, so native alpha is restored to 100% after those operations, including capture-surface refreshes. Real compositor sampling is part of native acceptance; reading a successful API result alone is insufficient.
 
@@ -22,16 +24,37 @@ Native window-setting commands require the `main` window. The overlay can read s
 
 ## Verification
 
-The overlay has square corners and a **×** button in its header to hide it without
-ending the document or session. Right-click anywhere inside the overlay
-and choose **Hide overlay**, the only context-menu option. Right-click the main
-document and choose **Show overlay** to bring it back. Editing keyboard shortcuts
-remain available. Both menus use the same app styling and follow the light/dark
-theme, with square corners, matching icons and an accent hover/focus state.
-With capture exclusion enabled, hovering the overlay close button or its menu
-action keeps the default arrow cursor; their visual hover highlights remain.
-The menu stays within its window; Escape, an outside click, scrolling, resizing,
-or the window losing focus dismisses it. Enter or Space activates the focused action.
+The overlay is a rounded card. Its edge stays visible at any background
+opacity, even 0, so a click that looks outside the card goes to the app behind
+it. At rest the card shows only your text, below a thin empty strip. While the
+pointer is over the overlay, a slim header fades into that strip, so it never
+covers text: the connection dot, the document (a switcher when several are open), the
+people here (hidden when the overlay is narrower than 300 px), a **⋯** menu with
+**Show Markdown** / **Show rich text** and **Hide overlay**, and a **×** button
+that hides the overlay without ending the document or session. The header stays
+while one of its menus is open. Drag the strip or an empty part of the header to
+move the overlay; drag any edge or corner to resize it. The overlay and the
+main window show one caret and selection for the document while both show rich
+text. In click-through mode
+the edge is dashed and a chip shows the restore shortcut ("Ctrl+Alt+V to edit")
+or "Restore from the tray".
+
+With capture exclusion enabled, the mouse pointer stays the default arrow
+everywhere over the overlay: the edges, the strip, buttons, menus and text. A
+pointer that changed shape over empty-looking screen would give the hidden
+window away. Visual hover highlights remain, and hovering the strip or an edge
+shows a small **Move** or **Resize** label at the card's bottom-left instead.
+
+Right-clicking the document in either window opens the same context menu: Cut,
+Copy, Paste and Select all; Bold, Italic, Strikethrough and Inline code; **Text
+style** and **Lists and blocks** submenus with the toolbar's commands, checked
+where they apply; and **Hide overlay** or **Show overlay**, whichever changes
+it. In the overlay that item is always **Hide overlay**. A right click outside
+the selection first moves the caret there, so the menu acts on the clicked text;
+a right click inside the selection keeps it. Editing keyboard shortcuts remain
+available. The overlay's menu is drawn inside the overlay window and stays
+within it, scrolling when the overlay is shorter than the menu; Escape or an
+outside click dismisses it, and the arrow keys and Enter choose an item.
 You can also show it from the control panel, the tray,
 or Ctrl+Alt+Shift+V. Ctrl+Alt+V also restores interaction. In click-through mode,
 use these recovery controls before clicking the button. The overlay can hide

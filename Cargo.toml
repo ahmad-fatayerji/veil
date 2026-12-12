@@ -1,4 +1,10 @@
 [workspace]
-members = ["packages/host", "apps/desktop/src-tauri", "packages/release-verifier"]
+members = ["crates/veil-doc", "crates/veil-protocol", "crates/veil-net", "crates/veil-editor", "crates/veil-platform", "apps/veil", "packages/host", "apps/desktop/src-tauri", "packages/release-verifier"]
 default-members = ["packages/host"]
+# Vendored dependencies build as patches, not workspace members.
+exclude = ["vendor"]
 resolver = "2"
+
+# A modified copy of gpui-component 0.13.0 (Apache-2.0); see vendor/README.md.
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }

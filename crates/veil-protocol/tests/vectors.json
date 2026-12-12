@@ -1,0 +1,225 @@
+{
+  "invitationVectors": [
+    {
+      "invitation": {
+        "version": 2,
+        "server": "https://veil.example",
+        "sessionId": "12121212121212121212121212121212",
+        "inviteId": "01010101010101010101010101010101",
+        "secret": "3434343434343434343434343434343434343434343434343434343434343434",
+        "hostClientId": 7,
+        "expiresAt": 1800000000000
+      },
+      "admission": "b62aa96c1fc544c714a72d69bf1d3a0186e1c273ecb21a0d6e1edb4fa7083ed7",
+      "encoded": "veil-invite:v2:eyJ2ZXJzaW9uIjoyLCJzZXJ2ZXIiOiJodHRwczovL3ZlaWwuZXhhbXBsZSIsInNlc3Npb25JZCI6IjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyIiwiaW52aXRlSWQiOiIwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMSIsInNlY3JldCI6IjM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQiLCJob3N0Q2xpZW50SWQiOjcsImV4cGlyZXNBdCI6MTgwMDAwMDAwMDAwMH0="
+    },
+    {
+      "invitation": {
+        "version": 2,
+        "server": "https://veil.example",
+        "sessionId": "12121212121212121212121212121212",
+        "inviteId": "02020202020202020202020202020202",
+        "secret": "3434343434343434343434343434343434343434343434343434343434343434",
+        "hostClientId": 7,
+        "expiresAt": 1800000000000
+      },
+      "admission": "6851ee03e12b2f86e9ed9f631ba87482f4033a8b0ab1495d537466b0ee10c0a1",
+      "encoded": "veil-invite:v2:eyJ2ZXJzaW9uIjoyLCJzZXJ2ZXIiOiJodHRwczovL3ZlaWwuZXhhbXBsZSIsInNlc3Npb25JZCI6IjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyIiwiaW52aXRlSWQiOiIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMiIsInNlY3JldCI6IjM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQiLCJob3N0Q2xpZW50SWQiOjcsImV4cGlyZXNBdCI6MTgwMDAwMDAwMDAwMH0="
+    },
+    {
+      "invitation": {
+        "version": 2,
+        "server": "https://veil.example",
+        "sessionId": "12121212121212121212121212121212",
+        "inviteId": "03030303030303030303030303030303",
+        "secret": "3434343434343434343434343434343434343434343434343434343434343434",
+        "hostClientId": 7,
+        "expiresAt": 1800000000000
+      },
+      "admission": "c8cea7ee07b1b71948265a28516fdfd279671ca053d8bf7b028876abc61b5557",
+      "encoded": "veil-invite:v2:eyJ2ZXJzaW9uIjoyLCJzZXJ2ZXIiOiJodHRwczovL3ZlaWwuZXhhbXBsZSIsInNlc3Npb25JZCI6IjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyIiwiaW52aXRlSWQiOiIwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMyIsInNlY3JldCI6IjM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQzNDM0MzQiLCJob3N0Q2xpZW50SWQiOjcsImV4cGlyZXNBdCI6MTgwMDAwMDAwMDAwMH0="
+    }
+  ],
+  "shortLinks": [
+    {
+      "link": {
+        "code": "AAAAAAAAAAAAAAAAAAAAAA",
+        "server": "https://veil.example"
+      },
+      "reference": "6b268f69401a0c01e9332bf9fbccc1251a7ebd893a263f401ba4ad45c91c3cfd",
+      "lookup": "29a0552f8a0d14ee5f9ec421125b92b25a8348fa74447e9b1d38586e4255e07e",
+      "lookupHash": "a50c75fb46624f671f7912b9ffa0be959c1b25b20ea2b3e4418f64e550c16d1c"
+    },
+    {
+      "link": {
+        "code": "AQEBAQEBAQEBAQEBAQEBAQ",
+        "server": "https://veil.example"
+      },
+      "reference": "dc6096e94c1f533f394b8a6c767ce236ace05b680b95721aeaa481faa669ea5c",
+      "lookup": "6831fff9c71f3034de8ac54a7608a6782adda72c457009e219a7d270591f9daa",
+      "lookupHash": "cfb7b3dabb3610c43bc1b29a1f556ef1b286e0d3a8ccba1bcc4ef2ea2d41d671"
+    }
+  ],
+  "shareLink": "veil://join/eyJ2ZXJzaW9uIjo0LCJzZXJ2ZXIiOiJodHRwczovL3ZlaWwuZXhhbXBsZSIsInNlc3Npb25JZCI6IjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyIiwiZ3JvdXBJZCI6IjU2NTY1NjU2NTY1NjU2NTY1NjU2NTY1NjU2NTY1NjU2Iiwic2VjcmV0IjoiNzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3ODc4Nzg3OCIsImhvc3RDbGllbnRJZCI6NywiaG9zdFB1YmxpYyI6IkJPUUFaR1VVeWZabXpkR2JhMVFNbVRHVWtqOWZRTUl2TEdUVkh6d0ZUaDdNbGVpMUlhQkhIOXBNWnBCNDVHdU92RjYySTFkby8rVUZDSkpLSzdtNDlERT0ifQ",
+  "shareAdmission": "93f115e5759461e55abc699f26a29354afe0ad1f33bdbe19e8aea4726aed9250",
+  "peer": {
+    "input": {
+      "version": 1,
+      "kind": "offer",
+      "sessionId": "12121212121212121212121212121212",
+      "connectionId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
+      "invite": "bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+      "clientId": 7,
+      "expiresAt": 1800000000000,
+      "sdp": "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA\r\na=sctp-port:5000\r\n"
+    },
+    "encoded": "veil-p2p:v1:eyJ2ZXJzaW9uIjoxLCJraW5kIjoib2ZmZXIiLCJzZXNzaW9uSWQiOiIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMiIsImNvbm5lY3Rpb25JZCI6IjlhOWE5YTlhOWE5YTlhOWE5YTlhOWE5YTlhOWE5YTlhIiwiaW52aXRlIjoiYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiY2JjYmNiYyIsImNsaWVudElkIjo3LCJleHBpcmVzQXQiOjE4MDAwMDAwMDAwMDAsInNkcCI6InY9MFxyXG5tPWFwcGxpY2F0aW9uIDkgVURQL0RUTFMvU0NUUCB3ZWJydGMtZGF0YWNoYW5uZWxcclxuYT1maW5nZXJwcmludDpzaGEtMjU2IEFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBOkFBXHJcbmE9c2N0cC1wb3J0OjUwMDBcclxuIn0"
+  },
+  "group": {
+    "version": 4,
+    "server": "https://veil.example",
+    "sessionId": "12121212121212121212121212121212",
+    "groupId": "56565656565656565656565656565656",
+    "secret": "7878787878787878787878787878787878787878787878787878787878787878",
+    "hostClientId": 7,
+    "hostPublic": "BOQAZGUUyfZmzdGba1QMmTGUkj9fQMIvLGTVHzwFTh7Mlei1IaBHH9pMZpB45GuOvF62I1do/+UFCJJKK7m49DE="
+  },
+  "handshake": {
+    "version": 1,
+    "sessionId": "12121212121212121212121212121212",
+    "groupId": "56565656565656565656565656565656",
+    "inviteId": "01010101010101010101010101010101",
+    "hostClientId": 7,
+    "guestClientId": 9,
+    "guestPublic": "BBc9mOs2i9TY1PsJOMr4osA6KH1nBKXrZMN/BFg8oac338oNs2pjZ12+MEqm43VhHrheH5yHLTXt3DAsU8ZDFpY=",
+    "hostExchange": "BChDX3HRWMt/GJLWwpEc7Z51M9C1UfGdLxC/iGmg1/wZFH09i36unSo32fQr0Ib6HoR2Y8/7FGDoCXYTCsvDSa8="
+  },
+  "sealed": [
+    {
+      "invitation": {
+        "version": 2,
+        "server": "https://veil.example",
+        "sessionId": "12121212121212121212121212121212",
+        "inviteId": "01010101010101010101010101010101",
+        "secret": "3434343434343434343434343434343434343434343434343434343434343434",
+        "hostClientId": 7,
+        "expiresAt": 1800000000000
+      },
+      "role": "host",
+      "messages": [
+        {
+          "payload": { "kind": "test", "index": 0, "text": "Veil fixture" },
+          "envelope": {
+            "inviteId": "01010101010101010101010101010101",
+            "role": "host",
+            "generation": 2,
+            "sequence": 0,
+            "nonce": "/V1MXAAAAAAAAAAA",
+            "ciphertext": "lPNmdc+9xl9aADmjXAFXkfAgnkO2KFQFzJDmisIqj8g5rw3tz4Eo4zO5bnTpwAI9944jR0zomGMtcraUVJIY"
+          }
+        },
+        {
+          "payload": { "kind": "test", "index": 1, "text": "Veil fixture" },
+          "envelope": {
+            "inviteId": "01010101010101010101010101010101",
+            "role": "host",
+            "generation": 2,
+            "sequence": 1,
+            "nonce": "/V1MXAAAAAAAAAAB",
+            "ciphertext": "RFUbhspGfKFTkoxauTCY66EcYLxEVwSWw8SY0Wsqs+v24KNKWqhG0dPhMMl7ooCr7MNTFZhrqpKgin7Z71Q5"
+          }
+        },
+        {
+          "payload": { "kind": "test", "index": 2, "text": "Veil fixture" },
+          "envelope": {
+            "inviteId": "01010101010101010101010101010101",
+            "role": "host",
+            "generation": 2,
+            "sequence": 2,
+            "nonce": "/V1MXAAAAAAAAAAC",
+            "ciphertext": "DZrIhv6KJBzJzsaXi6m50w7YMRqYH+87FM9+927ATbSvVTPblsSY+qMudJy8FIiYdv9omxxU3UhYgeDTo4Vm"
+          }
+        }
+      ]
+    },
+    {
+      "invitation": {
+        "version": 2,
+        "server": "https://veil.example",
+        "sessionId": "12121212121212121212121212121212",
+        "inviteId": "01010101010101010101010101010101",
+        "secret": "3434343434343434343434343434343434343434343434343434343434343434",
+        "hostClientId": 7,
+        "expiresAt": 1800000000000
+      },
+      "role": "guest",
+      "messages": [
+        {
+          "payload": { "kind": "test", "index": 0, "text": "Veil fixture" },
+          "envelope": {
+            "inviteId": "01010101010101010101010101010101",
+            "role": "guest",
+            "generation": 2,
+            "sequence": 0,
+            "nonce": "za2s8QAAAAAAAAAA",
+            "ciphertext": "n91Y7ceG+1Xinpb59bX6FgmuNIvZopLijjOxryDSTKGJzG/LGJaNJ0lVXJe7mtTHoGoNkNRRTfHiJ4vbKfDu"
+          }
+        },
+        {
+          "payload": { "kind": "test", "index": 1, "text": "Veil fixture" },
+          "envelope": {
+            "inviteId": "01010101010101010101010101010101",
+            "role": "guest",
+            "generation": 2,
+            "sequence": 1,
+            "nonce": "za2s8QAAAAAAAAAB",
+            "ciphertext": "wsmxUJEBGj4P9sMjTC16gKqR5n1KqZZ0DbEEaNCBnW2hCdnfxUTjptG4ifjQ5v8ze9HlLVyK7pZSmTmRlNe9"
+          }
+        },
+        {
+          "payload": { "kind": "test", "index": 2, "text": "Veil fixture" },
+          "envelope": {
+            "inviteId": "01010101010101010101010101010101",
+            "role": "guest",
+            "generation": 2,
+            "sequence": 2,
+            "nonce": "za2s8QAAAAAAAAAC",
+            "ciphertext": "iunCGohJDKfgWREH0nlVXbVnt8DxhEIfMwVvemd3Yu5E/fc8rzSGGuYmsvghs4vIzUAx5aYL85gA26KiG6lI"
+          }
+        }
+      ]
+    }
+  ],
+  "encrypted": {
+    "link": "veil://join/veil.example/AAAAAAAAAAAAAAAAAAAAAA",
+    "record": {
+      "reference": "6b268f69401a0c01e9332bf9fbccc1251a7ebd893a263f401ba4ad45c91c3cfd",
+      "lookupHash": "a50c75fb46624f671f7912b9ffa0be959c1b25b20ea2b3e4418f64e550c16d1c",
+      "nonce": "Iz_wZ2RdMDttjJYf",
+      "ciphertext": "h4QmkiCo01HdRkuicZhEJIvJZQFBhKFlSzPhjYQ5uxMcq5jo9-_itAgdJL2GMQCwartGkduU-OeFmKnqiJ7XRWdxA2n6nq8HcYs1K5etqMWj9O86JHIy1VurZOLTgmxrV7edJWwUGQdjgD5BGkgPYV2Y_CgKIYCC93vEKooNsHCEiwOcHayu4durKbO5UvOtFgdbSeZkdaK2AxMwAcmkUhPTSZJGoMl1dZhLXhmygN7tLgIRXtIQHEULjPYTtv-5aKVcmomdJIklAcHhdnHICfMMObjHVohFf89UxGWoWuFwG2hSgQhtrYGERhFktRQIaFgO24O7NMriTrFJhRqlHLbIZBRVwe4mJhWo23ZBBT7E029Qfqz2MWDJlqA_hUeNbSzB8lgUvyYG8bPOyY5ZuLbqmRCOq4eZQ5OpqO1E0_H5hsjXx56H4-0ZikxaS1mWJrjKJn9sXO3fGxikbAHkmzCX2CPGlciAS1aRt5p5vmH3N2dhDBrEfQiQUgQt1CFIj6ACa34QEBuwEnI3ayjDKaWL6WDxHQJj-87a8wvsazq6VWUtcaA20buXSm57xTqwHkQTYGlj2nQZA4aD-LNsjPUPuSBnDMoz4q7V0Sw-LixXUkHFkydL9aBS"
+    }
+  },
+  "signature": "2HPC5+8CsM/sP4NMxgjYGN+SJpl/kw9w1DCxXainGwQHBOpG4q6svMNBvDGyPzLnl4fpfxnD/FsivQHjGKsAYQ==",
+  "exchange": {
+    "host": {
+      "key_ops": ["deriveBits"],
+      "ext": true,
+      "kty": "EC",
+      "x": "KENfcdFYy38YktbCkRztnnUz0LVR8Z0vEL-IaaDX_Bk",
+      "y": "FH09i36unSo32fQr0Ib6HoR2Y8_7FGDoCXYTCsvDSa8",
+      "crv": "P-256",
+      "d": "G1PiO_LM2sPl0XUWhOkZmmbNuxPnqOeFCCNdkUzhDi0"
+    },
+    "guest": {
+      "key_ops": ["deriveBits"],
+      "ext": true,
+      "kty": "EC",
+      "x": "Fz2Y6zaL1NjU-wk4yviiwDoofWcEpetkw38EWDyhpzc",
+      "y": "38oNs2pjZ12-MEqm43VhHrheH5yHLTXt3DAsU8ZDFpY",
+      "crv": "P-256",
+      "d": "p2baaLAgfPj0xX7-_whaw75_4RMjvSzE8NpVWiSAiHQ"
+    },
+    "secret": "4de798b1177fd4a686b1f262a8490f20a33fac098a1d4e9faf856fb6bbe306d5",
+    "admission": "8fec9fbdcfc975797110d16020e8d8c437369fbda29bf22ec7ba96c60f4139ee"
+  }
+}

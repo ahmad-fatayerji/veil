@@ -37,7 +37,9 @@ export function nativeBuildArtifact(command, directory, root = '.', environment 
     workflowAttempt: environment.GITHUB_RUN_ATTEMPT,
   };
   const artifactDirectory = resolve(root, directory);
-  const binary = resolve(root, 'target/release', executable);
+  // Only the GPUI binary is a valid build input. Preserve the 1.x installed
+  // filename when handing it to the NSIS packaging job.
+  const binary = resolve(root, 'target/release', command === 'create' ? 'veil.exe' : executable);
   if (command === 'create') {
     const bytes = readFileSync(binary);
     const metadata = {
