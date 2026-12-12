@@ -1568,13 +1568,20 @@ impl Workspace {
     }
 
     /// Share, joining and capacity dialogs, each on its own layer.
-    fn render_share_layers(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    fn render_share_layers(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let layer = |id: &'static str| div().id(id).absolute().inset_0();
         let mut layers = Vec::new();
         if let Some(tab) = self.share.dialog.and_then(|id| self.tab(id)) {
             layers.push(
                 layer("share-layer")
-                    .child(crate::sharing::share_dialog::render(tab, self, theme, cx))
+                    .child(crate::sharing::share_dialog::render(
+                        tab, self, theme, window, cx,
+                    ))
                     .into_any_element(),
             );
         }
@@ -1746,7 +1753,7 @@ impl Render for Workspace {
                         .child(view);
                 crate::motion::fade_in("settings-scrim-enter", scrim)
             }))
-            .children(self.render_share_layers(&theme, cx))
+            .children(self.render_share_layers(&theme, window, cx))
             .children(
                 self.prompt
                     .as_ref()

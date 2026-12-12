@@ -114,16 +114,14 @@ pub fn render(prompt: &Prompt, theme: &Theme, cx: &mut Context<Workspace>) -> im
     let body = div()
         .flex()
         .flex_col()
-        .gap(px(16.))
-        .child(div().text_size(px(14.)).child(prompt.message.clone()))
+        .gap(px(20.))
         .child(
             div()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(8.))
-                .children(buttons),
+                .text_size(px(14.))
+                .text_color(theme.fg_muted)
+                .child(prompt.message.clone()),
         )
+        .child(crate::ui::actions().children(buttons))
         .into_any_element();
     modal(
         &prompt.title,
