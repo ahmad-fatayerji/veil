@@ -20,6 +20,12 @@ path = "src/lib.rs"
 payload = ["dep:zstd"]
 
 [dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+gpui-component = "=0.13.0"
+gpui-kit-assets = "=0.13.0"
+veil-theme = { path = "../../crates/veil-theme" }
+futures = "0.3"
 semver = "1"
 tempfile = "3"
 zstd = { version = "0.13", optional = true }

@@ -41,13 +41,17 @@ fn main() {
     std::process::exit(exit as i32);
 }
 
-/// The setup window (Task 7).
 fn interactive(
-    _layout: Layout,
-    _payload: Option<&'static dyn veil_setup::engine::install::Payload>,
-    _uninstall: Option<std::path::PathBuf>,
+    layout: Layout,
+    payload: Option<&'static dyn veil_setup::engine::install::Payload>,
+    uninstall: Option<std::path::PathBuf>,
     log: Log,
 ) -> Exit {
-    log.line("The setup window is not available in this build.");
-    Exit::Failed
+    use veil_setup::ui::{open, Start};
+    let start = match (payload, uninstall) {
+        (Some(payload), _) => Start::Setup(payload),
+        (None, Some(dir)) => Start::Uninstall(dir),
+        (None, None) => return Exit::Failed,
+    };
+    open(layout, start, log)
 }
