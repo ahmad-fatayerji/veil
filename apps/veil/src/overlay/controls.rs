@@ -297,6 +297,12 @@ pub fn render(
             s.overlay_controls_mut().toggle_link(cx);
             cx.notify();
         }));
+    let divider_color = if linked {
+        theme.accent.opacity(0.55)
+    } else {
+        theme.border
+    };
+    let divider = || div().w(px(1.)).flex_1().bg(divider_color);
     let appearance = group("Appearance", theme).child(
         card(theme)
             .child(
@@ -322,9 +328,14 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .debug_selector(|| "overlay-link".into())
                             .flex_shrink_0()
-                            .child(link),
+                            .self_stretch()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .child(divider())
+                            .child(div().debug_selector(|| "overlay-link".into()).child(link))
+                            .child(divider()),
                     )
                     .child(
                         div().flex_1().min_w_0().child(range_row(
