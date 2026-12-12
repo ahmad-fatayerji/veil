@@ -992,6 +992,10 @@ impl SessionHandle {
             events: actor.events.clone(),
         };
         let mut participants = sync.participants();
+        // Presence refreshes on its own task, so this participant's entry may
+        // already be in the watch and count as seen. Send the current list
+        // first, or a host alone in a session never learns about itself.
+        participants.mark_changed();
         let events = actor.events.clone();
         tokio::spawn(async move {
             while participants.changed().await.is_ok() {
