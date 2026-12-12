@@ -1,13 +1,15 @@
 // Unsigned, independent of the Tauri signing workflow during the GPUI transition.
+// Builds veil, then veil-setup without a payload (uninstall.exe), then
+// veil-setup carrying both (the setup). See apps/veil-setup.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = resolve(import.meta.dirname, '..');
-const run = (file, args, stdio = 'inherit') =>
-  execFileSync(file, args, { cwd: root, windowsHide: true, encoding: 'utf8', stdio });
+const run = (file, args, stdio = 'inherit', env = process.env) =>
+  execFileSync(file, args, { cwd: root, windowsHide: true, encoding: 'utf8', stdio, env });
 
 export function buildInstaller({ preview = true } = {}) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
@@ -15,35 +17,45 @@ export function buildInstaller({ preview = true } = {}) {
   const metadata = JSON.parse(
     run('cargo', ['metadata', '--locked', '--format-version', '1', '--no-deps'], 'pipe'),
   );
-  const { version } = metadata.packages.find((pkg) => pkg.name === 'veil');
+  const version =
+    process.env.VEIL_RELEASE_VERSION ||
+    metadata.packages.find((pkg) => pkg.name === 'veil').version;
   if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version))
     throw new Error('Unsupported installer version.');
   if (!preview && version === '0.0.0')
     throw new Error('Use the isolated preview until the GPUI package is versioned.');
-  const cached = join(process.env.LOCALAPPDATA, 'tauri', 'NSIS', 'makensis.exe');
-  const compiler = process.env.MAKENSIS || (existsSync(cached) ? cached : 'makensis.exe');
   const id = preview ? randomUUID() : null;
   const dir = join(metadata.target_directory, preview ? 'debug' : 'release');
   const output = join(
     dir,
     'bundle',
-    'nsis',
+    'setup',
     preview ? 'Veil-preview.exe' : 'Veil_' + version + '_x64-setup.exe',
   );
   const binary = join(dir, 'veil.exe');
-  run('cargo', ['build', '-p', 'veil', '--locked', ...(!preview ? ['--release'] : [])]);
+  const setup = join(dir, 'veil-setup.exe');
+  const uninstaller = join(dir, 'setup-stage', 'uninstall.exe');
+  const profile = preview ? [] : ['--release'];
+  const env = { ...process.env };
+  delete env.VEIL_SETUP_PREVIEW_ID;
+  if (id) env.VEIL_SETUP_PREVIEW_ID = id;
+  run('cargo', ['build', '-p', 'veil', '--locked', ...profile]);
+  run('cargo', ['build', '-p', 'veil-setup', '--locked', ...profile], 'inherit', env);
+  mkdirSync(dirname(uninstaller), { recursive: true });
+  copyFileSync(setup, uninstaller);
+  run(
+    'cargo',
+    ['build', '-p', 'veil-setup', '--locked', '--features', 'payload', ...profile],
+    'inherit',
+    {
+      ...env,
+      VEIL_SETUP_APP: binary,
+      VEIL_SETUP_UNINSTALLER: uninstaller,
+    },
+  );
   mkdirSync(dirname(output), { recursive: true });
-  run(compiler, [
-    '/V2',
-    '/WX',
-    '/DVERSION=' + version,
-    '/DNUMERIC_VERSION=' + version.split('-')[0],
-    '/DSIZE_KIB=' + Math.ceil(statSync(binary).size / 1024),
-    '/DBINARY=' + binary,
-    '/DOUTPUT=' + output,
-    ...(id ? ['/DPREVIEW_ID=' + id] : []),
-    resolve(root, 'packaging/windows/veil.nsi'),
-  ]);
+  rmSync(output, { force: true });
+  copyFileSync(setup, output);
   return { output, version, binary, id };
 }
 
