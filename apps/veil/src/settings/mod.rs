@@ -22,6 +22,7 @@ use crate::{
     motion,
     prefs::{normalize_accent, ThemeChoice},
     theme::{self, Theme},
+    ui::ButtonExt as _,
     ui::{icon, IconName},
     workspace::Workspace,
 };
@@ -820,9 +821,9 @@ impl SettingsView {
                                 )
                                 .child(
                                     Button::new("accent-apply")
-                                        .small()
+                                        .compact()
                                         .label("Apply")
-                                        .disabled(typed.is_empty())
+                                        .off(typed.is_empty(), theme)
                                         .on_click(cx.listener(|s, _, window, cx| {
                                             let value =
                                                 s.custom_accent.read(cx).value().trim().to_owned();
@@ -1235,13 +1236,13 @@ impl SettingsView {
                 .child(
                     div().child(
                         Button::new("hosting-test")
-                            .small()
+                            .compact()
                             .label(if self.hosting.testing {
                                 "Testing…"
                             } else {
                                 "Test connection"
                             })
-                            .disabled(busy || !has_server)
+                            .off(busy || !has_server, theme)
                             .on_click(cx.listener(|s, _, window, cx| s.test_hosting(window, cx))),
                     ),
                 )
@@ -1271,16 +1272,18 @@ impl SettingsView {
             .child(
                 div().debug_selector(|| "hosting-save".into()).child(
                     Button::new("hosting-save")
+                        .sized()
                         .primary()
                         .label("Save settings")
                         .loading(self.hosting.saving)
-                        .disabled(busy || !has_server)
+                        .off(busy || !has_server, theme)
                         .on_click(cx.listener(|s, _, window, cx| s.save_hosting(window, cx))),
                 ),
             )
             .when(self.hosting.mode == HostingMode::Custom, |d| {
                 d.child(
                     Button::new("hosting-forget")
+                        .sized()
                         .ghost()
                         .label("Forget credential")
                         .disabled(busy || self.hosting.saved_server.is_empty())

@@ -15,6 +15,7 @@ use super::Overlay;
 use crate::{
     settings::{card, group, muted, row, SettingsView},
     theme::Theme,
+    ui::ButtonExt as _,
     ui::{icon, IconName},
 };
 
@@ -258,6 +259,7 @@ pub fn render(
         .child(
             div().debug_selector(|| "overlay-visibility".into()).child(
                 Button::new("overlay-visibility")
+                    .sized()
                     .icon(icon(
                         if visible {
                             IconName::EyeOff
@@ -457,6 +459,7 @@ pub fn render(
                 .gap(px(8.))
                 .child(
                     Button::new("overlay-restore")
+                        .sized()
                         .label("Restore interaction")
                         .on_click(move |_, _, cx| {
                             restore.update(cx, |o, cx| o.restore_controls(cx));
@@ -464,6 +467,7 @@ pub fn render(
                 )
                 .child(
                     Button::new("overlay-reset")
+                        .sized()
                         .ghost()
                         .icon(icon(IconName::RotateCcw, 14., theme.fg))
                         .label("Reset position & size")
@@ -570,7 +574,7 @@ pub fn render(
                             .flex()
                             .gap(px(8.))
                             .child(
-                                Button::new("capture-test")
+                                Button::new("capture-test").sized()
                                     .label(if capture_test {
                                         "Return to document"
                                     } else {
@@ -581,7 +585,7 @@ pub fn render(
                                     }),
                             )
                             .child(
-                                Button::new("capture-check")
+                                Button::new("capture-check").sized()
                                     .ghost()
                                     .label("Recheck native setting")
                                     .on_click(move |_, _, cx| {
@@ -592,7 +596,7 @@ pub fn render(
                                 settings.capture_exclusion || capture.status == "error",
                                 |d| {
                                     d.child(
-                                        Button::new("capture-reapply")
+                                        Button::new("capture-reapply").sized()
                                             .ghost()
                                             .label("Reapply setting")
                                             .on_click(move |_, _, cx| {
@@ -636,7 +640,7 @@ pub fn render(
                             } else {
                                 "Quit any other copies of Veil, then retry."
                             }, theme)))
-                        .child(Button::new("retry-shortcuts").label("Retry").on_click(
+                        .child(Button::new("retry-shortcuts").sized().label("Retry").on_click(
                             cx.listener(|view: &mut SettingsView, _, _, cx| {
                                 view.overlay_controls_mut().retried_shortcuts = true;
                                 crate::shortcuts::retry_missing(cx);

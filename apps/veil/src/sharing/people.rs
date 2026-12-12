@@ -11,13 +11,14 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     tooltip::Tooltip,
-    Disableable, Sizable,
+    Disableable,
 };
 use veil_net::{Activity, JoinMode, Participant, PendingGuest};
 
 use crate::{
     motion::{self, Hover},
     theme::{self, Theme},
+    ui::ButtonExt as _,
     ui::{callout, chip, dot, icon, Disclosure, IconButton, IconName, Tone},
     workspace::{Connection, Tab, Workspace},
 };
@@ -259,7 +260,7 @@ pub fn requests(
             .child(
                 Button::new(("decline-guest", index))
                     .ghost()
-                    .small()
+                    .compact()
                     .label("Decline")
                     .disabled(busy)
                     .on_click(cx.listener(move |w, _, window, cx| {
@@ -269,9 +270,9 @@ pub fn requests(
             .child(
                 Button::new(("approve-guest", index))
                     .primary()
-                    .small()
+                    .compact()
                     .label("Approve")
-                    .disabled(busy)
+                    .off(busy, theme)
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.approve(id, guest_id.clone(), window, cx)
                     })),
@@ -527,10 +528,10 @@ pub fn panel(
                 )
                 .child(
                     Button::new("people-share")
-                        .small()
+                        .compact()
                         .icon(icon(IconName::UserPlus, 14., theme.fg))
                         .label("Share…")
-                        .disabled(busy)
+                        .off(busy, theme)
                         .on_click(
                             cx.listener(move |w, _, window, cx| w.request_share(id, window, cx)),
                         ),
@@ -669,10 +670,10 @@ pub fn panel(
                         d.child(
                             div().child(
                                 Button::new("reconnect")
-                                    .small()
+                                    .compact()
                                     .icon(icon(IconName::RefreshCw, 14., theme.fg))
                                     .label("Reconnect")
-                                    .disabled(busy)
+                                    .off(busy, theme)
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.reconnect(id, window, cx)
                                     })),

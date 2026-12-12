@@ -6,6 +6,7 @@ use gpui_component::spinner::Spinner;
 use super::*;
 use crate::{
     screens::start::brand_tile,
+    ui::ButtonExt as _,
     ui::{callout, chip, link, Disclosure, IconButton, Tone},
     updates::{
         notes::{self, Kind},
@@ -124,6 +125,7 @@ impl SettingsView {
                             ]
                             .map(|(asset, label, url)| {
                                 Button::new(asset)
+                                    .sized()
                                     .icon(
                                         gpui_component::Icon::default()
                                             .path(asset)
@@ -167,8 +169,9 @@ impl SettingsView {
              run: fn(&mut UpdateService, &mut Context<UpdateService>)| {
                 let service = service.clone();
                 Button::new(id)
+                    .sized()
                     .label(label)
-                    .disabled(disabled)
+                    .off(disabled, theme)
                     .on_click(move |_, _, cx| service.update(cx, run))
             };
 
@@ -249,6 +252,7 @@ impl SettingsView {
             .child(glyph)
             .child(div().min_w_0().child(text));
         let check = Button::new("check-update")
+            .sized()
             .icon(icon(IconName::RefreshCw, 14., theme.fg))
             .loading(stage == Stage::Checking)
             .label(if stage == Stage::Failed && candidate.is_none() {
@@ -256,7 +260,7 @@ impl SettingsView {
             } else {
                 "Check for updates"
             })
-            .disabled(busy || ready)
+            .off(busy || ready, theme)
             .on_click({
                 let service = service.clone();
                 move |_, _, cx| service.update(cx, UpdateService::refresh)

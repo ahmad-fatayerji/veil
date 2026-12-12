@@ -35,6 +35,7 @@ use crate::{
     settings::{Section, SettingsView},
     shell::{status_bar, toast, window_controls::WindowControls},
     theme::{self, Theme},
+    ui::ButtonExt as _,
 };
 
 /// Recovery writes 700 ms after the last change, and at least every 5 s.
@@ -1380,7 +1381,6 @@ fn physical_digit(keystroke: &gpui::Keystroke) -> Option<u8> {
 
 impl Workspace {
     fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_component::Sizable as _;
         let notice = self
             .notice
             .clone()
@@ -1402,7 +1402,7 @@ impl Workspace {
             let lower = text.to_ascii_lowercase();
             let action = (lower.contains("protocol") || lower.contains("update")).then(|| {
                 gpui_component::button::Button::new("open-updates")
-                    .small()
+                    .compact()
                     .label("Open updates")
                     .on_click(cx.listener(|w, _, window, cx| {
                         w.error = None;
@@ -1450,7 +1450,6 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        use gpui_component::{Disableable as _, Sizable as _};
         let id = tab.id;
         let session = tab.session.as_ref()?;
         let disconnected = self.connection(id) == Connection::Disconnected;
@@ -1491,9 +1490,9 @@ impl Workspace {
                             ))
                             .child(
                                 gpui_component::button::Button::new("banner-reconnect")
-                                    .small()
+                                    .compact()
                                     .label("Reconnect")
-                                    .disabled(self.share.busy)
+                                    .off(self.share.busy, theme)
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.reconnect(id, window, cx)
                                     })),

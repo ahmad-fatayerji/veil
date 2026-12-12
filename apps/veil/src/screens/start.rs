@@ -7,7 +7,6 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
-    Disableable,
 };
 
 use std::time::Duration;
@@ -18,6 +17,7 @@ use crate::{
     keybinds::Keybinds,
     motion::{self, Hover},
     theme::{self, Theme},
+    ui::ButtonExt as _,
     ui::{icon, kbd, IconName},
     workspace::{Tab, Workspace},
 };
@@ -337,21 +337,23 @@ pub fn render(
                     .gap(px(8.))
                     .child(
                         Button::new("join-cancel")
+                            .sized()
                             .label("Cancel")
-                            .disabled(busy)
+                            .off(busy, theme)
                             .on_click(
                                 cx.listener(move |w, _, _, cx| w.set_join_open(id, false, cx)),
                             ),
                     )
                     .child(
                         Button::new("join-submit")
+                            .sized()
                             .primary()
                             .label(SharedString::from(if busy {
                                 "Connecting…"
                             } else {
                                 "Join session"
                             }))
-                            .disabled(!can_join || busy)
+                            .off(!can_join || busy, theme)
                             .on_click(cx.listener(move |w, _, window, cx| w.join(id, window, cx))),
                     ),
             );

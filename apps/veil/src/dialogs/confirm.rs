@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::{
     motion,
     theme::{self, Theme},
+    ui::ButtonExt as _,
     ui::{IconButton, IconName},
     workspace::{Choice, Workspace},
 };
@@ -102,7 +103,7 @@ pub fn modal(
 
 pub fn render(prompt: &Prompt, theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
     let buttons = prompt.choices.iter().map(|&(choice, label)| {
-        let button = Button::new(label).label(label);
+        let button = Button::new(label).sized().label(label);
         let button = match choice {
             Choice::Discard | Choice::Overwrite => button.danger(),
             Choice::Save => button.primary(),

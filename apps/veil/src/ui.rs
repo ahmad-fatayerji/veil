@@ -350,3 +350,56 @@ pub fn separator(theme: &Theme, height: f32) -> impl IntoElement {
         .mx(px(6.))
         .bg(theme.border)
 }
+
+/// `.btn` on top of gpui-component's `Button`, which keeps its focus ring,
+/// keyboard handling and accessibility: Veil's metrics, and a neutral
+/// disabled look instead of a faded accent.
+pub trait ButtonExt: Sized {
+    /// `.btn`: 32px tall with 14px sides and a 6px radius.
+    fn sized(self) -> Self;
+    /// `.btn-sm`: 28px tall with 10px sides.
+    fn compact(self) -> Self;
+    /// Disables a filled (primary or secondary) button. It turns a quiet
+    /// neutral rather than a muddy tint of its colour.
+    fn off(self, disabled: bool, theme: &Theme) -> Self;
+}
+
+impl ButtonExt for gpui_component::button::Button {
+    fn sized(self) -> Self {
+        self.rounded(px(6.))
+            .h(px(32.))
+            .px(px(14.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+    }
+
+    fn compact(self) -> Self {
+        use gpui_component::Sizable as _;
+        self.small()
+            .rounded(px(6.))
+            .h(px(28.))
+            .px(px(10.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+    }
+
+    fn off(self, disabled: bool, theme: &Theme) -> Self {
+        use gpui_component::Disableable as _;
+        let (fill, border, fg) = (
+            theme.fg.opacity(if theme.dark { 0.06 } else { 0.05 }),
+            theme.border.opacity(0.6),
+            theme.fg.opacity(0.38),
+        );
+        self.disabled(disabled)
+            .when(disabled, |b| b.bg(fill).border_color(border).text_color(fg))
+    }
+}
+
+/// A row of dialog or form actions, right-aligned with room between them.
+pub fn actions() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(px(10.))
+        .pt(px(4.))
+}

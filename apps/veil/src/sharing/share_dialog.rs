@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::Input,
-    Disableable, Sizable,
+    Disableable,
 };
 use veil_net::JoinMode;
 
@@ -16,6 +16,7 @@ use super::Capacity;
 use crate::{
     dialogs::confirm::modal,
     theme::Theme,
+    ui::ButtonExt as _,
     ui::{icon, IconName},
     workspace::{Tab, Workspace},
 };
@@ -167,18 +168,18 @@ pub fn render(
                 .child(
                     actions()
                         .child(
-                            Button::new("share-cancel")
+                            Button::new("share-cancel").sized()
                                 .label("Cancel")
                                 .on_click(cx.listener(|w, _, window, cx| {
                                     w.close_share_dialog(window, cx)
                                 })),
                         )
                         .child(
-                            Button::new("share-start")
+                            Button::new("share-start").sized()
                                 .primary()
                                 .label("Create invite link")
                                 .loading(busy)
-                                .disabled(name_empty || missing_server || busy)
+                                .off(name_empty || missing_server || busy, theme)
                                 .on_click(cx.listener(|w, _, window, cx| {
                                     w.submit_share_name(window, cx)
                                 })),
@@ -207,12 +208,12 @@ pub fn render(
                                     .child(Input::new(&workspace.share.invite).readonly(true)),
                             )
                             .child(
-                                Button::new("share-copy")
+                                Button::new("share-copy").sized()
                                     .primary()
                                     .icon(icon(IconName::Copy, 16., theme.on_accent))
                                     .label("Copy")
                                     .tooltip("Copy link")
-                                    .disabled(busy)
+                                    .off(busy, theme)
                                     .on_click(cx.listener(move |w, _, _, cx| {
                                         w.copy_invite(id, true, cx)
                                     })),
@@ -252,7 +253,7 @@ pub fn render(
                             .child(
                                 Button::new("share-reset")
                                     .ghost()
-                                    .small()
+                                    .compact()
                                     .icon(icon(IconName::RefreshCw, 14., theme.fg))
                                     .label("Reset link")
                                     .disabled(busy)
@@ -263,7 +264,7 @@ pub fn render(
                             .child(
                                 Button::new("share-stop")
                                     .ghost()
-                                    .small()
+                                    .compact()
                                     .text_color(theme.danger)
                                     .label("Stop sharing")
                                     .disabled(busy)
@@ -293,14 +294,14 @@ pub fn render(
                 .child(
                     actions()
                         .child(
-                            Button::new("share-close")
+                            Button::new("share-close").sized()
                                 .label("Close")
                                 .on_click(cx.listener(|w, _, window, cx| {
                                     w.close_share_dialog(window, cx)
                                 })),
                         )
                         .child(
-                            Button::new("share-enable")
+                            Button::new("share-enable").sized()
                                 .primary()
                                 .label("Turn sharing back on")
                                 .loading(busy)
@@ -349,6 +350,7 @@ pub fn joining(theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
         .child(
             actions().child(
                 Button::new("cancel-join")
+                    .sized()
                     .label("Cancel join")
                     .on_click(cx.listener(|w, _, _, cx| w.cancel_join(cx))),
             ),
@@ -387,19 +389,26 @@ pub fn capacity(
         .child(div().text_size(px(14.)).child(message))
         .child(
             actions()
-                .child(Button::new("capacity-cancel").label("Cancel").on_click(
-                    cx.listener(|w, _, window, cx| w.resolve_capacity(false, false, window, cx)),
-                ))
+                .child(
+                    Button::new("capacity-cancel")
+                        .sized()
+                        .label("Cancel")
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.resolve_capacity(false, false, window, cx)
+                        })),
+                )
                 .child(
                     Button::new("capacity-retry")
+                        .sized()
                         .label("Try again")
-                        .disabled(busy)
+                        .off(busy, theme)
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.resolve_capacity(true, false, window, cx)
                         })),
                 )
                 .child(
                     Button::new("capacity-own")
+                        .sized()
                         .primary()
                         .label("Configure your own server")
                         .on_click(cx.listener(|w, _, window, cx| {

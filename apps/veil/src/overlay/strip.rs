@@ -3,7 +3,7 @@
 use gpui::{div, prelude::*, px, AnyElement};
 use veil_net::{Activity, Participant};
 
-use crate::{sharing::people, theme::Theme};
+use crate::{sharing::people, theme::Theme, ui::ButtonExt as _};
 
 /// `summary` in OverlayWindow.tsx.
 pub fn summary(others: &[&Participant]) -> String {
@@ -85,6 +85,7 @@ pub fn render(
                 Popover::new("presence-popover")
                     .trigger(
                         Button::new("show-overlay-people")
+                            .sized()
                             .ghost()
                             .tooltip("People in this document")
                             .child(preview),
