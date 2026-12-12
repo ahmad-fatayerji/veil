@@ -96,7 +96,7 @@ impl UpdateService {
     }
     fn new(dir: PathBuf) -> Self {
         let channel = load_channel(&dir.join("update-channel.json"));
-        let completion = receipt::read(&dir.join("update-receipt.json"), env!("CARGO_PKG_VERSION"))
+        let completion = receipt::read(&dir.join("update-receipt.json"), env!("VEIL_APP_VERSION"))
             .unwrap_or_else(|message| {
                 Some(receipt::Completion {
                     success: false,
@@ -174,7 +174,7 @@ impl UpdateService {
         self.message = "Checking for updates...".into();
         self.changed(cx);
         let work = crate::runtime().spawn(async move {
-            let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
+            let current = Version::parse(env!("VEIL_APP_VERSION"))?;
             check(channel, &current).await
         });
         cx.spawn(async move |this, cx| {
@@ -293,7 +293,7 @@ impl UpdateService {
         if workspace.is_none_or(|w| UpdateGate::read(w.read(cx)).blocked()) {
             return Some(BLOCKED);
         }
-        if env!("CARGO_PKG_VERSION") == "0.0.0" {
+        if env!("VEIL_APP_VERSION") == "0.0.0" {
             return Some("Installation is unavailable in this unversioned development build.");
         }
         None
@@ -307,7 +307,7 @@ impl UpdateService {
         };
         let path = self.dir.join("update-receipt.json");
         let receipt = receipt::Receipt {
-            from_version: env!("CARGO_PKG_VERSION").into(),
+            from_version: env!("VEIL_APP_VERSION").into(),
             to_version: info.version.to_string(),
         };
         if let Err(e) = save_json(&path, &receipt) {

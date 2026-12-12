@@ -130,7 +130,7 @@ pub struct Started {
 pub trait SharingBackend: Send + Sync + 'static {
     /// The version this app advertises to collaborators.
     fn app_version(&self) -> String {
-        env!("CARGO_PKG_VERSION").to_owned()
+        env!("VEIL_APP_VERSION").to_owned()
     }
     /// Hosts `doc`; the link arrives as [`SessionEvent::Link`].
     fn share(

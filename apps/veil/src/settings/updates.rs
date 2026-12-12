@@ -38,7 +38,7 @@ impl SettingsView {
                                     .flex_col()
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Veil"))
                                     .child(muted(
-                                        concat!("Version ", env!("CARGO_PKG_VERSION")),
+                                        concat!("Version ", env!("VEIL_APP_VERSION")),
                                         theme,
                                     )),
                             ),
@@ -144,7 +144,7 @@ impl SettingsView {
         );
         let controls = card(theme)
             .child(row(
-                concat!("Veil ", env!("CARGO_PKG_VERSION")),
+                concat!("Veil ", env!("VEIL_APP_VERSION")),
                 Some(
                     "Updates are downloaded over HTTPS and signature-verified before installation.",
                 ),
