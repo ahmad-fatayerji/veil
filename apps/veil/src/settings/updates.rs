@@ -95,7 +95,7 @@ impl SettingsView {
                                             .text_color(theme.fg_muted)
                                             .child(concat!(
                                                 "Version ",
-                                                env!("CARGO_PKG_VERSION"),
+                                                env!("VEIL_APP_VERSION"),
                                                 " · Developed by"
                                             ))
                                             .child(link(
@@ -308,7 +308,7 @@ impl SettingsView {
                                         div()
                                             .text_size(px(14.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child(concat!("Veil ", env!("CARGO_PKG_VERSION"))),
+                                            .child(concat!("Veil ", env!("VEIL_APP_VERSION"))),
                                     )
                                     .child(chip(
                                         if channel == Channel::Beta {
