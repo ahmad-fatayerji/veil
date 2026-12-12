@@ -2,8 +2,8 @@
 //! and the capacity dialog (AutomaticApp.tsx).
 
 use gpui::{
-    div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled,
+    div, prelude::FluentBuilder, px, AnimationExt as _, Context, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -73,6 +73,7 @@ fn join_mode_control(
         .bg(theme.surface_sunken)
         .children(options.into_iter().map(|(choice, label, selector)| {
             let selected = choice == mode;
+            let raised = theme.surface_raised;
             div()
                 .id(selector)
                 .debug_selector(move || selector.into())
@@ -85,9 +86,7 @@ fn join_mode_control(
                 .rounded(px(4.))
                 .text_size(px(13.))
                 .when(selected, |d| {
-                    d.bg(theme.surface_raised)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .shadow_sm()
+                    d.font_weight(gpui::FontWeight::MEDIUM).shadow_sm()
                 })
                 .when(!selected, |d| {
                     d.text_color(theme.fg_muted)
@@ -101,6 +100,11 @@ fn join_mode_control(
                         }),
                     )
                 })
+                .with_spring(
+                    SharedString::from(format!("{selector}-thumb")),
+                    crate::motion::toward(selected),
+                    move |d, v: f32| d.bg(raised.opacity(v)),
+                )
         }))
 }
 

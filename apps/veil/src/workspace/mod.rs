@@ -1640,6 +1640,15 @@ impl Render for Workspace {
             Some(tab) => screens::start::render(tab, &theme, window, cx).into_any_element(),
             None => div().into_any_element(),
         };
+        // Switching tabs fades the new tab's content in.
+        let body = match self.selected() {
+            Some(tab) => crate::motion::fade_in(
+                ("tab-body", tab.id.0 as usize),
+                div().size_full().child(body),
+            )
+            .into_any_element(),
+            None => body,
+        };
         div()
             .id("workspace")
             .key_context("VeilWorkspace")

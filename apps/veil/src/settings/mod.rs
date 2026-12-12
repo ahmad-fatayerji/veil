@@ -490,11 +490,11 @@ impl SettingsView {
 // Rendering ------------------------------------------------------------------
 
 pub(crate) fn group(title: &'static str, theme: &Theme) -> gpui::Div {
-    div().flex().flex_col().gap(px(8.)).child(
+    div().flex().flex_col().gap(px(10.)).child(
         div()
-            .text_size(px(14.))
+            .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.fg)
+            .text_color(theme.fg_muted)
             .child(title),
     )
 }
@@ -521,6 +521,7 @@ pub(crate) fn row(
         .items_center()
         .justify_between()
         .gap(px(20.))
+        .min_h(px(60.))
         .py(px(12.))
         .px(px(16.))
         .when(!first, |d| d.border_t_1().border_color(theme.border))
@@ -584,6 +585,7 @@ impl SettingsView {
             .rounded(px(6.))
             .bg(theme.surface_sunken)
             .children(options.iter().copied().map(|(choice, label, selector)| {
+                let raised = theme.surface_raised;
                 let selected = choice == current;
                 div()
                     .id(selector)
@@ -595,9 +597,7 @@ impl SettingsView {
                     .rounded(px(4.))
                     .text_size(px(13.))
                     .when(selected, |d| {
-                        d.bg(theme.surface_raised)
-                            .font_weight(FontWeight::MEDIUM)
-                            .shadow_sm()
+                        d.font_weight(gpui::FontWeight::MEDIUM).shadow_sm()
                     })
                     .when(!selected, |d| {
                         d.text_color(theme.fg_muted)
@@ -605,6 +605,11 @@ impl SettingsView {
                     })
                     .child(label)
                     .on_click(cx.listener(move |s, _, _, cx| select(s, choice, cx)))
+                    .with_spring(
+                        SharedString::from(format!("{selector}-thumb")),
+                        motion::toward(selected),
+                        move |d, v: f32| d.bg(raised.opacity(v)),
+                    )
             }))
             .into_any_element()
     }
@@ -1065,6 +1070,14 @@ impl SettingsView {
                 theme.surface_raised.blend(theme.accent_soft.opacity(0.6))
             } else {
                 theme.surface_raised.blend(theme.fg.opacity(0.02))
+            })
+            .when(!checked && !busy, |d| {
+                let (border, fill) = (
+                    theme.border_strong,
+                    theme.surface_raised.blend(theme.fg.opacity(0.05)),
+                );
+                d.cursor_pointer()
+                    .hover(move |s| s.border_color(border).bg(fill))
             })
             .when(busy, |d| d.opacity(0.6))
             .child(
