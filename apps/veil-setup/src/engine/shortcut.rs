@@ -60,8 +60,43 @@ pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
 
 /// Deletes `link` only if it still points at `target`.
 pub fn remove_shortcut_to(link: &Path, target: &Path) {
-    let ours = shortcut_target(link).is_some_and(|t| crate::layout::same_path(&t, target));
+    let ours = shortcut_target(link).is_some_and(|t| crate::layout::same_file(&t, target));
     if ours {
         let _ = std::fs::remove_file(link);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 8.3 form of an existing path, as a runner's `TEMP` can be.
+    fn short_form(path: &Path) -> PathBuf {
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide = HSTRING::from(path.as_os_str());
+        let mut buffer = vec![0u16; 1024];
+        // SAFETY: a valid wide string and a buffer of the given length.
+        let len = unsafe { GetShortPathNameW(&wide, Some(&mut buffer)) } as usize;
+        assert!(len > 0 && len < buffer.len());
+        PathBuf::from(String::from_utf16(&buffer[..len]).unwrap())
+    }
+
+    #[test]
+    fn removes_its_shortcut_when_named_by_a_short_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("Long folder name");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("veil-desktop.exe");
+        std::fs::write(&exe, b"app").unwrap();
+        let link = dir.join("Veil.lnk");
+        create_shortcut(&link, &exe).unwrap();
+        // Setup names the app as `<folder>\veil-desktop.exe`, so only the
+        // folder can be in short form.
+        let short = short_form(&dir).join("veil-desktop.exe");
+        assert_ne!(short, exe, "this volume has no 8.3 names");
+        // Uninstall removes the app before its shortcuts.
+        std::fs::remove_file(&exe).unwrap();
+        remove_shortcut_to(&link, &short);
+        assert!(!link.exists());
     }
 }

@@ -299,9 +299,10 @@ pub(crate) mod tests {
             std::fs::read(dir.join("uninstall.exe")).unwrap(),
             b"uninstaller"
         );
-        assert_eq!(
-            shortcut_target(&dir.join("Veil.lnk")),
-            Some(dir.join("veil-desktop.exe"))
+        let target = shortcut_target(&dir.join("Veil.lnk")).unwrap();
+        assert!(
+            crate::layout::same_file(&target, &dir.join("veil-desktop.exe")),
+            "{target:?}"
         );
         assert_eq!(installed(&s.layout).unwrap().dir, *dir);
         assert!(startup(&s.layout).is_none());
@@ -328,7 +329,8 @@ pub(crate) mod tests {
             startup(&s.layout),
             Some(format!("\"{}\" --autostart", exe.display()))
         );
-        assert_eq!(shortcut_target(&dir.join("Veil (desktop).lnk")), Some(exe));
+        let target = shortcut_target(&dir.join("Veil (desktop).lnk")).unwrap();
+        assert!(crate::layout::same_file(&target, &exe), "{target:?}");
     }
 
     #[test]

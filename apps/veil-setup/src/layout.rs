@@ -110,6 +110,17 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
 }
 
+/// Whether two paths name the same file, even when one uses 8.3 short names
+/// (a `TEMP` such as `C:\Users\RUNNER~1`) and the other doesn't. The file
+/// itself may be gone, so only its folder is resolved.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let resolved = |p: &Path| {
+        let folder = std::fs::canonicalize(p.parent()?).ok()?;
+        Some(folder.join(p.file_name()?))
+    };
+    same_path(a, b) || matches!((resolved(a), resolved(b)), (Some(a), Some(b)) if same_path(&a, &b))
+}
+
 /// The Start menu's Programs folder.
 fn programs_folder(config: &Path) -> PathBuf {
     #[cfg(windows)]
