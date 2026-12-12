@@ -52,13 +52,24 @@ pub fn run_silent(layout: &Layout, payload: &dyn Payload, args: &Args, log: &Log
             .unwrap_or_else(|| layout.default_dir.clone())
     };
     log.line(&format!("Installing into {}", dir.display()));
-    let opts = Options { dir: dir.clone(), startup: None, desktop: None };
+    let opts = Options {
+        dir: dir.clone(),
+        startup: None,
+        desktop: None,
+    };
     let cancel = AtomicBool::new(false);
-    let result = install(layout, payload, &opts, Some(layout.wait_ticks), &cancel, &mut |p| {
-        if let crate::engine::install::Progress::Waiting(file) = p {
-            log.line(&format!("Waiting for {}", file.display()));
-        }
-    });
+    let result = install(
+        layout,
+        payload,
+        &opts,
+        Some(layout.wait_ticks),
+        &cancel,
+        &mut |p| {
+            if let crate::engine::install::Progress::Waiting(file) = p {
+                log.line(&format!("Waiting for {}", file.display()));
+            }
+        },
+    );
     if let Err(failure) = result {
         log.line(&format!("Failed: {failure}"));
         return failure.exit();
@@ -78,7 +89,13 @@ pub fn run_uninstall_silent(layout: &Layout, dir: &Path, log: &Log) -> Exit {
         return Exit::Busy;
     };
     log.line(&format!("Uninstalling {}", dir.display()));
-    match uninstall(layout, dir, false, Some(layout.wait_ticks), &AtomicBool::new(false)) {
+    match uninstall(
+        layout,
+        dir,
+        false,
+        Some(layout.wait_ticks),
+        &AtomicBool::new(false),
+    ) {
         Ok(()) => {
             log.line("Uninstalled.");
             Exit::Ok
@@ -100,7 +117,10 @@ pub fn relaunch_from_temp(dir: &Path, args: &[OsString]) -> io::Result<()> {
     std::fs::copy(std::env::current_exe()?, &copy)?;
     let mut place = OsString::from("_?=");
     place.push(dir.as_os_str());
-    std::process::Command::new(copy).args(args).arg(place).spawn()?;
+    std::process::Command::new(copy)
+        .args(args)
+        .arg(place)
+        .spawn()?;
     Ok(())
 }
 

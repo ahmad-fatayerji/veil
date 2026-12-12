@@ -23,8 +23,15 @@ impl Log {
             t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
         );
         let path = std::env::temp_dir().join(name);
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
-        Log { path, file: Mutex::new(file) }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok();
+        Log {
+            path,
+            file: Mutex::new(file),
+        }
     }
 
     pub fn line(&self, text: &str) {

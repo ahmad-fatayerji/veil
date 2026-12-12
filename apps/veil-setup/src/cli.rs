@@ -32,7 +32,10 @@ pub enum Exit {
 /// previous launch's arguments after `/ARGS`; those are never interpreted.
 /// `/D=` and `_?=` take the rest of the line, so paths may contain spaces.
 pub fn parse(args: &[OsString]) -> Args {
-    let tokens: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let tokens: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     let mut out = Args::default();
     for (i, token) in tokens.iter().enumerate() {
         let rest = || -> PathBuf { tokens[i..].join(" ").into() };

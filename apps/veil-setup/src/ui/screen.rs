@@ -14,11 +14,22 @@ pub enum Screen {
     Newer(Installed),
     /// Veil holds a file open; continues by itself once it quits.
     Waiting,
-    Working { label: &'static str, done: u64, total: u64 },
-    Done { updated: bool },
-    ConfirmUninstall { dir: PathBuf },
+    Working {
+        label: &'static str,
+        done: u64,
+        total: u64,
+    },
+    Done {
+        updated: bool,
+    },
+    ConfirmUninstall {
+        dir: PathBuf,
+    },
     Uninstalled,
-    Error { message: String, details: String },
+    Error {
+        message: String,
+        details: String,
+    },
 }
 
 impl Screen {
@@ -46,7 +57,10 @@ impl Screen {
     }
 
     pub fn offers_uninstall(&self) -> bool {
-        matches!(self, Screen::Update(_) | Screen::Installed(_) | Screen::Newer(_))
+        matches!(
+            self,
+            Screen::Update(_) | Screen::Installed(_) | Screen::Newer(_)
+        )
     }
 }
 
@@ -74,15 +88,27 @@ mod tests {
     use crate::engine::identity::Installed;
 
     fn found(v: &str) -> Installed {
-        Installed { dir: "C:\\Veil".into(), version: semver::Version::parse(v).ok() }
+        Installed {
+            dir: "C:\\Veil".into(),
+            version: semver::Version::parse(v).ok(),
+        }
     }
 
     #[test]
     fn opening_screen_follows_the_installed_version() {
         assert_eq!(Screen::opening(Existing::Fresh), Screen::Install);
-        assert_eq!(Screen::opening(Existing::Older(found("1.0.0"))), Screen::Update(found("1.0.0")));
-        assert_eq!(Screen::opening(Existing::Same(found("1.1.0"))), Screen::Installed(found("1.1.0")));
-        assert_eq!(Screen::opening(Existing::Newer(found("2.0.0"))), Screen::Newer(found("2.0.0")));
+        assert_eq!(
+            Screen::opening(Existing::Older(found("1.0.0"))),
+            Screen::Update(found("1.0.0"))
+        );
+        assert_eq!(
+            Screen::opening(Existing::Same(found("1.1.0"))),
+            Screen::Installed(found("1.1.0"))
+        );
+        assert_eq!(
+            Screen::opening(Existing::Newer(found("2.0.0"))),
+            Screen::Newer(found("2.0.0"))
+        );
     }
 
     #[test]
@@ -94,11 +120,24 @@ mod tests {
             (Screen::Installed(found("1.0.0")), Some("Reinstall")),
             (Screen::Newer(found("2.0.0")), Some("Close")),
             (Screen::Waiting, Some("Cancel")),
-            (Screen::Working { label: "Installing Veil", done: 0, total: 1 }, None),
+            (
+                Screen::Working {
+                    label: "Installing Veil",
+                    done: 0,
+                    total: 1,
+                },
+                None,
+            ),
             (Screen::Done { updated: false }, Some("Open Veil")),
             (Screen::ConfirmUninstall { dir }, Some("Uninstall")),
             (Screen::Uninstalled, Some("Close")),
-            (Screen::Error { message: "x".into(), details: "y".into() }, Some("Close")),
+            (
+                Screen::Error {
+                    message: "x".into(),
+                    details: "y".into(),
+                },
+                Some("Close"),
+            ),
         ] {
             assert_eq!(screen.primary_label(), label, "{screen:?}");
         }
@@ -115,9 +154,18 @@ mod tests {
 
     #[test]
     fn chosen_folder_gets_a_veil_subfolder() {
-        assert_eq!(install_folder("C:\\Apps".as_ref()), std::path::Path::new("C:\\Apps\\Veil"));
-        assert_eq!(install_folder("C:\\Apps\\Veil".as_ref()), std::path::Path::new("C:\\Apps\\Veil"));
-        assert_eq!(install_folder("D:\\veil".as_ref()), std::path::Path::new("D:\\veil"));
+        assert_eq!(
+            install_folder("C:\\Apps".as_ref()),
+            std::path::Path::new("C:\\Apps\\Veil")
+        );
+        assert_eq!(
+            install_folder("C:\\Apps\\Veil".as_ref()),
+            std::path::Path::new("C:\\Apps\\Veil")
+        );
+        assert_eq!(
+            install_folder("D:\\veil".as_ref()),
+            std::path::Path::new("D:\\veil")
+        );
     }
 
     #[test]

@@ -102,7 +102,13 @@ pub fn remove_credentials(suffix: &str) -> io::Result<usize> {
     };
     for target in &targets {
         // SAFETY: a valid wide string for a credential just enumerated.
-        unsafe { CredDeleteW(&windows::core::HSTRING::from(target), CRED_TYPE_GENERIC, None) }?;
+        unsafe {
+            CredDeleteW(
+                &windows::core::HSTRING::from(target),
+                CRED_TYPE_GENERIC,
+                None,
+            )
+        }?;
     }
     Ok(targets.len())
 }
@@ -115,7 +121,10 @@ mod tests {
 
     fn user_layout(config: &Path, data: &Path) -> Layout {
         let mut layout = Layout::preview("settings-test", Path::new("C:\\unused"));
-        layout.profile = Profile::User { config: config.into(), data: data.into() };
+        layout.profile = Profile::User {
+            config: config.into(),
+            data: data.into(),
+        };
         layout
     }
 
@@ -127,17 +136,29 @@ mod tests {
     #[test]
     fn remove_settings_keeps_recovery_when_data_is_install_dir() {
         let temp = tempfile::tempdir().unwrap();
-        let (config, install) = (temp.path().join("Roaming\\veil"), temp.path().join("Local\\Veil"));
+        let (config, install) = (
+            temp.path().join("Roaming\\veil"),
+            temp.path().join("Local\\Veil"),
+        );
         for f in ["app.json", "overlay.json"] {
             touch(&config.join(f));
         }
-        for f in ["veil-desktop.exe", "workspace.json", "workspace-damaged-1.json", "recent-files.json"] {
+        for f in [
+            "veil-desktop.exe",
+            "workspace.json",
+            "workspace-damaged-1.json",
+            "recent-files.json",
+        ] {
             touch(&install.join(f));
         }
         remove_settings(&user_layout(&config, &install), &install).unwrap();
         assert!(!config.exists());
         assert!(!install.join("recent-files.json").exists());
-        for kept in ["veil-desktop.exe", "workspace.json", "workspace-damaged-1.json"] {
+        for kept in [
+            "veil-desktop.exe",
+            "workspace.json",
+            "workspace-damaged-1.json",
+        ] {
             assert!(install.join(kept).exists(), "{kept}");
         }
     }
@@ -146,14 +167,22 @@ mod tests {
     fn recovery_in_config_is_kept() {
         let temp = tempfile::tempdir().unwrap();
         let profile = temp.path().join("Profile");
-        for f in ["app.json", "keybinds.json", "workspace.json", "recent-files.json", "logs\\a.txt"] {
+        for f in [
+            "app.json",
+            "keybinds.json",
+            "workspace.json",
+            "recent-files.json",
+            "logs\\a.txt",
+        ] {
             touch(&profile.join(f));
         }
         let mut layout = Layout::preview("settings-test", temp.path());
         layout.profile = Profile::Preview(profile.clone());
         remove_settings(&layout, &temp.path().join("Veil")).unwrap();
-        let mut left: Vec<_> = std::fs::read_dir(&profile).unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut left: Vec<_> = std::fs::read_dir(&profile)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
         left.sort();
         assert_eq!(left, ["workspace.json"]);
     }
@@ -176,7 +205,9 @@ mod tests {
         let release = user_layout(Path::new("C:\\c"), Path::new("C:\\d"));
         assert_eq!(credential_suffix(&release), ".dev.veil.desktop.networking");
         let preview = Layout::preview("abc", Path::new("C:\\T"));
-        let Profile::Preview(profile) = &preview.profile else { unreachable!() };
+        let Profile::Preview(profile) = &preview.profile else {
+            unreachable!()
+        };
         assert_eq!(
             credential_suffix(&preview),
             format!(".{}", veil_net::keyring_service(Some(profile.as_os_str())))
@@ -206,7 +237,8 @@ mod tests {
         use windows::core::HSTRING;
         use windows::Win32::Security::Credentials::{CredFree, CredReadW, CRED_TYPE_GENERIC};
         let mut out = std::ptr::null_mut();
-        let found = unsafe { CredReadW(&HSTRING::from(target), CRED_TYPE_GENERIC, None, &mut out) }.is_ok();
+        let found =
+            unsafe { CredReadW(&HSTRING::from(target), CRED_TYPE_GENERIC, None, &mut out) }.is_ok();
         if found {
             unsafe { CredFree(out as _) };
         }
@@ -215,16 +247,28 @@ mod tests {
 
     #[test]
     fn remove_credentials_only_matches_suffix() {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let suffix = format!(".veil-setup-test-{nanos}");
-        let (ours, other) = (format!("https://a.test{suffix}"), format!("https://a.test{suffix}.other"));
+        let (ours, other) = (
+            format!("https://a.test{suffix}"),
+            format!("https://a.test{suffix}.other"),
+        );
         write_credential(&ours);
         write_credential(&other);
         let removed = remove_credentials(&suffix).unwrap();
         let (ours_left, other_left) = (credential_exists(&ours), credential_exists(&other));
         if other_left {
             use windows::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
-            let _ = unsafe { CredDeleteW(&windows::core::HSTRING::from(&other), CRED_TYPE_GENERIC, None) };
+            let _ = unsafe {
+                CredDeleteW(
+                    &windows::core::HSTRING::from(&other),
+                    CRED_TYPE_GENERIC,
+                    None,
+                )
+            };
         }
         assert_eq!(removed, 1);
         assert!(!ours_left && other_left);

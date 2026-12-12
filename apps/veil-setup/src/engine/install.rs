@@ -31,7 +31,10 @@ pub struct Options {
 pub enum Progress {
     /// Another process holds this file; waiting for it to close.
     Waiting(PathBuf),
-    Copying { done: u64, total: u64 },
+    Copying {
+        done: u64,
+        total: u64,
+    },
     Registering,
 }
 
@@ -42,7 +45,10 @@ pub enum Failure {
     Cancelled,
     /// Outside the folders this build may touch.
     NotAllowed,
-    Io { step: &'static str, error: io::Error },
+    Io {
+        step: &'static str,
+        error: io::Error,
+    },
 }
 
 impl Failure {
@@ -163,7 +169,10 @@ fn replace(from: &tempfile::TempPath, to: &Path) -> Result<(), Failure> {
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     }
-    .map_err(|e| Failure::Io { step: "replace Veil's files", error: e.into() })
+    .map_err(|e| Failure::Io {
+        step: "replace Veil's files",
+        error: e.into(),
+    })
 }
 
 pub(crate) fn notify_associations() {
@@ -199,11 +208,27 @@ pub(crate) mod tests {
     }
 
     fn opts(s: &Sandbox) -> Options {
-        Options { dir: s.layout.default_dir.clone(), startup: None, desktop: None }
+        Options {
+            dir: s.layout.default_dir.clone(),
+            startup: None,
+            desktop: None,
+        }
     }
 
-    fn run(s: &Sandbox, o: &Options, ticks: Option<u32>, cancel: &AtomicBool) -> Result<(), Failure> {
-        install(&s.layout, &FakePayload(b"new app"), o, ticks, cancel, &mut |_| {})
+    fn run(
+        s: &Sandbox,
+        o: &Options,
+        ticks: Option<u32>,
+        cancel: &AtomicBool,
+    ) -> Result<(), Failure> {
+        install(
+            &s.layout,
+            &FakePayload(b"new app"),
+            o,
+            ticks,
+            cancel,
+            &mut |_| {},
+        )
     }
 
     fn files(dir: &Path) -> Vec<String> {
@@ -216,7 +241,11 @@ pub(crate) mod tests {
     }
 
     fn hold(path: PathBuf, for_ms: u64) -> std::thread::JoinHandle<()> {
-        let file = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(for_ms));
             drop(file);
@@ -235,34 +264,69 @@ pub(crate) mod tests {
     fn fresh_install_writes_files_and_identity() {
         let s = Sandbox::new();
         let mut seen = Vec::new();
-        install(&s.layout, &FakePayload(b"new app"), &opts(&s), Some(4), &AtomicBool::new(false),
-            &mut |p| seen.push(matches!(p, Progress::Copying { .. }))).unwrap();
+        install(
+            &s.layout,
+            &FakePayload(b"new app"),
+            &opts(&s),
+            Some(4),
+            &AtomicBool::new(false),
+            &mut |p| seen.push(matches!(p, Progress::Copying { .. })),
+        )
+        .unwrap();
         let dir = &s.layout.default_dir;
-        assert_eq!(std::fs::read(dir.join("veil-desktop.exe")).unwrap(), b"new app");
-        assert_eq!(std::fs::read(dir.join("uninstall.exe")).unwrap(), b"uninstaller");
-        assert_eq!(shortcut_target(&dir.join("Veil.lnk")), Some(dir.join("veil-desktop.exe")));
+        assert_eq!(
+            std::fs::read(dir.join("veil-desktop.exe")).unwrap(),
+            b"new app"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("uninstall.exe")).unwrap(),
+            b"uninstaller"
+        );
+        assert_eq!(
+            shortcut_target(&dir.join("Veil.lnk")),
+            Some(dir.join("veil-desktop.exe"))
+        );
         assert_eq!(installed(&s.layout).unwrap().dir, *dir);
         assert!(startup(&s.layout).is_none());
         assert!(!dir.join("Veil (desktop).lnk").exists());
         assert!(seen.contains(&true));
-        assert_eq!(files(dir), ["Veil.lnk", "uninstall.exe", "veil-desktop.exe"]);
+        assert_eq!(
+            files(dir),
+            ["Veil.lnk", "uninstall.exe", "veil-desktop.exe"]
+        );
     }
 
     #[test]
     fn options_add_startup_and_desktop() {
         let s = Sandbox::new();
-        let o = Options { startup: Some(true), desktop: Some(true), ..opts(&s) };
+        let o = Options {
+            startup: Some(true),
+            desktop: Some(true),
+            ..opts(&s)
+        };
         run(&s, &o, Some(4), &AtomicBool::new(false)).unwrap();
         let dir = &s.layout.default_dir;
         let exe = dir.join("veil-desktop.exe");
-        assert_eq!(startup(&s.layout), Some(format!("\"{}\" --autostart", exe.display())));
+        assert_eq!(
+            startup(&s.layout),
+            Some(format!("\"{}\" --autostart", exe.display()))
+        );
         assert_eq!(shortcut_target(&dir.join("Veil (desktop).lnk")), Some(exe));
     }
 
     #[test]
     fn update_keeps_startup_when_none() {
         let s = Sandbox::new();
-        run(&s, &Options { startup: Some(true), ..opts(&s) }, Some(4), &AtomicBool::new(false)).unwrap();
+        run(
+            &s,
+            &Options {
+                startup: Some(true),
+                ..opts(&s)
+            },
+            Some(4),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         let before = startup(&s.layout);
         run(&s, &opts(&s), Some(4), &AtomicBool::new(false)).unwrap();
         assert!(before.is_some());
@@ -275,11 +339,21 @@ pub(crate) mod tests {
         let dir = old_install(&s);
         let holder = hold(dir.join("veil-desktop.exe"), 600);
         let mut waited = false;
-        install(&s.layout, &FakePayload(b"new app"), &opts(&s), None, &AtomicBool::new(false),
-            &mut |p| waited |= matches!(p, Progress::Waiting(_))).unwrap();
+        install(
+            &s.layout,
+            &FakePayload(b"new app"),
+            &opts(&s),
+            None,
+            &AtomicBool::new(false),
+            &mut |p| waited |= matches!(p, Progress::Waiting(_)),
+        )
+        .unwrap();
         holder.join().unwrap();
         assert!(waited);
-        assert_eq!(std::fs::read(dir.join("veil-desktop.exe")).unwrap(), b"new app");
+        assert_eq!(
+            std::fs::read(dir.join("veil-desktop.exe")).unwrap(),
+            b"new app"
+        );
     }
 
     #[test]
@@ -296,7 +370,10 @@ pub(crate) mod tests {
         let result = run(&s, &opts(&s), None, &cancel);
         holder.join().unwrap();
         assert!(matches!(result, Err(Failure::Cancelled)));
-        assert_eq!(std::fs::read(dir.join("veil-desktop.exe")).unwrap(), b"old app");
+        assert_eq!(
+            std::fs::read(dir.join("veil-desktop.exe")).unwrap(),
+            b"old app"
+        );
         assert_eq!(files(&dir), ["uninstall.exe", "veil-desktop.exe"]);
         assert!(!s.root_exists());
     }
@@ -311,7 +388,10 @@ pub(crate) mod tests {
         let failure = result.unwrap_err();
         assert!(matches!(failure, Failure::Busy));
         assert_eq!(failure.exit() as i32, 32);
-        assert_eq!(std::fs::read(dir.join("veil-desktop.exe")).unwrap(), b"old app");
+        assert_eq!(
+            std::fs::read(dir.join("veil-desktop.exe")).unwrap(),
+            b"old app"
+        );
     }
 
     #[test]
@@ -331,7 +411,10 @@ pub(crate) mod tests {
     fn preview_rejects_foreign_dir() {
         let s = Sandbox::new();
         let elsewhere = tempfile::tempdir().unwrap();
-        let o = Options { dir: elsewhere.path().join("Veil"), ..opts(&s) };
+        let o = Options {
+            dir: elsewhere.path().join("Veil"),
+            ..opts(&s)
+        };
         let failure = run(&s, &o, Some(4), &AtomicBool::new(false)).unwrap_err();
         assert!(matches!(failure, Failure::NotAllowed));
         assert_eq!(failure.exit() as i32, 2);

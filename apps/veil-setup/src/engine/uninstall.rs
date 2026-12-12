@@ -4,8 +4,8 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-pub use crate::engine::install::Failure;
 use crate::engine::identity::{remove_identity, EXE, UNINSTALLER};
+pub use crate::engine::install::Failure;
 use crate::engine::install::{io_step, notify_associations};
 use crate::engine::lock::wait_unlocked;
 use crate::engine::settings::{credential_suffix, remove_credentials, remove_settings};
@@ -29,7 +29,10 @@ pub fn uninstall(
     wait_unlocked(&exe, ticks, cancel)?;
     match std::fs::remove_file(&exe) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Err(Failure::Io { step: "remove Veil", error: e });
+            return Err(Failure::Io {
+                step: "remove Veil",
+                error: e,
+            });
         }
         _ => {}
     }
@@ -61,8 +64,20 @@ mod tests {
 
     fn installed_sandbox() -> Sandbox {
         let s = Sandbox::new();
-        let opts = Options { dir: s.layout.default_dir.clone(), startup: Some(true), desktop: Some(true) };
-        install(&s.layout, &FakePayload(b"app"), &opts, Some(4), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let opts = Options {
+            dir: s.layout.default_dir.clone(),
+            startup: Some(true),
+            desktop: Some(true),
+        };
+        install(
+            &s.layout,
+            &FakePayload(b"app"),
+            &opts,
+            Some(4),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         s
     }
 
@@ -73,11 +88,18 @@ mod tests {
         std::fs::write(dir.join("keep-me.txt"), b"keep").unwrap();
         uninstall(&s.layout, &dir, false, Some(4), &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read(dir.join("keep-me.txt")).unwrap(), b"keep");
-        for gone in ["veil-desktop.exe", "uninstall.exe", "Veil.lnk", "Veil (desktop).lnk"] {
+        for gone in [
+            "veil-desktop.exe",
+            "uninstall.exe",
+            "Veil.lnk",
+            "Veil (desktop).lnk",
+        ] {
             assert!(!dir.join(gone).exists(), "{gone}");
         }
         assert!(installed(&s.layout).is_none());
-        assert!(s.key(r"Microsoft\Windows\CurrentVersion\Uninstall\Veil").is_none());
+        assert!(s
+            .key(r"Microsoft\Windows\CurrentVersion\Uninstall\Veil")
+            .is_none());
         assert!(crate::engine::identity::startup(&s.layout).is_none());
     }
 
@@ -93,9 +115,13 @@ mod tests {
     fn uninstall_waits_for_running_app() {
         let s = installed_sandbox();
         let dir = s.layout.default_dir.clone();
-        let held = std::fs::OpenOptions::new().read(true).share_mode(1)
-            .open(dir.join("veil-desktop.exe")).unwrap();
-        let failure = uninstall(&s.layout, &dir, false, Some(4), &AtomicBool::new(false)).unwrap_err();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(dir.join("veil-desktop.exe"))
+            .unwrap();
+        let failure =
+            uninstall(&s.layout, &dir, false, Some(4), &AtomicBool::new(false)).unwrap_err();
         drop(held);
         assert!(matches!(failure, Failure::Busy));
         assert!(dir.join("veil-desktop.exe").exists());

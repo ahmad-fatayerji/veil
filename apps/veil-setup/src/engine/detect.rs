@@ -40,10 +40,22 @@ mod tests {
     #[test]
     fn classify_orders_prerelease() {
         let setup = Version::parse("1.1.0").unwrap();
-        assert!(matches!(classify(found(Some("1.1.0-beta.1")), &setup), Existing::Older(_)));
-        assert!(matches!(classify(found(Some("1.0.2")), &setup), Existing::Older(_)));
-        assert!(matches!(classify(found(Some("1.1.0")), &setup), Existing::Same(_)));
-        assert!(matches!(classify(found(Some("1.2.0")), &setup), Existing::Newer(_)));
+        assert!(matches!(
+            classify(found(Some("1.1.0-beta.1")), &setup),
+            Existing::Older(_)
+        ));
+        assert!(matches!(
+            classify(found(Some("1.0.2")), &setup),
+            Existing::Older(_)
+        ));
+        assert!(matches!(
+            classify(found(Some("1.1.0")), &setup),
+            Existing::Same(_)
+        ));
+        assert!(matches!(
+            classify(found(Some("1.2.0")), &setup),
+            Existing::Newer(_)
+        ));
         assert!(matches!(classify(found(None), &setup), Existing::Older(_)));
         assert!(matches!(classify(None, &setup), Existing::Fresh));
     }

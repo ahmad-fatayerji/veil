@@ -8,7 +8,10 @@ pub const VERSION: &str = env!("VEIL_SETUP_VERSION");
 /// Where Veil keeps settings and recovery data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Profile {
-    User { config: PathBuf, data: PathBuf },
+    User {
+        config: PathBuf,
+        data: PathBuf,
+    },
     /// A preview's settings and recovery data, both in one folder.
     Preview(PathBuf),
 }
@@ -155,6 +158,8 @@ mod tests {
         assert!(l.default_dir.ends_with("Veil") && l.allowed.is_none());
         assert_eq!(l.wait_ticks, 120);
         assert!(!l.is_preview());
-        assert!(l.start_menu_shortcut(Path::new("C:\\X")).ends_with("Programs\\Veil.lnk"));
+        assert!(l
+            .start_menu_shortcut(Path::new("C:\\X"))
+            .ends_with("Programs\\Veil.lnk"));
     }
 }

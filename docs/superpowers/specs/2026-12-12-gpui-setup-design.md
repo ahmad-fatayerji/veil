@@ -1,6 +1,6 @@
 # Veil setup in GPUI
 
-Date: 12 December 2026. Status: approved 12 December 2026.
+Date: 12 December 2026. Status: implemented 12 December 2026 (branch `feature/gpui-setup`).
 
 Decisions at approval: uninstall keeps recovery data (unsaved-document
 recovery). The checkbox reads **Also remove my settings and sign-ins**. Moving
@@ -49,7 +49,7 @@ Only fresh and manual installs show a window. Updates run silently.
 - Choosing a stable or beta channel in setup.
 - Switching the release workflows (`publish.yml` on `feature/native-release`)
   from `tauri bundle --bundles nsis` to this setup. That's a follow-up change
-  once this lands. *(My call: keeps this change reviewable on `develop`.)*
+  once this lands. _(My call: keeps this change reviewable on `develop`.)_
 - Authenticode signing. The minisign updater signature is unchanged and
   applies to whatever file is published.
 - Changing the GPUI app's updater, receipt handling or update feed.
@@ -83,14 +83,14 @@ in the install directory.
 
 **Command line.**
 
-| Argument            | Behavior                                                                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/S`                | Silent fresh install or reinstall, default options (startup off, no desktop shortcut).                                                                    |
-| `/P`                | Passive. Treated as silent.                                                                                                                               |
-| `/UPDATE`           | Requires `HKCU\<root>\veil\Veil` to name a directory containing `veil-desktop.exe`, else exit 2. In the preview, that directory must also be one of the two preview paths. |
-| `/R`                | After success, launch Veil (release only).                                                                                                                |
-| `/ARGS …`           | Ignored. Never execute forwarded arguments.                                                                                                               |
-| `/D=…`              | Ignored in the preview. *(Release: honor it as NSIS does; my call.)*                                                                                      |
+| Argument  | Behavior                                                                                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/S`      | Silent fresh install or reinstall, default options (startup off, no desktop shortcut).                                                                                     |
+| `/P`      | Passive. Treated as silent.                                                                                                                                                |
+| `/UPDATE` | Requires `HKCU\<root>\veil\Veil` to name a directory containing `veil-desktop.exe`, else exit 2. In the preview, that directory must also be one of the two preview paths. |
+| `/R`      | After success, launch Veil (release only).                                                                                                                                 |
+| `/ARGS …` | Ignored. Never execute forwarded arguments.                                                                                                                                |
+| `/D=…`    | Ignored in the preview. _(Release: honor it as NSIS does; my call.)_                                                                                                       |
 
 **Exit codes.** 0 success. 1 failure (nothing half-written). 2 no valid
 install for `/UPDATE`, or a preview guard tripped. 32 a file stayed locked in
@@ -127,6 +127,7 @@ accepts `/S` and `_?=<dir>`.
 **Preview isolation.** The preview ID is fixed when the setup is built (today
 NSIS's `PREVIEW_ID`; here an environment variable read at compile time). It
 redirects:
+
 - the registry root to `Software\VeilPackagingPreview\<id>`;
 - the install directory to `%TEMP%\VeilPackagingPreview-<id>\Veil`, with
   `…\Custom Veil` as the only other accepted directory;
@@ -187,6 +188,7 @@ wizard.
 the uninstall screens.
 
 `build-gpui-installer.mjs` runs three steps:
+
 1. Build `veil`.
 2. Build `veil-setup` without the payload feature, which produces the
    uninstaller.
@@ -237,18 +239,18 @@ does. The temporary copy is left behind, as with NSIS.
 Mockups: `.superpowers/brainstorm/632-1797108971/content/setup-layout.html`
 (option A) and `setup-existing.html`.
 
-| Screen               | Shown when                                     | Content                                                                                                                                                                                                                               |
-| -------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install              | No valid install recorded                      | Title "Veil", version. Folder line with **Change** (folder picker). Checkboxes **Start Veil when I sign in** and **Desktop shortcut**, both off. Primary **Install**.                                                                          |
-| Update               | Installed version is older than this setup     | "Update Veil", "Version X is installed. This is Y." **What's new** link to `https://github.com/ahmad-fatayerji/veil/releases/tag/v<version>` (hidden in the preview). Primary **Update**. Red link **Uninstall Veil**.                     |
-| Installed            | Same version                                   | "Veil is installed", version and folder. Primary **Reinstall**. Red link **Uninstall Veil**.                                                                                                                                            |
-| Newer installed      | Installed version is newer                     | "A newer Veil is installed", both versions. Secondary **Close**. Red link **Uninstall Veil**. No downgrade.                                                                                                                             |
-| Waiting              | A file is locked                               | "Quit Veil to continue", "Right-click Veil in the system tray and choose Quit." **Cancel**. Continues on its own when the file frees.                                                                                                     |
-| Installing           | Engine running                                 | "Installing Veil" or "Updating Veil", a status line, an accent progress bar driven by bytes written.                                                                                                                                   |
-| Done                 | Success                                        | "Veil is installed" or "Veil is updated". Primary **Open Veil**, secondary **Close**.                                                                                                                                                  |
-| Uninstall            | Link clicked, or `uninstall.exe` opened        | "Uninstall Veil?", "Removes the app, its shortcuts and file associations. Your documents stay where they are." Checkbox **Also remove my settings** (off). Danger **Uninstall**. **Cancel**.                                            |
-| Uninstalled          | Uninstall finished                             | "Veil is uninstalled". **Close**.                                                                                                                                                                                                     |
-| Error                | Any failure                                    | Plain message ("Setup couldn't replace Veil's files. Nothing was changed."). **Copy details**, **Open log**, **Close**.                                                                                                                  |
+| Screen          | Shown when                                 | Content                                                                                                                                                                                                                |
+| --------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install         | No valid install recorded                  | Title "Veil", version. Folder line with **Change** (folder picker). Checkboxes **Start Veil when I sign in** and **Desktop shortcut**, both off. Primary **Install**.                                                  |
+| Update          | Installed version is older than this setup | "Update Veil", "Version X is installed. This is Y." **What's new** link to `https://github.com/ahmad-fatayerji/veil/releases/tag/v<version>` (hidden in the preview). Primary **Update**. Red link **Uninstall Veil**. |
+| Installed       | Same version                               | "Veil is installed", version and folder. Primary **Reinstall**. Red link **Uninstall Veil**.                                                                                                                           |
+| Newer installed | Installed version is newer                 | "A newer Veil is installed", both versions. Secondary **Close**. Red link **Uninstall Veil**. No downgrade.                                                                                                            |
+| Waiting         | A file is locked                           | "Quit Veil to continue", "Right-click Veil in the system tray and choose Quit." **Cancel**. Continues on its own when the file frees.                                                                                  |
+| Installing      | Engine running                             | "Installing Veil" or "Updating Veil", a status line, an accent progress bar driven by bytes written.                                                                                                                   |
+| Done            | Success                                    | "Veil is installed" or "Veil is updated". Primary **Open Veil**, secondary **Close**.                                                                                                                                  |
+| Uninstall       | Link clicked, or `uninstall.exe` opened    | "Uninstall Veil?", "Removes the app, its shortcuts and file associations. Your documents stay where they are." Checkbox **Also remove my settings** (off). Danger **Uninstall**. **Cancel**.                           |
+| Uninstalled     | Uninstall finished                         | "Veil is uninstalled". **Close**.                                                                                                                                                                                      |
+| Error           | Any failure                                | Plain message ("Setup couldn't replace Veil's files. Nothing was changed."). **Copy details**, **Open log**, **Close**.                                                                                                |
 
 Versions are compared as semver, with prerelease ordering. An install is
 "recorded" only when the location key names a directory containing
@@ -256,6 +258,7 @@ Versions are compared as semver, with prerelease ordering. An install is
 Run value and the existing shortcuts, so their screens show no options.
 
 Option behavior:
+
 - **Open Veil** starts `veil-desktop.exe` with no arguments, at normal
   privilege, then closes setup.
 - **Desktop shortcut** goes in `%USERPROFILE%\Desktop` in release builds, and
@@ -274,6 +277,7 @@ setup version, the Windows build and the log path.
 ### Removing settings
 
 When **Also remove my settings and sign-ins** is checked:
+
 - **Config folder:** delete every entry in Veil's config folder
   (`dirs::config_dir()\veil`, normally `%APPDATA%\veil`) except the recovery
   files, then remove the folder if it's empty. The recovery files are

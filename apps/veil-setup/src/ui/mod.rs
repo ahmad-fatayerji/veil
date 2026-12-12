@@ -77,7 +77,8 @@ pub fn open(layout: Layout, start: Start, log: Log) -> Exit {
                 let view = cx.new(|_| Setup::new(layout, start, log));
                 let weak = view.downgrade();
                 window.on_window_should_close(cx, move |_, cx| {
-                    weak.update(cx, |setup, _| setup.should_close()).unwrap_or(true)
+                    weak.update(cx, |setup, _| setup.should_close())
+                        .unwrap_or(true)
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             });
@@ -92,7 +93,10 @@ pub fn open(layout: Layout, start: Start, log: Log) -> Exit {
 }
 
 fn apply_theme(appearance: WindowAppearance, cx: &mut App) {
-    let dark = matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    let dark = matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
     Theme::new(dark, None, system_palette().as_deref()).install(cx);
     cx.refresh_windows();
 }
@@ -195,7 +199,11 @@ impl Setup {
             }
             Screen::Update(found) | Screen::Installed(found) => {
                 let updated = matches!(self.screen, Screen::Update(_));
-                let opts = Options { dir: found.dir, startup: None, desktop: None };
+                let opts = Options {
+                    dir: found.dir,
+                    startup: None,
+                    desktop: None,
+                };
                 self.start_install(opts, updated, cx);
             }
             Screen::Waiting => self.cancel.store(true, Ordering::SeqCst),
@@ -237,7 +245,11 @@ impl Setup {
     fn start_install(&mut self, opts: Options, updated: bool, cx: &mut Context<Self>) {
         let Some(payload) = self.payload else { return };
         self.dir = opts.dir.clone();
-        let label = if updated { "Updating Veil" } else { "Installing Veil" };
+        let label = if updated {
+            "Updating Veil"
+        } else {
+            "Installing Veil"
+        };
         self.begin(Job::Install { updated }, label, cx);
         let (layout, cancel, log) = (self.layout.clone(), self.cancel.clone(), self.log.clone());
         log.line(&format!("{label} in {}", opts.dir.display()));
@@ -251,7 +263,10 @@ impl Setup {
         self.begin(Job::Uninstall, "Uninstalling Veil", cx);
         let remove_settings = self.remove_settings;
         let (layout, cancel, log) = (self.layout.clone(), self.cancel.clone(), self.log.clone());
-        log.line(&format!("Uninstalling {} (remove settings: {remove_settings})", dir.display()));
+        log.line(&format!(
+            "Uninstalling {} (remove settings: {remove_settings})",
+            dir.display()
+        ));
         self.run_job(cx, move |send| {
             let exe = dir.join(EXE);
             if is_locked(&exe) {
@@ -266,7 +281,11 @@ impl Setup {
     fn begin(&mut self, job: Job, label: &'static str, cx: &mut Context<Self>) {
         self.job = Some(job);
         self.cancel.store(false, Ordering::SeqCst);
-        self.screen = Screen::Working { label, done: 0, total: 0 };
+        self.screen = Screen::Working {
+            label,
+            done: 0,
+            total: 0,
+        };
         cx.notify();
     }
 
@@ -311,7 +330,11 @@ impl Setup {
         self.screen = match progress {
             Progress::Waiting(_) => Screen::Waiting,
             Progress::Copying { done, total } => Screen::Working { label, done, total },
-            Progress::Registering => Screen::Working { label, done: 1, total: 1 },
+            Progress::Registering => Screen::Working {
+                label,
+                done: 1,
+                total: 1,
+            },
         };
     }
 
@@ -334,7 +357,9 @@ impl Setup {
             }
             (Err(Failure::Cancelled), _) if self.uninstaller => {
                 self.log.line("Cancelled.");
-                Screen::ConfirmUninstall { dir: self.dir.clone() }
+                Screen::ConfirmUninstall {
+                    dir: self.dir.clone(),
+                }
             }
             (Err(Failure::Cancelled), _) => {
                 self.log.line("Cancelled.");
@@ -381,7 +406,10 @@ impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let muted = |text: SharedString| {
-            div().text_size(px(12.)).text_color(theme.fg_muted).child(text)
+            div()
+                .text_size(px(12.))
+                .text_color(theme.fg_muted)
+                .child(text)
         };
         let title_text: SharedString = match &self.screen {
             Screen::Install => "Veil".into(),
@@ -397,7 +425,10 @@ impl Render for Setup {
             Screen::Error { .. } => "Setup didn't finish".into(),
         };
         let version = |found: &crate::engine::identity::Installed| {
-            found.version.as_ref().map_or("an unknown version".to_owned(), |v| v.to_string())
+            found
+                .version
+                .as_ref()
+                .map_or("an unknown version".to_owned(), |v| v.to_string())
         };
         let subtitle: Option<SharedString> = match &self.screen {
             Screen::Install => Some(format!("Version {VERSION}").into()),
@@ -440,7 +471,12 @@ impl Render for Setup {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(svg().path("veil.svg").size(px(34.)).text_color(theme.brand_glyph)),
+                    .child(
+                        svg()
+                            .path("veil.svg")
+                            .size(px(34.))
+                            .text_color(theme.brand_glyph),
+                    ),
             )
             .child(
                 div()
@@ -510,9 +546,13 @@ impl Render for Setup {
                 );
             }
             Screen::Update(_) if !self.layout.is_preview() => {
-                body = body.child(link("whats-new", "What's new", theme.accent, cx, |_, _, cx| {
-                    cx.open_url(&whats_new_url(VERSION))
-                }));
+                body = body.child(link(
+                    "whats-new",
+                    "What's new",
+                    theme.accent,
+                    cx,
+                    |_, _, cx| cx.open_url(&whats_new_url(VERSION)),
+                ));
             }
             Screen::Working { done, total, .. } => {
                 let bar = div()
@@ -522,22 +562,38 @@ impl Render for Setup {
                     .rounded(px(2.))
                     .bg(theme.border_strong)
                     .overflow_hidden();
-                let fraction = if *total == 0 { 0.08 } else { *done as f32 / *total as f32 };
-                body = body.child(bar.child(
-                    div().h_full().rounded(px(2.)).bg(theme.accent).w(relative(fraction.clamp(0.02, 1.))),
-                ));
+                let fraction = if *total == 0 {
+                    0.08
+                } else {
+                    *done as f32 / *total as f32
+                };
+                body = body.child(
+                    bar.child(
+                        div()
+                            .h_full()
+                            .rounded(px(2.))
+                            .bg(theme.accent)
+                            .w(relative(fraction.clamp(0.02, 1.))),
+                    ),
+                );
             }
             Screen::ConfirmUninstall { .. } => {
                 body = body.child(
-                    div().w_full().flex().items_start().text_left().py(px(4.)).child(
-                        Checkbox::new("remove-settings")
-                            .label("Also remove my settings and sign-ins")
-                            .checked(self.remove_settings)
-                            .on_click(cx.listener(|s, checked: &bool, _, cx| {
-                                s.remove_settings = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .text_left()
+                        .py(px(4.))
+                        .child(
+                            Checkbox::new("remove-settings")
+                                .label("Also remove my settings and sign-ins")
+                                .checked(self.remove_settings)
+                                .on_click(cx.listener(|s, checked: &bool, _, cx| {
+                                    s.remove_settings = *checked;
+                                    cx.notify();
+                                })),
+                        ),
                 );
             }
             _ => {}
@@ -553,20 +609,29 @@ impl Render for Setup {
                 .on_click(cx.listener(|s, _, window, cx| s.primary(window, cx)));
             let button = match &self.screen {
                 Screen::ConfirmUninstall { .. } => button.danger(),
-                Screen::Newer(_) | Screen::Waiting | Screen::Uninstalled | Screen::Error { .. } => button,
+                Screen::Newer(_) | Screen::Waiting | Screen::Uninstalled | Screen::Error { .. } => {
+                    button
+                }
                 _ => button.primary(),
             };
             body = body.child(button);
         }
 
         let secondary = |id: &'static str, label: &'static str| {
-            Button::new(id).label(label).ghost().w_full().h(px(28.)).rounded(px(6.))
+            Button::new(id)
+                .label(label)
+                .ghost()
+                .w_full()
+                .h(px(28.))
+                .rounded(px(6.))
         };
         match &self.screen {
             Screen::Done { .. } => {
-                body = body.child(secondary("close", "Close").on_click(cx.listener(|s, _, _, _| {
-                    std::process::exit(s.exit_code() as i32);
-                })));
+                body = body.child(secondary("close", "Close").on_click(cx.listener(
+                    |s, _, _, _| {
+                        std::process::exit(s.exit_code() as i32);
+                    },
+                )));
             }
             Screen::ConfirmUninstall { .. } => {
                 body = body.child(secondary("cancel", "Cancel").on_click(cx.listener(
@@ -585,25 +650,43 @@ impl Render for Setup {
                     div()
                         .flex()
                         .gap(px(16.))
-                        .child(link("copy", "Copy details", theme.accent, cx, move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                        }))
-                        .child(link("open-log", "Open log", theme.accent, cx, |s, _, cx| {
-                            cx.open_with_system(s.log.path())
-                        })),
+                        .child(link(
+                            "copy",
+                            "Copy details",
+                            theme.accent,
+                            cx,
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+                            },
+                        ))
+                        .child(link(
+                            "open-log",
+                            "Open log",
+                            theme.accent,
+                            cx,
+                            |s, _, cx| cx.open_with_system(s.log.path()),
+                        )),
                 );
             }
             _ => {}
         }
         if self.screen.offers_uninstall() && self.payload.is_some() {
-            body = body.child(link("uninstall", "Uninstall Veil", theme.danger, cx, |s, _, cx| {
-                if let Screen::Update(found) | Screen::Installed(found) | Screen::Newer(found) =
-                    &s.screen
-                {
-                    s.screen = Screen::ConfirmUninstall { dir: found.dir.clone() };
-                    cx.notify();
-                }
-            }));
+            body = body.child(link(
+                "uninstall",
+                "Uninstall Veil",
+                theme.danger,
+                cx,
+                |s, _, cx| {
+                    if let Screen::Update(found) | Screen::Installed(found) | Screen::Newer(found) =
+                        &s.screen
+                    {
+                        s.screen = Screen::ConfirmUninstall {
+                            dir: found.dir.clone(),
+                        };
+                        cx.notify();
+                    }
+                },
+            ));
         }
 
         let _ = window;

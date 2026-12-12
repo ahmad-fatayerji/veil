@@ -17,7 +17,10 @@ impl Sandbox {
             .as_nanos();
         let id = format!("test-{}-{nanos}", std::process::id());
         let layout = Layout::preview(&id, temp.path());
-        Self { layout, _temp: temp }
+        Self {
+            layout,
+            _temp: temp,
+        }
     }
 
     pub fn key(&self, path: &str) -> Option<windows_registry::Key> {
@@ -43,7 +46,9 @@ impl Sandbox {
     }
 
     pub fn root_exists(&self) -> bool {
-        windows_registry::CURRENT_USER.open(&self.layout.root).is_ok()
+        windows_registry::CURRENT_USER
+            .open(&self.layout.root)
+            .is_ok()
     }
 }
 

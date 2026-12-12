@@ -41,6 +41,11 @@ pub fn caption(theme: &Theme) -> impl IntoElement {
                 .h_full()
                 .window_control_area(WindowControlArea::Drag),
         )
-        .child(button("minimize", "\u{E921}", WindowControlArea::Min, false))
+        .child(button(
+            "minimize",
+            "\u{E921}",
+            WindowControlArea::Min,
+            false,
+        ))
         .child(button("close", "\u{E8BB}", WindowControlArea::Close, true))
 }

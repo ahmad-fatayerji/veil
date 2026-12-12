@@ -2,8 +2,8 @@
 //! `packaging/windows/IDENTITY.md` and the former `veil.nsi` are the contract.
 
 pub mod cli;
-pub mod layout;
 pub mod engine;
+pub mod layout;
 pub mod log;
 pub mod payload;
 pub mod run;

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use windows::core::{Interface, HSTRING};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    STGM_READ,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
@@ -31,7 +31,9 @@ pub fn create_shortcut(link: &Path, target: &Path) -> io::Result<()> {
         if let Some(folder) = target.parent() {
             shell.SetWorkingDirectory(&HSTRING::from(folder.as_os_str()))?;
         }
-        shell.cast::<IPersistFile>()?.Save(&HSTRING::from(link.as_os_str()), true)?;
+        shell
+            .cast::<IPersistFile>()?
+            .Save(&HSTRING::from(link.as_os_str()), true)?;
     }
     Ok(())
 }
@@ -58,8 +60,7 @@ pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
 
 /// Deletes `link` only if it still points at `target`.
 pub fn remove_shortcut_to(link: &Path, target: &Path) {
-    let ours = shortcut_target(link)
-        .is_some_and(|t| crate::layout::same_path(&t, target));
+    let ours = shortcut_target(link).is_some_and(|t| crate::layout::same_path(&t, target));
     if ours {
         let _ = std::fs::remove_file(link);
     }

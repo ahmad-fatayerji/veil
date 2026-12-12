@@ -34,7 +34,11 @@ fn create(layout: &Layout, key: &str) -> io::Result<Key> {
 }
 
 fn read(layout: &Layout, key: &str, name: &str) -> Option<String> {
-    CURRENT_USER.open(path(layout, key)).ok()?.get_string(name).ok()
+    CURRENT_USER
+        .open(path(layout, key))
+        .ok()?
+        .get_string(name)
+        .ok()
 }
 
 fn remove_tree(layout: &Layout, key: &str) -> io::Result<()> {
@@ -45,7 +49,12 @@ fn remove_tree(layout: &Layout, key: &str) -> io::Result<()> {
 }
 
 fn remove_value(layout: &Layout, key: &str, name: &str) -> io::Result<()> {
-    let Ok(key) = CURRENT_USER.options().read().write().open(path(layout, key)) else {
+    let Ok(key) = CURRENT_USER
+        .options()
+        .read()
+        .write()
+        .open(path(layout, key))
+    else {
         return Ok(());
     };
     match key.remove_value(name) {
@@ -87,7 +96,10 @@ pub fn write_identity(layout: &Layout, dir: &Path, version: &str, size_kib: u32)
     arp.set_string("DisplayVersion", version)?;
     arp.set_string("Publisher", "veil")?;
     arp.set_string("InstallLocation", format!("\"{d}\""))?;
-    arp.set_string("UninstallString", format!("\"{}\"", dir.join(UNINSTALLER).display()))?;
+    arp.set_string(
+        "UninstallString",
+        format!("\"{}\"", dir.join(UNINSTALLER).display()),
+    )?;
     arp.set_u32("NoModify", 1)?;
     arp.set_u32("NoRepair", 1)?;
     arp.set_u32("EstimatedSize", size_kib)?;
@@ -203,14 +215,25 @@ mod tests {
         assert_eq!(s.string(SCHEME, "URL Protocol").as_deref(), Some(""));
         assert_eq!(s.string(MARKDOWN, "").as_deref(), Some("Markdown document"));
         assert_eq!(
-            s.string(&format!(r"{MARKDOWN}\shell\open"), "FriendlyAppName").as_deref(),
+            s.string(&format!(r"{MARKDOWN}\shell\open"), "FriendlyAppName")
+                .as_deref(),
             Some("Veil")
         );
-        assert_eq!(s.string(OPEN_WITH, "dev.veil.desktop.Markdown").as_deref(), Some(""));
+        assert_eq!(
+            s.string(OPEN_WITH, "dev.veil.desktop.Markdown").as_deref(),
+            Some("")
+        );
         assert_eq!(s.string(APP, "FriendlyAppName").as_deref(), Some("Veil"));
-        assert_eq!(s.string(&format!(r"{APP}\SupportedTypes"), ".md").as_deref(), Some(""));
+        assert_eq!(
+            s.string(&format!(r"{APP}\SupportedTypes"), ".md")
+                .as_deref(),
+            Some("")
+        );
         for key in [SCHEME, MARKDOWN] {
-            assert_eq!(s.string(&format!(r"{key}\DefaultIcon"), ""), Some(icon.clone()));
+            assert_eq!(
+                s.string(&format!(r"{key}\DefaultIcon"), ""),
+                Some(icon.clone())
+            );
         }
         for key in [SCHEME, MARKDOWN, APP] {
             assert_eq!(
@@ -226,7 +249,11 @@ mod tests {
     #[test]
     fn stale_location_is_not_installed() {
         let s = Sandbox::new();
-        s.set(r"veil\Veil", "", &s.layout.default_dir.display().to_string());
+        s.set(
+            r"veil\Veil",
+            "",
+            &s.layout.default_dir.display().to_string(),
+        );
         assert!(installed(&s.layout).is_none());
     }
 
@@ -247,11 +274,16 @@ mod tests {
         for key in [SCHEME, MARKDOWN, APP] {
             s.set(&format!(r"{key}\shell\open\command"), "", "foreign-command");
         }
-        s.set(r"Microsoft\Windows\CurrentVersion\Run", "Veil", "foreign-startup");
+        s.set(
+            r"Microsoft\Windows\CurrentVersion\Run",
+            "Veil",
+            "foreign-startup",
+        );
         remove_identity(&s.layout, &dir).unwrap();
         for key in [SCHEME, MARKDOWN, APP] {
             assert_eq!(
-                s.string(&format!(r"{key}\shell\open\command"), "").as_deref(),
+                s.string(&format!(r"{key}\shell\open\command"), "")
+                    .as_deref(),
                 Some("foreign-command")
             );
         }

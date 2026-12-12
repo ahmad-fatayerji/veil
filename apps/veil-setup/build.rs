@@ -32,11 +32,19 @@ fn payload() {
     use std::path::PathBuf;
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     // Release downloads are worth the slow, strong setting; previews are not.
-    let level = if std::env::var("PROFILE").as_deref() == Ok("release") { 19 } else { 3 };
-    for (var, name) in [("VEIL_SETUP_APP", "app.zst"), ("VEIL_SETUP_UNINSTALLER", "uninstall.zst")] {
+    let level = if std::env::var("PROFILE").as_deref() == Ok("release") {
+        19
+    } else {
+        3
+    };
+    for (var, name) in [
+        ("VEIL_SETUP_APP", "app.zst"),
+        ("VEIL_SETUP_UNINSTALLER", "uninstall.zst"),
+    ] {
         println!("cargo:rerun-if-env-changed={var}");
-        let source = std::env::var(var)
-            .unwrap_or_else(|_| panic!("{var} must name the file to embed (see scripts/build-gpui-installer.mjs)"));
+        let source = std::env::var(var).unwrap_or_else(|_| {
+            panic!("{var} must name the file to embed (see scripts/build-gpui-installer.mjs)")
+        });
         println!("cargo:rerun-if-changed={source}");
         let bytes = std::fs::read(&source).unwrap_or_else(|e| panic!("{source}: {e}"));
         if name == "app.zst" {

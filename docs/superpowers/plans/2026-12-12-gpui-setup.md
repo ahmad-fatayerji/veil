@@ -5,6 +5,7 @@
 **Goal:** Replace `packaging/windows/veil.nsi` with `veil-setup`, a GPUI setup and uninstall program themed like Veil. It must stay a drop-in for the NSIS installer's command line, exit codes, files and registry.
 
 **Architecture:** Shared tokens move into a new `veil-theme` crate. A new `apps/veil-setup` binary has four parts:
+
 - `engine`: install, update and uninstall with no UI, driven by an injected `Layout`, so tests can use isolated registry roots and temporary directories;
 - `cli`: silent paths that never start GPUI;
 - `ui`: the GPUI window;
@@ -47,10 +48,12 @@
 ### Task 1: Extract `veil-theme`
 
 **Files:**
+
 - Create: `crates/veil-theme/Cargo.toml`, `crates/veil-theme/src/lib.rs` (moved from `apps/veil/src/theme.rs`, tests included)
 - Modify: `Cargo.toml` (members), `apps/veil/Cargo.toml` (add `veil-theme`), `apps/veil/src/lib.rs` (`pub mod theme;` becomes `pub use veil_theme as theme;`), and delete `apps/veil/src/theme.rs`
 
 **Interfaces:**
+
 - Produces: `veil_theme::{Theme, Theme::new(dark: bool, accent: Option<&str>, palette: Option<&[String]>) -> Theme, Theme::install(self, &mut App), system_palette() -> Option<Vec<String>>, FONT_UI, FONT_DISPLAY, hex}` with unchanged signatures. `impl Global for Theme` moves with it.
 
 - [ ] **Step 1:** `git mv apps/veil/src/theme.rs crates/veil-theme/src/lib.rs`. Create its `Cargo.toml` with dependencies `gpui` (`gpui-pre =0.3.16`), `gpui-component =0.13.0`, and `windows-registry 0.6` for Windows only. Add the crate to workspace `members` and as a path dependency of `apps/veil`, and re-export it from `apps/veil/src/lib.rs`.
@@ -60,10 +63,12 @@
 ### Task 2: `veil-setup` crate, layout and arguments
 
 **Files:**
+
 - Create: `apps/veil-setup/Cargo.toml`, `build.rs`, `windows.rc`, `src/main.rs`, `src/lib.rs`, `src/layout.rs`, `src/cli.rs`
 - Modify: `Cargo.toml` (members)
 
 **Interfaces:**
+
 - Produces, in `layout.rs`:
 
 ```rust
@@ -89,17 +94,19 @@ impl Layout {
 pub const VERSION: &str = env!("VEIL_SETUP_VERSION");
 ```
 
-  Release values:
-  - `default_dir`: `%LOCALAPPDATA%\Veil`;
-  - `start_menu`: `FOLDERID_Programs` (via `SHGetKnownFolderPath`);
-  - `desktop`: `dirs::desktop_dir()`;
-  - `profile`: `User { config: dirs::config_dir()\veil, data: dirs::data_local_dir()\veil }`;
-  - `wait_ticks`: `120`.
+Release values:
 
-  Preview values:
-  - `default_dir`: `<base>\Veil`;
-  - `profile`: `Preview(<base>\Profile)`;
-  - `wait_ticks`: `4`.
+- `default_dir`: `%LOCALAPPDATA%\Veil`;
+- `start_menu`: `FOLDERID_Programs` (via `SHGetKnownFolderPath`);
+- `desktop`: `dirs::desktop_dir()`;
+- `profile`: `User { config: dirs::config_dir()\veil, data: dirs::data_local_dir()\veil }`;
+- `wait_ticks`: `120`.
+
+Preview values:
+
+- `default_dir`: `<base>\Veil`;
+- `profile`: `Preview(<base>\Profile)`;
+- `wait_ticks`: `4`.
 - Produces, in `cli.rs`:
 
 ```rust
@@ -108,11 +115,12 @@ pub fn parse(args: &[OsString]) -> Args;
 #[repr(i32)] pub enum Exit { Ok = 0, Failed = 1, NoInstall = 2, Busy = 32 }
 ```
 
-  `parse` rules:
-  - Scan tokens up to the first `/ARGS`.
-  - `/S` or `/P` sets `silent`. `/UPDATE` sets `update`. `/R` sets `relaunch`.
-  - `/D=` and `_?=` take the rest of the arguments joined with spaces.
-  - Other tokens are ignored.
+`parse` rules:
+
+- Scan tokens up to the first `/ARGS`.
+- `/S` or `/P` sets `silent`. `/UPDATE` sets `update`. `/R` sets `relaunch`.
+- `/D=` and `_?=` take the rest of the arguments joined with spaces.
+- Other tokens are ignored.
 
 - [ ] **Step 1: Write failing tests** in `cli.rs` and `layout.rs`:
 
@@ -140,9 +148,11 @@ pub fn parse(args: &[OsString]) -> Args;
 ### Task 3: Registry identity and existing-install detection
 
 **Files:**
+
 - Create: `apps/veil-setup/src/engine/mod.rs`, `src/engine/identity.rs`, `src/engine/detect.rs`
 
 **Interfaces:**
+
 - Consumes: `Layout`, `VERSION`.
 - Produces:
 
@@ -157,7 +167,7 @@ pub enum Existing { Fresh, Older(Installed), Same(Installed), Newer(Installed) }
 pub fn classify(found: Option<Installed>, setup: &semver::Version) -> Existing; // unparseable version counts as Older
 ```
 
-  `write_identity` writes every value in `veil.nsi` Section "Veil", from `WriteRegStr HKCU "${LOCATION}"` through the `APP` command. Values are byte-for-byte identical, including the literal quotes.
+`write_identity` writes every value in `veil.nsi` Section "Veil", from `WriteRegStr HKCU "${LOCATION}"` through the `APP` command. Values are byte-for-byte identical, including the literal quotes.
 
 - [ ] **Step 1: Write failing tests.** Each uses `Layout::preview(&uuid, &tempdir)` and a `Drop` guard that deletes `HKCU\<root>`.
   - `identity_matches_nsis`: writes, then reads back every value `test-preview.ps1`'s `Assert-Identity` checks, with the same expected strings.
@@ -172,9 +182,11 @@ pub fn classify(found: Option<Installed>, setup: &semver::Version) -> Existing; 
 ### Task 4: Install engine
 
 **Files:**
+
 - Create: `apps/veil-setup/src/engine/install.rs`, `src/engine/lock.rs`, `src/engine/shortcut.rs`
 
 **Interfaces:**
+
 - Consumes: Task 3.
 - Produces:
 
@@ -193,14 +205,15 @@ pub fn shortcut_target(link: &Path) -> Option<PathBuf>;
 impl Failure { pub fn exit(&self) -> Exit; }  // Busy|Cancelled → 32, NotAllowed → 2, Io → 1
 ```
 
-  `install` runs these steps in order:
-  1. Fail `NotAllowed` if `!layout.accepts_dir(&opts.dir)`. `create_dir_all`.
-  2. Wait on `veil-desktop.exe`, then `uninstall.exe` (`Progress::Waiting`). Check `cancel` between ticks.
-  3. Write both payloads to `tempfile_in(dir)` and keep them. Report `Copying`. A `cancel` set before step 4 deletes the temporaries and returns `Cancelled`.
-  4. `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` for both. From here on, ignore `cancel`.
-  5. Write the identity. Create the start menu shortcut. Apply `desktop` and `startup` when they are `Some`. Release only: `SHChangeNotify(SHCNE_ASSOCCHANGED)`.
+`install` runs these steps in order:
 
-  Any error deletes the temporaries and returns `Io`, leaving the old files intact.
+1. Fail `NotAllowed` if `!layout.accepts_dir(&opts.dir)`. `create_dir_all`.
+2. Wait on `veil-desktop.exe`, then `uninstall.exe` (`Progress::Waiting`). Check `cancel` between ticks.
+3. Write both payloads to `tempfile_in(dir)` and keep them. Report `Copying`. A `cancel` set before step 4 deletes the temporaries and returns `Cancelled`.
+4. `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` for both. From here on, ignore `cancel`.
+5. Write the identity. Create the start menu shortcut. Apply `desktop` and `startup` when they are `Some`. Release only: `SHChangeNotify(SHCNE_ASSOCCHANGED)`.
+
+Any error deletes the temporaries and returns `Io`, leaving the old files intact.
 
 - [ ] **Step 1: Write failing tests**, with a `FakePayload` of fixed bytes:
   - `fresh_install_writes_files_and_identity`: file hashes match, `shortcut_target` is the exe, `startup()` is `None`.
@@ -209,7 +222,7 @@ impl Failure { pub fn exit(&self) -> Exit; }  // Busy|Cancelled → 32, NotAllow
   - `wait_resumes_when_file_unlocks`: hold the exe open with `share_mode(1)` on a thread, release it after 600 ms, use `ticks: None`. Returns `Ok` and the exe is replaced.
   - `cancel_while_waiting_leaves_old_install`: hold the lock, set `cancel` after 300 ms. Returns `Cancelled`, the old bytes are unchanged, and there are no extra files in the dir.
   - `silent_lock_is_busy`: `ticks: Some(4)` with a held lock gives `Busy` and `exit() == 32`.
-  - `install_into_unwritable_dir_fails_cleanly`: point `opts.dir` at an existing *file* path, which is reliably unwritable as a directory. Returns `Io` and no registry root exists.
+  - `install_into_unwritable_dir_fails_cleanly`: point `opts.dir` at an existing _file_ path, which is reliably unwritable as a directory. Returns `Io` and no registry root exists.
   - `preview_rejects_foreign_dir`: gives `NotAllowed`.
 - [ ] **Step 2:** Run `cargo test -p veil-setup engine::install`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
@@ -219,10 +232,12 @@ impl Failure { pub fn exit(&self) -> Exit; }  // Busy|Cancelled → 32, NotAllow
 ### Task 5: Uninstall engine and removing settings
 
 **Files:**
+
 - Create: `apps/veil-setup/src/engine/uninstall.rs`, `src/engine/settings.rs`
 - Modify: `crates/veil-net/src/server.rs` to extract `pub fn keyring_service(settings_dir: Option<&OsStr>) -> String` from `Credentials::entry`, with behavior unchanged; `apps/veil-setup/Cargo.toml` adds `veil-net` as a dev-dependency.
 
 **Interfaces:**
+
 - Consumes: Tasks 3 and 4 (`wait_unlocked`, `shortcut_target`, `remove_identity`, `set_startup`).
 - Produces:
 
@@ -235,16 +250,17 @@ pub fn credential_suffix(layout: &Layout) -> String;        // ".dev.veil.deskto
 pub fn remove_credentials(suffix: &str) -> io::Result<usize>; // CredEnumerateW(null), CRED_TYPE_GENERIC, target ends_with suffix → CredDeleteW
 ```
 
-  The preview hash is `DefaultHasher` over `profile.clone().into_os_string()`. It must be an `OsString`, not a `Path`, because the app hashes the environment value.
+The preview hash is `DefaultHasher` over `profile.clone().into_os_string()`. It must be an `OsString`, not a `Path`, because the app hashes the environment value.
 
-  `uninstall` runs these steps in order:
-  1. Wait on the exe.
-  2. Delete `veil-desktop.exe`, failing `Io` if that fails.
-  3. Run `remove_identity`.
-  4. Delete the start menu and desktop links only if `shortcut_target == dir\veil-desktop.exe`.
-  5. If `remove_settings`, remove settings and then credentials.
-  6. Delete `uninstall.exe`, ignoring errors (the in-place `_?=` case can't delete itself).
-  7. `remove_dir` only if empty. Release only: `SHChangeNotify`.
+`uninstall` runs these steps in order:
+
+1. Wait on the exe.
+2. Delete `veil-desktop.exe`, failing `Io` if that fails.
+3. Run `remove_identity`.
+4. Delete the start menu and desktop links only if `shortcut_target == dir\veil-desktop.exe`.
+5. If `remove_settings`, remove settings and then credentials.
+6. Delete `uninstall.exe`, ignoring errors (the in-place `_?=` case can't delete itself).
+7. `remove_dir` only if empty. Release only: `SHChangeNotify`.
 
 - [ ] **Step 1: Write failing tests:**
   - `uninstall_keeps_foreign_files`: a `keep-me.txt` sentinel survives, the dir remains, and the identity keys are gone.
@@ -260,10 +276,12 @@ pub fn remove_credentials(suffix: &str) -> io::Result<usize>; // CredEnumerateW(
 ### Task 6: Payload, silent command line, log, and the build script (compatibility gate)
 
 **Files:**
+
 - Create: `apps/veil-setup/src/payload.rs`, `src/log.rs`, `src/run.rs`
 - Modify: `apps/veil-setup/build.rs`, `src/main.rs`, `scripts/build-gpui-installer.mjs`
 
 **Interfaces:**
+
 - Consumes: Tasks 2 to 5.
 - Produces:
 
@@ -276,27 +294,30 @@ pub fn run_silent(layout: &Layout, args: &Args, log: &Log) -> Exit;
 pub fn relaunch_from_temp(dir: &Path, args: &[OsString]) -> io::Result<()>; // copy self to %TEMP%\veil-uninstall-<rand>.exe, spawn with "_?=<dir>" appended
 ```
 
-  Build behavior: with `payload`, `build.rs` zstd-compresses `VEIL_SETUP_APP` and `VEIL_SETUP_UNINSTALLER` into `OUT_DIR` (level 19 in release, 3 in debug) and emits the uncompressed app size.
+Build behavior: with `payload`, `build.rs` zstd-compresses `VEIL_SETUP_APP` and `VEIL_SETUP_UNINSTALLER` into `OUT_DIR` (level 19 in release, 3 in debug) and emits the uncompressed app size.
 
-  `main` decision order:
-  1. Parse the arguments and open the log.
-  2. With no payload (`uninstall.exe`): if `in_place` is `None` and the exe sits in an install dir, call `relaunch_from_temp` and exit `0`. Otherwise uninstall `in_place`, silently or through the UI.
-  3. With a payload and `silent`, call `run_silent`.
-  4. Otherwise open the UI (Task 7).
+`main` decision order:
 
-  `run_silent` follows `veil.nsi .onInit`:
-  - With `update`, it requires `installed()`, else exits `2`.
-  - It uses `/D=` only when not in the preview.
-  - It uses `ticks = Some(layout.wait_ticks)`.
-  - With `/R`, release only, it launches the exe after success.
-  - It takes `single_instance` first, and exits `32` if that is held.
+1. Parse the arguments and open the log.
+2. With no payload (`uninstall.exe`): if `in_place` is `None` and the exe sits in an install dir, call `relaunch_from_temp` and exit `0`. Otherwise uninstall `in_place`, silently or through the UI.
+3. With a payload and `silent`, call `run_silent`.
+4. Otherwise open the UI (Task 7).
 
-  `scripts/build-gpui-installer.mjs` keeps its arguments, output names and return value. It replaces the `makensis` call with three cargo builds:
-  1. `-p veil`;
-  2. `-p veil-setup`, with `VEIL_SETUP_PREVIEW_ID` set when previewing, then copy the result to `<dir>/setup-stage/uninstall.exe`;
-  3. `-p veil-setup --features payload`, with `VEIL_SETUP_APP` and `VEIL_SETUP_UNINSTALLER` set, then copy the result to `<dir>/bundle/setup/<Veil-preview.exe | Veil_<v>_x64-setup.exe>`.
+`run_silent` follows `veil.nsi .onInit`:
 
-  All three use `--locked` and `--release` when releasing. The `0.0.0` release refusal stays.
+- With `update`, it requires `installed()`, else exits `2`.
+- It uses `/D=` only when not in the preview.
+- It uses `ticks = Some(layout.wait_ticks)`.
+- With `/R`, release only, it launches the exe after success.
+- It takes `single_instance` first, and exits `32` if that is held.
+
+`scripts/build-gpui-installer.mjs` keeps its arguments, output names and return value. It replaces the `makensis` call with three cargo builds:
+
+1. `-p veil`;
+2. `-p veil-setup`, with `VEIL_SETUP_PREVIEW_ID` set when previewing, then copy the result to `<dir>/setup-stage/uninstall.exe`;
+3. `-p veil-setup --features payload`, with `VEIL_SETUP_APP` and `VEIL_SETUP_UNINSTALLER` set, then copy the result to `<dir>/bundle/setup/<Veil-preview.exe | Veil_<v>_x64-setup.exe>`.
+
+All three use `--locked` and `--release` when releasing. The `0.0.0` release refusal stays.
 
 - [ ] **Step 1: Write failing test** `second_instance_lock_fails`: the first `single_instance` is `Some` and the second is `None`.
 - [ ] **Step 2:** Run `cargo test -p veil-setup run::`. Expected: FAIL.
@@ -308,9 +329,11 @@ pub fn relaunch_from_temp(dir: &Path, args: &[OsString]) -> io::Result<()>; // c
 ### Task 7: The setup window
 
 **Files:**
+
 - Create: `apps/veil-setup/src/ui/mod.rs` (window, theme, state), `src/ui/screens.rs` (rendering), `src/ui/caption.rs` (modeled on `apps/veil/src/shell/window_controls.rs`), `src/ui/assets.rs` (`veil.svg` via `include_bytes!("../../../veil/assets/veil.svg")` plus `gpui-kit-assets` icons)
 
 **Interfaces:**
+
 - Consumes: Tasks 3 to 6. Engine calls run on `cx.background_spawn`; progress is sent through a channel to the view.
 - Produces: `pub fn open(layout: Layout, start: Start, log: Log)`, where `pub enum Start { Setup(&'static dyn Payload), Uninstall(PathBuf) }`, and:
 
@@ -320,20 +343,22 @@ enum Screen { Install, Update(Installed), Installed(Installed), Newer(Installed)
               ConfirmUninstall { dir: PathBuf }, Uninstalled, Error { message: String, details: String } }
 ```
 
-  Window: 340 × 380, not resizable, centered, `WindowDecorations::Client`, titled per the Global Constraints. Theme:
-  - `dark` comes from `cx.window_appearance()`;
-  - apply `Theme::new(dark, None, system_palette().as_deref()).install(cx)`;
-  - re-apply in `observe_window_appearance`.
+Window: 340 × 380, not resizable, centered, `WindowDecorations::Client`, titled per the Global Constraints. Theme:
 
-  Screen content and copy follow the spec's Screens table and the mockups in `.superpowers/brainstorm/632-1797108971/content/`.
+- `dark` comes from `cx.window_appearance()`;
+- apply `Theme::new(dark, None, system_palette().as_deref()).install(cx)`;
+- re-apply in `observe_window_appearance`.
 
-  Actions:
-  - **Change:** `cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false })`.
-  - **Open Veil:** `Command::new(dir.join("veil-desktop.exe")).spawn()`, then quit.
-  - **What's new:** `cx.open_url("https://github.com/ahmad-fatayerji/veil/releases/tag/v{VERSION}")`. Hidden when `layout.is_preview()`.
-  - **Copy details:** `cx.write_to_clipboard` with the message, `VERSION`, the Windows build and `log.path()`.
-  - **Closing during `Working`:** a confirm dialog. If confirmed, set `cancel`. Setup quits after the engine returns.
-  - **Second interactive copy:** `FindWindowW(None, title)` plus `SetForegroundWindow`, then exit `0`.
+Screen content and copy follow the spec's Screens table and the mockups in `.superpowers/brainstorm/632-1797108971/content/`.
+
+Actions:
+
+- **Change:** `cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false })`.
+- **Open Veil:** `Command::new(dir.join("veil-desktop.exe")).spawn()`, then quit.
+- **What's new:** `cx.open_url("https://github.com/ahmad-fatayerji/veil/releases/tag/v{VERSION}")`. Hidden when `layout.is_preview()`.
+- **Copy details:** `cx.write_to_clipboard` with the message, `VERSION`, the Windows build and `log.path()`.
+- **Closing during `Working`:** a confirm dialog. If confirmed, set `cancel`. Setup quits after the engine returns.
+- **Second interactive copy:** `FindWindowW(None, title)` plus `SetForegroundWindow`, then exit `0`.
 
 - [ ] **Step 1:** Implement the view and screens. Each screen gets one `#[gpui::test]` that builds the view in that state and asserts its primary button label: `Install`, `Update`, `Reinstall`, `Close`, `Uninstall`, `Open Veil`.
 - [ ] **Step 2:** Run `cargo test -p veil-setup ui::`. Expected: PASS.
@@ -349,6 +374,7 @@ enum Screen { Install, Update(Installed), Installed(Installed), Newer(Installed)
 ### Task 8: Remove NSIS and update the docs
 
 **Files:**
+
 - Delete: `packaging/windows/veil.nsi`
 - Modify: `packaging/windows/IDENTITY.md` ("Isolated acceptance": NSIS 3 and `MAKENSIS` are no longer needed; the output is under `bundle/setup`), the first-line comment of `scripts/test-gpui-installer.mjs` (it says "NSIS sections"; the only allowed change to either acceptance file), `.gitignore` (add `.superpowers/`), and the spec status line, which becomes "implemented"
 

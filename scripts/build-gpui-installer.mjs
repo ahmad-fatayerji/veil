@@ -17,8 +17,9 @@ export function buildInstaller({ preview = true } = {}) {
   const metadata = JSON.parse(
     run('cargo', ['metadata', '--locked', '--format-version', '1', '--no-deps'], 'pipe'),
   );
-  const version = process.env.VEIL_RELEASE_VERSION
-    || metadata.packages.find((pkg) => pkg.name === 'veil').version;
+  const version =
+    process.env.VEIL_RELEASE_VERSION ||
+    metadata.packages.find((pkg) => pkg.name === 'veil').version;
   if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version))
     throw new Error('Unsupported installer version.');
   if (!preview && version === '0.0.0')
@@ -42,11 +43,16 @@ export function buildInstaller({ preview = true } = {}) {
   run('cargo', ['build', '-p', 'veil-setup', '--locked', ...profile], 'inherit', env);
   mkdirSync(dirname(uninstaller), { recursive: true });
   copyFileSync(setup, uninstaller);
-  run('cargo', ['build', '-p', 'veil-setup', '--locked', '--features', 'payload', ...profile], 'inherit', {
-    ...env,
-    VEIL_SETUP_APP: binary,
-    VEIL_SETUP_UNINSTALLER: uninstaller,
-  });
+  run(
+    'cargo',
+    ['build', '-p', 'veil-setup', '--locked', '--features', 'payload', ...profile],
+    'inherit',
+    {
+      ...env,
+      VEIL_SETUP_APP: binary,
+      VEIL_SETUP_UNINSTALLER: uninstaller,
+    },
+  );
   mkdirSync(dirname(output), { recursive: true });
   rmSync(output, { force: true });
   copyFileSync(setup, output);
