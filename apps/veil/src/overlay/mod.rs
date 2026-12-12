@@ -1073,8 +1073,21 @@ fn icon_button(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// Keeps the pointer the default arrow over the whole window: a pointer that
+/// changes shape over empty-looking screen would give a capture-excluded
+/// overlay away. A window-level cursor beats every element's own (buttons,
+/// menus, resize edges).
+fn arrow_cursor() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |_, _, window, _| window.set_window_cursor_style(gpui::CursorStyle::Arrow),
+    )
+    .absolute()
+    .size_0()
+}
+
 /// The edge and corner grab areas.
-fn resize_handles(cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
+fn resize_handles(excluded: bool, cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
     use Edge::*;
     const EDGE: f32 = 6.;
     const CORNER: f32 = 12.;
@@ -1112,7 +1125,7 @@ fn resize_handles(cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
             NorthEast | SouthWest => gpui::CursorStyle::ResizeUpRightDownLeft,
         };
         placed
-            .cursor(cursor)
+            .when(!excluded, |d| d.cursor(cursor))
             .on_hover(
                 cx.listener(move |this, hovered: &bool, _, cx| this.hover(handle, *hovered, cx)),
             )
@@ -1134,6 +1147,7 @@ impl Render for OverlayView {
         let overlay = self.overlay.read(cx);
         let opacity = overlay.settings().opacity as f32;
         let click_through = overlay.settings().click_through;
+        let excluded = overlay.settings().capture_exclusion;
         let error = overlay
             .error()
             .cloned()
@@ -1165,7 +1179,8 @@ impl Render for OverlayView {
                     .text_color(theme.danger)
                     .child(message)
             }))
-            .when(!click_through, |d| d.children(resize_handles(cx)))
+            .when(!click_through, |d| d.children(resize_handles(excluded, cx)))
+            .when(excluded, |d| d.child(arrow_cursor()))
             // Drawn inside this window, so it shares its capture exclusion.
             .context_menu(move |menu, window, cx| {
                 if !menu_overlay.read(cx).interactive() {
