@@ -807,7 +807,7 @@ impl Workspace {
         if self.share.joining.is_some() {
             return;
         }
-        let Some(tab) = self.tab(id).filter(|t| t.kind != TabKind::Document) else {
+        let Some(tab) = self.tab(id).filter(|t| t.kind == TabKind::Join) else {
             return;
         };
         let link = tab.start.invitation.read(cx).value().trim().to_owned();

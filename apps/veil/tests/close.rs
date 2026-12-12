@@ -140,9 +140,9 @@ fn quit_prompts_each_unsaved_tab_and_cancel_aborts(cx: &mut TestAppContext) {
     assert_eq!(prompt(&workspace, cx), None);
     assert!(!resolved.get());
     workspace.read_with(cx, |w, _| {
-        assert_eq!(w.tabs().len(), 3, "nothing closes before every choice");
+        assert_eq!(w.tabs().len(), 4, "nothing closes before every choice");
         assert!(
-            w.tabs()[0].is_dirty(),
+            w.tabs()[1].is_dirty(),
             "a discard is not applied when quit is cancelled"
         );
     });
@@ -188,7 +188,9 @@ fn save_choice_saves_before_closing(cx: &mut TestAppContext) {
     );
     answer(&workspace, Choice::Save, cx);
     assert!(std::fs::read_to_string(&path).unwrap().contains("new old"));
-    workspace.read_with(cx, |w, _| assert_eq!(w.tabs()[0].kind, TabKind::Home));
+    workspace.read_with(cx, |w, _| {
+        assert_eq!(w.selected().unwrap().kind, TabKind::Home)
+    });
 }
 
 #[gpui::test]
@@ -226,13 +228,15 @@ fn close_host_tab_stops_session(cx: &mut TestAppContext) {
     );
     answer(&workspace, Choice::Cancel, cx);
     assert_eq!(session.closed.load(Ordering::SeqCst), 0);
-    workspace.read_with(cx, |w, _| assert_eq!(w.tabs().len(), 1));
+    workspace.read_with(cx, |w, _| assert_eq!(w.tabs().len(), 2));
 
     workspace.update_in(cx, |w, window, cx| w.request_close(id, window, cx));
     cx.run_until_parked();
     answer(&workspace, Choice::Close, cx);
     assert_eq!(session.closed.load(Ordering::SeqCst), 1);
-    workspace.read_with(cx, |w, _| assert_eq!(w.tabs()[0].kind, TabKind::Home));
+    workspace.read_with(cx, |w, _| {
+        assert_eq!(w.selected().unwrap().kind, TabKind::Home)
+    });
 }
 
 #[gpui::test]

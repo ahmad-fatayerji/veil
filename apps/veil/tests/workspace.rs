@@ -20,10 +20,10 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) 
     (workspace.unwrap(), cx)
 }
 
-fn selected_index(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+fn selected_work_index(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
     workspace.read_with(cx, |w, _| {
         let id = w.selected().unwrap().id;
-        w.tabs().iter().position(|t| t.id == id).unwrap()
+        w.tabs().iter().skip(1).position(|t| t.id == id).unwrap()
     })
 }
 
@@ -37,7 +37,7 @@ fn new_documents(workspace: &Entity<Workspace>, n: usize, cx: &mut VisualTestCon
 }
 
 #[gpui::test]
-fn new_tab_replaces_blank_home(cx: &mut TestAppContext) {
+fn home_stays_pinned_when_opening_documents(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     workspace.read_with(cx, |w, _| {
         assert_eq!(w.tabs().len(), 1);
@@ -45,17 +45,31 @@ fn new_tab_replaces_blank_home(cx: &mut TestAppContext) {
     });
     new_documents(&workspace, 1, cx);
     workspace.read_with(cx, |w, _| {
-        assert_eq!(w.tabs().len(), 1, "the blank Home tab is replaced");
-        assert_eq!(w.tabs()[0].kind, TabKind::Document);
-        assert_eq!(w.selected().unwrap().id, w.tabs()[0].id);
+        assert_eq!(w.tabs().len(), 2, "Home stays pinned");
+        assert_eq!(w.tabs()[1].kind, TabKind::Document);
+        assert_eq!(w.selected().unwrap().id, w.tabs()[1].id);
     });
     new_documents(&workspace, 1, cx);
-    workspace.read_with(cx, |w, _| assert_eq!(w.tabs().len(), 2));
-    assert_eq!(selected_index(&workspace, cx), 1, "a new tab is selected");
+    workspace.read_with(cx, |w, _| assert_eq!(w.tabs().len(), 3));
+    assert_eq!(
+        selected_work_index(&workspace, cx),
+        1,
+        "a new tab is selected"
+    );
+
+    let home = cx.debug_bounds("home-tab").unwrap();
+    assert!(home.size.width <= gpui::px(44.));
+    cx.simulate_click(home.center(), Modifiers::none());
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    workspace.read_with(cx, |w, _| {
+        assert_eq!(w.selected().unwrap().kind, TabKind::Home);
+        assert_eq!(w.tabs().len(), 3);
+    });
 
     // Ctrl+N goes through the app keybind matcher.
     cx.simulate_keystrokes("ctrl-n");
-    workspace.read_with(cx, |w, _| assert_eq!(w.tabs().len(), 3));
+    workspace.read_with(cx, |w, _| assert_eq!(w.tabs().len(), 4));
 }
 
 #[gpui::test]
@@ -80,13 +94,13 @@ fn closing_the_last_tab_leaves_home(cx: &mut TestAppContext) {
 fn ctrl_tab_cycles(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     new_documents(&workspace, 3, cx);
-    assert_eq!(selected_index(&workspace, cx), 2);
+    assert_eq!(selected_work_index(&workspace, cx), 2);
     cx.simulate_keystrokes("ctrl-tab");
-    assert_eq!(selected_index(&workspace, cx), 0, "wraps forward");
+    assert_eq!(selected_work_index(&workspace, cx), 0, "wraps forward");
     cx.simulate_keystrokes("ctrl-tab");
-    assert_eq!(selected_index(&workspace, cx), 1);
+    assert_eq!(selected_work_index(&workspace, cx), 1);
     cx.simulate_keystrokes("ctrl-shift-tab ctrl-shift-tab");
-    assert_eq!(selected_index(&workspace, cx), 2, "wraps backward");
+    assert_eq!(selected_work_index(&workspace, cx), 2, "wraps backward");
 }
 
 #[gpui::test]
@@ -94,14 +108,14 @@ fn ctrl_9_selects_last(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     new_documents(&workspace, 4, cx);
     cx.simulate_keystrokes("ctrl-1");
-    assert_eq!(selected_index(&workspace, cx), 0);
+    assert_eq!(selected_work_index(&workspace, cx), 0);
     cx.simulate_keystrokes("ctrl-3");
-    assert_eq!(selected_index(&workspace, cx), 2);
+    assert_eq!(selected_work_index(&workspace, cx), 2);
     cx.simulate_keystrokes("ctrl-9");
-    assert_eq!(selected_index(&workspace, cx), 3);
+    assert_eq!(selected_work_index(&workspace, cx), 3);
     cx.simulate_keystrokes("ctrl-8");
     assert_eq!(
-        selected_index(&workspace, cx),
+        selected_work_index(&workspace, cx),
         3,
         "no eighth tab: unchanged"
     );
@@ -218,8 +232,8 @@ fn rapid_links_all_delivered(cx: &mut TestAppContext) {
     }
     cx.run_until_parked();
     workspace.read_with(cx, |w, cx| {
-        assert_eq!(w.tabs().len(), 2);
-        for (tab, link) in w.tabs().iter().zip(links) {
+        assert_eq!(w.tabs().len(), 3);
+        for (tab, link) in w.tabs().iter().skip(1).zip(links) {
             assert_eq!(tab.kind, TabKind::Join);
             assert!(tab.session.is_none());
             assert_eq!(tab.start.invitation.read(cx).value().as_ref(), link);
@@ -240,7 +254,7 @@ fn forwarded_file_selects_existing_tab(cx: &mut TestAppContext) {
         assert_eq!(w.selected().unwrap().kind, TabKind::Document);
         w.new_document(window, cx);
         w.receive_launch(&args, window, cx);
-        assert_eq!(w.tabs().len(), 2);
+        assert_eq!(w.tabs().len(), 3);
         assert_eq!(w.selected().unwrap().id, id);
     });
 }

@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
+    tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 
 use std::time::Duration;
@@ -236,8 +237,100 @@ fn field(
         }))
 }
 
+fn recent_files(
+    paths: &[std::path::PathBuf],
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> gpui::Div {
+    let rows = paths.iter().enumerate().map(|(index, path)| {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let folder = path
+            .parent()
+            .map(crate::files::display_path)
+            .unwrap_or_default();
+        let full = crate::files::display_path(path);
+        let path = path.clone();
+        div()
+            .id(("recent-file", index))
+            .debug_selector(move || format!("recent-file-{index}"))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(36.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.hover_fill(1.)))
+            .child(icon(IconName::FileCode, 16., theme.fg_muted))
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(gpui::relative(0.6))
+                    .truncate()
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_right()
+                    .text_size(px(12.))
+                    .text_color(theme.fg_muted)
+                    .child(folder),
+            )
+            .managed_tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            .on_click(cx.listener(move |w, _, window, cx| {
+                let _ = w.open_path(&path, window, cx);
+            }))
+    });
+    div()
+        .mt(px(24.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .mb(px(4.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Recent files"),
+                )
+                .child(
+                    Button::new("clear-recent")
+                        .debug_selector(|| "clear-recent".into())
+                        .ghost()
+                        .slim()
+                        .label("Clear list")
+                        .tooltip("Remove these shortcuts. Your files stay on disk.")
+                        .on_click(cx.listener(|w, _, _, cx| w.clear_recent(cx))),
+                ),
+        )
+        .child(
+            div()
+                .p(px(4.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface)
+                .children(rows),
+        )
+}
+
 pub fn render(
     tab: &Tab,
+    recent: &[std::path::PathBuf],
     theme: &Theme,
     window: &mut Window,
     cx: &mut Context<Workspace>,
@@ -251,7 +344,7 @@ pub fn render(
             .grid_cols(if window.viewport_size().width <= px(700.) {
                 1
             } else {
-                2
+                3
             })
             .gap(px(16.))
             .child(entered(
@@ -265,7 +358,9 @@ pub fn render(
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |w, _, window, cx| w.start_document(id, window, cx))),
+                .on_click(cx.listener(|w, _, window, cx| {
+                    w.new_document(window, cx);
+                })),
                 0,
             ))
             .child(entered(
@@ -293,7 +388,9 @@ pub fn render(
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |w, _, _, cx| w.set_join_open(id, true, cx))),
+                .on_click(cx.listener(|w, _, window, cx| {
+                    w.join_tab(window, cx);
+                })),
                 2,
             ))
             .into_any_element()
@@ -320,7 +417,9 @@ pub fn render(
                         .hover(|s| s.bg(theme.hover_fill(1.)).text_color(theme.fg))
                         .child(icon(IconName::ArrowLeft, 16., theme.fg_muted))
                         .child("Back")
-                        .on_click(cx.listener(move |w, _, _, cx| w.set_join_open(id, false, cx))),
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| w.cancel_join_tab(id, window, cx)),
+                        ),
                 ),
             )
             .child(field(
@@ -345,9 +444,9 @@ pub fn render(
                             .sized()
                             .label("Cancel")
                             .off(busy, theme)
-                            .on_click(
-                                cx.listener(move |w, _, _, cx| w.set_join_open(id, false, cx)),
-                            ),
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.cancel_join_tab(id, window, cx)
+                            })),
                     )
                     .child(
                         Button::new("join-submit")
@@ -398,6 +497,9 @@ pub fn render(
                     6.,
                     Duration::ZERO,
                 ))
-                .child(content),
+                .child(content)
+                .when(!tab.start.join_open && !recent.is_empty(), |d| {
+                    d.child(recent_files(recent, theme, cx))
+                }),
         )
 }

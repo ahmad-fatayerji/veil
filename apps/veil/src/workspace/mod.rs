@@ -143,11 +143,6 @@ impl Tab {
         }
         .into()
     }
-
-    /// A Home tab nobody has started anything in.
-    fn is_blank_home(&self) -> bool {
-        matches!(self.kind, TabKind::Home | TabKind::Join) && !self.start.busy
-    }
 }
 
 /// A prompt's answer (`Choice` in workspace.tsx).
@@ -178,7 +173,9 @@ pub enum WorkspaceEvent {
 }
 
 pub struct Workspace {
+    /// Home is pinned at index zero, outside the scrolling tab strip.
     tabs: Vec<Tab>,
+    recent: Vec<PathBuf>,
     selected: TabId,
     window_title: String,
     tab_scroll: gpui::ScrollHandle,
@@ -225,6 +222,7 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut workspace = Self {
             tabs: Vec::new(),
+            recent: files::recent_files(&cx.global::<AppDirs>().data),
             selected: TabId(0),
             window_title: String::new(),
             tab_scroll: gpui::ScrollHandle::new(),
@@ -420,7 +418,7 @@ impl Workspace {
         self.tabs.iter().position(|t| t.id == id)
     }
 
-    /// `add`: a new tab, replacing the selected Home tab if it is blank.
+    /// Add a tab alongside the pinned Home tab.
     fn add(&mut self, kind: TabKind, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let tab = self.make_tab(kind, window, cx);
         self.insert_tab(tab, window, cx)
@@ -428,15 +426,7 @@ impl Workspace {
 
     fn insert_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let id = tab.id;
-        let kind = tab.kind;
-        let replace = kind != TabKind::Home
-            && self
-                .selected()
-                .is_some_and(|t| t.kind == TabKind::Home && t.is_blank_home());
-        match self.index_of(self.selected).filter(|_| replace) {
-            Some(index) => self.tabs[index] = tab,
-            None => self.tabs.push(tab),
-        }
+        self.tabs.push(tab);
         cx.emit(WorkspaceEvent::TabsChanged);
         self.select(id, cx);
         self.focus_selected(window, cx);
@@ -453,36 +443,27 @@ impl Workspace {
         self.add(TabKind::Join, window, cx)
     }
 
-    /// The start screen's New document: this tab becomes the document.
-    pub(crate) fn start_document(
+    pub(crate) fn cancel_join_tab(
         &mut self,
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.index_of(id) {
-            self.tabs[index].kind = TabKind::Document;
-            cx.emit(WorkspaceEvent::TabsChanged);
-            self.focus_selected(window, cx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_join_open(&mut self, id: TabId, open: bool, cx: &mut Context<Self>) {
-        if let Some(index) = self.index_of(id) {
-            let tab = &mut self.tabs[index];
-            if tab.kind != TabKind::Document {
-                tab.kind = if open { TabKind::Join } else { TabKind::Home };
-                tab.start.join_open = open;
-            }
-            cx.notify();
+        if self
+            .tab(id)
+            .is_some_and(|t| t.kind == TabKind::Join && !t.start.busy)
+        {
+            self.select_index(0, window, cx);
+            self.remove(id, window, cx);
         }
     }
 
     pub fn select(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(index) = self.index_of(id).filter(|_| self.selected != id) {
             self.dismiss_search(cx);
-            self.tab_scroll.scroll_to_item(index);
+            if index > 0 {
+                self.tab_scroll.scroll_to_item(index - 1);
+            }
             self.selected = id;
             cx.emit(WorkspaceEvent::SelectedChanged(id));
         }
@@ -522,7 +503,7 @@ impl Workspace {
     /// Closes a tab. Unsaved changes are confirmed first (Task 4).
     /// Closes a tab, asking about unsaved changes and live sessions first.
     pub fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.working {
+        if self.working || self.tab(id).is_none_or(|t| t.kind == TabKind::Home) {
             return;
         }
         self.working = true;
@@ -676,7 +657,10 @@ impl Workspace {
         cx: &mut AsyncWindowContext,
     ) -> anyhow::Result<bool> {
         let (selected, ids) = this.read_with(cx, |w, _| {
-            (w.selected, w.tabs.iter().map(|t| t.id).collect::<Vec<_>>())
+            (
+                w.selected,
+                w.tabs.iter().skip(1).map(|t| t.id).collect::<Vec<_>>(),
+            )
         })?;
         let mut decisions = Vec::new();
         for id in ids {
@@ -765,15 +749,13 @@ impl Workspace {
         {
             self.share.joining = None;
         }
-        if self.tabs.is_empty() {
-            let home = self.make_tab(TabKind::Home, window, cx);
-            self.tabs.push(home);
-        }
         if self.selected == id {
             self.dismiss_search(cx);
             let next = index.min(self.tabs.len() - 1);
             self.selected = self.tabs[next].id;
-            self.tab_scroll.scroll_to_item(next);
+            if next > 0 {
+                self.tab_scroll.scroll_to_item(next - 1);
+            }
             cx.emit(WorkspaceEvent::SelectedChanged(self.selected));
         }
         cx.emit(WorkspaceEvent::TabsChanged);
@@ -783,6 +765,28 @@ impl Workspace {
 
     // Files ---------------------------------------------------------------
 
+    fn remember_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.recent.first() == Some(&path) {
+            return;
+        }
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(files::RECENT_LIMIT);
+        self.save_recent(cx);
+    }
+
+    pub(crate) fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        self.recent.clear();
+        self.save_recent(cx);
+    }
+
+    fn save_recent(&mut self, cx: &mut Context<Self>) {
+        if files::save_recent(&cx.global::<AppDirs>().data, &self.recent).is_err() {
+            self.show_notice("Could not save the recent file list.", cx);
+        }
+        cx.notify();
+    }
+
     /// Opens a Markdown file, or selects its tab if it is already open.
     pub fn open_path(
         &mut self,
@@ -791,6 +795,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<TabId, FileError> {
         let result = self.try_open(path, window, cx);
+        if let Ok(id) = &result {
+            if let Some(path) = self.tab(*id).and_then(|t| t.file.clone()) {
+                self.remember_file(path, cx);
+            }
+        }
         if let Err(error) = &result {
             self.fail(error.to_string(), cx);
         }
@@ -990,6 +999,7 @@ impl Workspace {
         let fingerprint = tab.doc.fingerprint();
         let text = veil_doc::save_markdown(&tab.doc);
         let stamp = files::write_markdown(&path, &text, expected)?;
+        self.remember_file(path.clone(), cx);
         let tab = &mut self.tabs[index];
         tab.file = Some(path);
         tab.file_stamp = Some(stamp);
@@ -1347,12 +1357,21 @@ impl Workspace {
             .unwrap_or_default()
             .action_for(keystroke);
         let handled = if m.control && !m.alt && keystroke.key == "tab" {
-            let count = self.tabs.len();
+            // Home is a launcher, so Ctrl+Tab still cycles through work tabs.
+            let last = self.tabs.len() - 1;
             let index = self.index_of(self.selected).unwrap_or(0);
-            let next = if m.shift {
-                (index + count - 1) % count
+            let next = if last == 0 {
+                0
+            } else if m.shift {
+                if index <= 1 {
+                    last
+                } else {
+                    index - 1
+                }
+            } else if index == last {
+                1
             } else {
-                (index + 1) % count
+                index + 1
             };
             self.select_index(next, window, cx);
             true
@@ -1371,7 +1390,7 @@ impl Workspace {
             let index = if digit == 9 {
                 self.tabs.len() - 1
             } else {
-                digit as usize - 1
+                digit as usize
             };
             self.select_index(index, window, cx);
             true
@@ -1706,7 +1725,9 @@ impl Render for Workspace {
                     .children(people)
                     .into_any_element()
             }
-            Some(tab) => screens::start::render(tab, &theme, window, cx).into_any_element(),
+            Some(tab) => {
+                screens::start::render(tab, &self.recent, &theme, window, cx).into_any_element()
+            }
             None => div().into_any_element(),
         };
         // Switching tabs fades the new tab's content in.

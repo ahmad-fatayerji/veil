@@ -40,7 +40,7 @@ pub(crate) enum Tone {
 
 fn tab_icon(workspace: &Workspace, tab: &Tab, theme: &Theme) -> Option<gpui::AnyElement> {
     if tab.kind != TabKind::Document {
-        return Some(icon(IconName::House, 14., theme.fg_muted).into_any_element());
+        return Some(icon(IconName::Link2, 14., theme.fg_muted).into_any_element());
     }
     let (_, tone) = connection(workspace, tab)?;
     if tone == Tone::Neutral {
@@ -68,9 +68,10 @@ pub(super) fn render(
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let only_home = workspace.tabs.len() == 1 && workspace.tabs[0].kind != TabKind::Document;
+    let home = workspace.tabs[0].id;
+    let active_home = workspace.selected == home;
     let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
-    let tabs = workspace.tabs.iter().enumerate().map(|(index, tab)| {
+    let tabs = workspace.tabs[1..].iter().enumerate().map(|(index, tab)| {
         let id = tab.id;
         let active = id == workspace.selected;
         let dirty = tab.display_dirty();
@@ -88,7 +89,7 @@ pub(super) fn render(
         let group: SharedString = format!("tab-{}", id.0).into();
         let tooltip_label = label.clone();
         let tooltip_theme = theme.clone();
-        let close_slot = (!only_home).then(|| {
+        let close_slot = {
             div()
                 .id(("tab-close", id.0))
                 .debug_selector(move || format!("tab-close-{index}"))
@@ -134,7 +135,7 @@ pub(super) fn render(
                     cx.stop_propagation();
                     w.request_close(id, window, cx)
                 }))
-        });
+        };
         div()
             .id(("tab", id.0))
             .debug_selector(move || format!("tab-{index}"))
@@ -169,7 +170,7 @@ pub(super) fn render(
                     .children(tab_icon(workspace, tab, theme))
                     .child(div().flex_1().min_w_0().truncate().child(label)),
             )
-            .children(close_slot)
+            .child(close_slot)
             .managed_tooltip(move |window, cx| {
                 let theme = tooltip_theme.clone();
                 let label = tooltip_label.clone();
@@ -201,9 +202,7 @@ pub(super) fn render(
             .on_mouse_up(
                 MouseButton::Middle,
                 cx.listener(move |w, _, window, cx| {
-                    if !only_home {
-                        w.request_close(id, window, cx);
-                    }
+                    w.request_close(id, window, cx);
                 }),
             )
     });
@@ -216,6 +215,37 @@ pub(super) fn render(
         .items_end()
         .min_w_0()
         .flex_shrink(1.)
+        .child(
+            div()
+                .id("home-tab")
+                .debug_selector(|| "home-tab".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(40.))
+                .h(px(32.))
+                .mr(px(2.))
+                .rounded_t(px(8.))
+                .when(active_home, |d| d.bg(theme.bg))
+                .when(!active_home, |d| {
+                    d.cursor_pointer().hover(|s| s.bg(theme.hover))
+                })
+                .child(icon(
+                    IconName::House,
+                    16.,
+                    if active_home {
+                        theme.accent
+                    } else {
+                        theme.fg_muted
+                    },
+                ))
+                .managed_tooltip(|window, cx| Tooltip::new("Home").build(window, cx))
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.select(home, cx);
+                    w.focus_selected(window, cx);
+                })),
+        )
         .child(
             div()
                 .flex()

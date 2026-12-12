@@ -84,7 +84,7 @@ fn overlay_follows_selected_tab(cx: &mut TestAppContext) {
     assert_follows(&h, cx);
     new_document(&h, cx);
     assert_follows(&h, cx);
-    let first = h.workspace.read_with(cx, |w, _| w.tabs()[0].id);
+    let first = h.workspace.read_with(cx, |w, _| w.tabs()[1].id);
     h.workspace.update(cx, |w, cx| w.select(first, cx));
     cx.run_until_parked();
     assert_follows(&h, cx);

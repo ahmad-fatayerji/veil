@@ -290,7 +290,7 @@ fn closing_the_current_tab_closes_search(cx: &mut TestAppContext) {
     find(&workspace, "budget", cx);
     workspace.update_in(cx, |w, window, cx| {
         let id = w.selected().unwrap().id;
-        w.select(w.tabs()[0].id, cx);
+        w.select(w.tabs()[1].id, cx);
         w.request_close(id, window, cx);
     });
     cx.run_until_parked();
