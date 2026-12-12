@@ -95,6 +95,7 @@ fn watermark(theme: &Theme) -> impl IntoElement {
     motion::fade_in("watermark", div().absolute().inset_0().child(mark))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn card(
     id: &'static str,
     title: &'static str,
