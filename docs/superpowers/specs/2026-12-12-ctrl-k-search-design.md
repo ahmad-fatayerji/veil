@@ -41,7 +41,8 @@ the keystroke, with no loading state and no flicker.
 - Replace (in a shared document, "replace all" rewrites text other people
   are typing in), regex, whole-word matching or search options.
 - Searching files that are not open, or anything outside Veil.
-- Ctrl+K on the overlay window. Search lives in the main window only.
+- Ctrl+K on the overlay window. Search lives in the main window only, though
+  landing on a match also scrolls the overlay (see below).
 - A system-wide hotkey. Ctrl+K works only while Veil's main window is focused.
 
 ## Anti-goals (it fails if...)
@@ -284,23 +285,27 @@ offset map, heading spans}`. It is rebuilt lazily when the doc version
 - **Validation.** Per AGENTS.md, the user does the hands-on testing. Unverified
   native behaviour is reported as such.
 
-## Open question for the user
+### The overlay follows (decided by the user)
 
-- **Does the overlay follow?** The overlay shows the same document, but in its
-  own editor with its own scroll position. Search runs in the main window.
-  - Proposed: when you land on a match (click or Ctrl+Enter, not each Enter
-    step), the overlay's editor also scrolls to it, through the same
-    `Editor::reveal`.
-  - Alternative: the overlay stays put.
+The overlay shows the same document in its own editor, with its own scroll
+position.
+
+- **Landing on a match moves the overlay too.** On a click or Ctrl+Enter, the
+  overlay's editor (`OverlayView::editor()`) scrolls to the same range through
+  `Editor::reveal`. This applies when it is bound to that tab, including after
+  a tab switch to another tab's match.
+- **Stepping with Enter does not move it.**
+- **Esc does not move it**, since it never moved while you stepped.
 
 ## Workflow
 
-- **Branch:** `feature/gpui-search`, in its own worktree
-  `Veil-app/Veil-gpui-search`, started from `origin/feature/gpui-ui-polish`
-  (the GPUI app is not on `develop` yet).
-- **PR:** targets `feature/gpui-ui-polish`, with a Conventional Commit title
-  such as `feat(app): Ctrl+K search`. The server impact assessment above goes
-  in the PR body.
+- **Branch:** committed directly on `feature/gpui-ui-polish` (the user's
+  choice: it holds all current GPUI work), in its existing worktree
+  `Veil-app/Veil-gpui-ui-polish`.
+- **PR:** the work joins the open PR #107 (`feature/gpui-ui-polish` →
+  `feature/gpui-port`).
+- **Commits:** Conventional Commit messages such as `feat(app): Ctrl+K search`.
+- **PR body:** add the server impact assessment above to PR #107's body.
 
 ## Left to the builder
 
