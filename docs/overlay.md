@@ -24,15 +24,16 @@ Native window-setting commands require the `main` window. The overlay can read s
 
 The overlay is a rounded card. Its edge stays visible at any background
 opacity, even 0, so a click that looks outside the card goes to the app behind
-it. At rest the card shows only your text and a small grab bar in a thin strip
-above it. Nothing appears while the pointer is over the text. Moving the pointer
-onto the top strip slides in a slim header within that strip, so it never covers
-text: the connection dot, the document (a switcher when several are open), the
+it. At rest the card shows only your text, below a thin empty strip. While the
+pointer is over the overlay, a slim header fades into that strip, so it never
+covers text: the connection dot, the document (a switcher when several are open), the
 people here (hidden when the overlay is narrower than 300 px), a **⋯** menu with
 **Show Markdown** / **Show rich text** and **Hide overlay**, and a **×** button
 that hides the overlay without ending the document or session. The header stays
 while one of its menus is open. Drag the strip or an empty part of the header to
-move the overlay; drag any edge or corner to resize it. In click-through mode
+move the overlay; drag any edge or corner to resize it. The overlay and the
+main window show one caret and selection for the document while both show rich
+text. In click-through mode
 the edge is dashed and a chip shows the restore shortcut ("Ctrl+Alt+V to edit")
 or "Restore from the tray".
 

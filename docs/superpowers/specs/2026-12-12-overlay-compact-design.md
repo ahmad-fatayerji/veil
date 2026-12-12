@@ -108,3 +108,12 @@ floating card, in its compact form, after comparing mockups.
 ## Server impact
 
 None. The change is UI only.
+
+## Revisions after the first test
+
+- The grab bar is removed: its purpose was not clear. The header shows whenever
+  the pointer is over the card; it still lives in the top strip, so it never
+  covers text.
+- The overlay and the main editor share one caret and selection while both show
+  rich text.
+- Settings sliders use the accent colour.
