@@ -3,6 +3,9 @@
 
 pub mod detect;
 pub mod identity;
+pub mod install;
+pub mod lock;
+pub mod shortcut;
 
 #[cfg(test)]
 pub(crate) mod testing;

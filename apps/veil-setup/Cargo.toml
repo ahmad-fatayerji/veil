@@ -16,6 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 semver = "1"
+tempfile = "3"
 dirs = "7"
 
 [target.'cfg(windows)'.dependencies]
@@ -38,5 +39,3 @@ semver = "1"
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
-[dev-dependencies]
-tempfile = "3"
