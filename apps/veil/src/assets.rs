@@ -8,12 +8,12 @@ use gpui::{AssetSource, Result, SharedString};
 gpui_kit_assets::icon_assets!(
     pub VeilIcons,
     [
-        ArrowLeft, Bold, Check, ChevronDown, ChevronRight, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Eye, EyeOff,
+        ArrowLeft, Bold, Bug, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, Code, Copy, Crown, Download, Ellipsis, ExternalLink, Eye, EyeOff,
         FileCode, FilePlusCorner, FolderOpen, Globe, House, Info, Italic, Keyboard, Link, Link2, List,
         ListOrdered, ListTodo, LogOut, Minus, Monitor, Move, MoveDiagonal, MoveDiagonal2,
         MoveHorizontal, MoveVertical, Pencil, PictureInPicture2, Plus, Quote, Radio, RefreshCw,
-        RotateCcw, Save, Server, Settings, Share2, SquareCode, Strikethrough, Unlink2, UserPlus,
-        Users, X,
+        RotateCcw, Save, Server, Settings, Share2, ShieldCheck, Sparkles, SquareCode, Strikethrough, Unlink2, UserPlus,
+        Users, Wrench, X,
     ]
 );
 

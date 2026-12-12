@@ -114,6 +114,7 @@ pub fn init(prefs: AppPrefs, dirs: AppDirs, cx: &mut App) {
         crate::sharing::NetSharing::new(),
     )));
     apply_theme(cx.window_appearance(), cx);
+    crate::motion::sync_reduce_motion(cx);
 }
 
 /// Opens the main window, restores recovery, then opens `args` (from the
@@ -135,7 +136,12 @@ pub fn open_main_window(
     };
     cx.open_window(options, move |window, cx| {
         window
-            .observe_window_appearance(|window, cx| apply_theme(window.appearance(), cx))
+            .observe_window_appearance(|window, cx| {
+                apply_theme(window.appearance(), cx);
+                // Windows reports setting changes the same way; pick up the
+                // "Animation effects" switch with them.
+                crate::motion::sync_reduce_motion(cx);
+            })
             .detach();
         let view = cx.new(|cx| {
             let mut workspace = Workspace::new(window, cx);
