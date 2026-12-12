@@ -5,7 +5,9 @@ pub mod detect;
 pub mod identity;
 pub mod install;
 pub mod lock;
+pub mod settings;
 pub mod shortcut;
+pub mod uninstall;
 
 #[cfg(test)]
 pub(crate) mod testing;

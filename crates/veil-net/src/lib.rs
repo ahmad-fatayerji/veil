@@ -18,7 +18,7 @@ pub use awareness::{
 pub use error::NetError;
 pub use link::{IceServer, Link, LinkState, LinkStats, PathKind, Phase};
 pub use server::{
-    Credentials, Method, ServerClient, NO_PUBLIC_HOSTING, OFFICIAL_SERVER, PUBLIC_LIMIT,
+    keyring_service, Credentials, Method, ServerClient, NO_PUBLIC_HOSTING, OFFICIAL_SERVER, PUBLIC_LIMIT,
     SERVER_FULL,
 };
 #[cfg(any(test, feature = "testing"))]

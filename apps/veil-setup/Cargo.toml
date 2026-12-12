@@ -39,3 +39,6 @@ semver = "1"
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
+
+[dev-dependencies]
+veil-net = { path = "../../crates/veil-net" }
