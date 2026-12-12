@@ -4,6 +4,7 @@
 mod document_menu;
 mod search;
 mod sharing;
+mod switcher;
 mod tab_bar;
 
 pub use search::{Row as SearchRow, Search, SearchAction};
@@ -60,6 +61,7 @@ pub enum TabKind {
 }
 
 pub struct Tab {
+    last_active: std::time::Instant,
     pub id: TabId,
     pub kind: TabKind,
     pub doc: Arc<VeilDoc>,
@@ -191,6 +193,7 @@ pub struct Workspace {
     /// A close or quit is in progress.
     working: bool,
     settings: Option<Entity<SettingsView>>,
+    switcher: Option<switcher::Switcher>,
     search: Option<search::hooks::OpenSearch>,
     search_closing: Option<search::hooks::Closing>,
     /// Each tab's searchable text, kept between searches.
@@ -237,6 +240,7 @@ impl Workspace {
             recovery_deadline: None,
             working: false,
             settings: None,
+            switcher: None,
             search: None,
             search_closing: None,
             search_cache: Default::default(),
@@ -267,7 +271,12 @@ impl Workspace {
                 }
             },
         );
-        workspace._watch = vec![watch_name, watch_prefs, watch_invite];
+        let activation = cx.observe_window_activation(window, |w, window, cx| {
+            if !window.is_window_active() && w.switcher.take().is_some() {
+                cx.notify();
+            }
+        });
+        workspace._watch = vec![watch_name, watch_prefs, watch_invite, activation];
         let home = workspace.make_tab(TabKind::Home, window, cx);
         workspace.selected = home.id;
         workspace.tabs.push(home);
@@ -336,6 +345,7 @@ impl Workspace {
             }
         });
         Tab {
+            last_active: std::time::Instant::now(),
             id,
             kind,
             saved_fingerprint: doc.fingerprint(),
@@ -464,6 +474,8 @@ impl Workspace {
             if index > 0 {
                 self.tab_scroll.scroll_to_item(index - 1);
             }
+            self.switcher = None;
+            self.tabs[index].last_active = std::time::Instant::now();
             self.selected = id;
             cx.emit(WorkspaceEvent::SelectedChanged(id));
         }
@@ -733,6 +745,7 @@ impl Workspace {
         let Some(index) = self.index_of(id) else {
             return;
         };
+        self.switcher = None;
         self.tabs.remove(index);
         if self.share.dialog == Some(id) {
             self.share.dialog = None;
@@ -752,6 +765,7 @@ impl Workspace {
         if self.selected == id {
             self.dismiss_search(cx);
             let next = index.min(self.tabs.len() - 1);
+            self.tabs[next].last_active = std::time::Instant::now();
             self.selected = self.tabs[next].id;
             if next > 0 {
                 self.tab_scroll.scroll_to_item(next - 1);
@@ -1311,7 +1325,21 @@ impl Workspace {
     }
 
     /// App keybinds and tab shortcuts, ahead of the editor (capture phase).
+    pub(crate) fn can_use_tray_actions(&self) -> bool {
+        !self.working
+            && self.prompt.is_none()
+            && self.settings.is_none()
+            && self.share.dialog.is_none()
+            && self.share.capacity.is_none()
+            && self.share.joining.is_none()
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher.is_some() {
+            self.switcher_key(event, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if !event.is_held && event.keystroke.key == "escape" {
             if self.search.is_some() {
                 self.close_search(true, window, cx);
@@ -1357,23 +1385,7 @@ impl Workspace {
             .unwrap_or_default()
             .action_for(keystroke);
         let handled = if m.control && !m.alt && keystroke.key == "tab" {
-            // Home is a launcher, so Ctrl+Tab still cycles through work tabs.
-            let last = self.tabs.len() - 1;
-            let index = self.index_of(self.selected).unwrap_or(0);
-            let next = if last == 0 {
-                0
-            } else if m.shift {
-                if index <= 1 {
-                    last
-                } else {
-                    index - 1
-                }
-            } else if index == last {
-                1
-            } else {
-                index + 1
-            };
-            self.select_index(next, window, cx);
+            self.begin_switch(m.shift, window, cx);
             true
         } else if action.is_none()
             && m.control
@@ -1744,6 +1756,7 @@ impl Render for Workspace {
             .key_context("VeilWorkspace")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_key_down))
+            .on_modifiers_changed(cx.listener(Self::switch_modifiers))
             .relative()
             .size_full()
             .flex()
@@ -1838,6 +1851,7 @@ impl Render for Workspace {
                 crate::motion::fade_in("settings-scrim-enter", scrim)
             }))
             .children(self.render_search_layers())
+            .children(self.render_switcher(&theme, window, cx))
             .children(self.render_share_layers(&theme, window, cx))
             .children(
                 self.prompt

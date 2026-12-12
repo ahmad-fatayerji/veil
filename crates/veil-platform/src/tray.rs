@@ -73,6 +73,15 @@ pub fn frame(ico: &'static [u8], size: u32) -> Option<&'static [u8]> {
 /// What the tray asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
+    /// Physical cursor position when the Windows tray icon was right-clicked.
+    Menu {
+        x: i32,
+        y: i32,
+    },
+    NewDocument,
+    OpenDocument,
+    Join,
+    Settings,
     /// "Open Veil", or a left click on the icon.
     ShowMain,
     /// "Show overlay" / "Hide overlay".
@@ -116,13 +125,18 @@ impl Tray {
             .with_id("veil")
             .with_tooltip("Veil")
             .with_menu(Box::new(menu))
-            .with_menu_on_left_click(false);
+            .with_menu_on_left_click(false)
+            .with_menu_on_right_click(!cfg!(windows));
         builder = builder.with_icon(
             tray_icon(theme)
                 .ok_or_else(|| PlatformError::native("Could not load the tray icon."))?,
         );
         let icon = builder.build().map_err(PlatformError::native)?;
         Ok(Self { icon, overlay })
+    }
+
+    pub fn show_fallback(&self) {
+        self.icon.show_menu();
     }
 
     pub fn set_overlay_visible(&self, visible: bool) {
@@ -153,12 +167,20 @@ pub fn on_command(handler: impl Fn(TrayCommand) + Send + Sync + 'static) {
     })));
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if let TrayIconEvent::Click {
-            button: MouseButton::Left,
+            button,
+            position,
             button_state: MouseButtonState::Up,
             ..
         } = event
         {
-            handler(TrayCommand::ShowMain);
+            match button {
+                MouseButton::Left => handler(TrayCommand::ShowMain),
+                MouseButton::Right if cfg!(windows) => handler(TrayCommand::Menu {
+                    x: position.x as i32,
+                    y: position.y as i32,
+                }),
+                _ => {}
+            }
         }
     }));
 }

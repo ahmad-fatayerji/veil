@@ -91,16 +91,29 @@ fn closing_the_last_tab_leaves_home(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn ctrl_tab_cycles(cx: &mut TestAppContext) {
+fn ctrl_tab_previews_then_commits_on_release(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     new_documents(&workspace, 3, cx);
+    let release = |cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ModifiersChangedEvent {
+            modifiers: Modifiers::none(),
+            capslock: Default::default(),
+        })
+    };
+    cx.simulate_keystrokes("ctrl-tab");
+    assert!(cx.debug_bounds("tab-switcher").is_some());
     assert_eq!(selected_work_index(&workspace, cx), 2);
-    cx.simulate_keystrokes("ctrl-tab");
-    assert_eq!(selected_work_index(&workspace, cx), 0, "wraps forward");
-    cx.simulate_keystrokes("ctrl-tab");
+    release(cx);
     assert_eq!(selected_work_index(&workspace, cx), 1);
-    cx.simulate_keystrokes("ctrl-shift-tab ctrl-shift-tab");
-    assert_eq!(selected_work_index(&workspace, cx), 2, "wraps backward");
+    cx.simulate_keystrokes("ctrl-tab");
+    release(cx);
+    assert_eq!(selected_work_index(&workspace, cx), 2, "quick toggle");
+    cx.simulate_keystrokes("ctrl-tab ctrl-tab escape");
+    release(cx);
+    assert_eq!(selected_work_index(&workspace, cx), 2, "cancel");
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    release(cx);
+    assert_eq!(selected_work_index(&workspace, cx), 0, "wraps backward");
 }
 
 #[gpui::test]

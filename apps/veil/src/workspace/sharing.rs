@@ -892,6 +892,7 @@ impl Workspace {
             return;
         };
         let new_id = document.id;
+        self.switcher = None;
         self.tabs[index] = document;
         if self.selected == id {
             self.selected = new_id;
