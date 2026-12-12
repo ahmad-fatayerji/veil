@@ -72,9 +72,12 @@ test('artifact transfer verifies files before restoring and refuses a missing ex
   const binary = join(root, 'target/release/veil-desktop.exe');
   const artifact = join(root, 'target/native-build');
   mkdirSync(dirname(binary), { recursive: true });
-  writeFileSync(binary, bytes);
+  const gpui = join(root, 'target/release/veil.exe');
+  writeFileSync(binary, 'stale legacy executable');
+  assert.throws(() => nativeBuildArtifact('create', artifact, root, env), /ENOENT/);
+  writeFileSync(gpui, bytes);
   nativeBuildArtifact('create', artifact, root, env);
-  rmSync(binary);
+  rmSync(gpui);
   nativeBuildArtifact('restore', artifact, root, { ...env, GITHUB_RUN_ATTEMPT: '2' });
   assert.deepEqual(readFileSync(binary), bytes);
   const savedMetadata = JSON.parse(readFileSync(join(artifact, 'native-build.json'), 'utf8'));

@@ -7,6 +7,7 @@ export const checkNames = [
   'javascript',
   'release',
   'rust',
+  'document',
   'desktop',
   'integration',
   'networking',
@@ -27,12 +28,15 @@ export function planChecks(paths, full = false) {
       continue;
     }
     plan.javascript = true;
-    if (/^(apps\/desktop\/src-tauri\/|packages\/(host|release-verifier)\/)/.test(path)) {
+    if (
+      /^(apps\/desktop\/src-tauri\/|apps\/veil\/|packages\/(host|release-verifier)\/)/.test(path)
+    ) {
       plan.rust = true;
+      plan.document = true;
       plan.desktop = true;
       plan.integration = true;
       if (/packages\/release-verifier\/|updates|tauri\.conf/.test(path)) plan.release = true;
-      if (/network|signaling|credential|src\/lib\.rs$/.test(path)) plan.networking = true;
+      if (/network|sharing|signaling|credential|src\/lib\.rs$/.test(path)) plan.networking = true;
     } else if (/^(apps\/|packages\/(ui|editor)\/|tests\/e2e\/)/.test(path)) {
       plan.integration = true;
     } else if (/^packages\/(collaboration|protocol)\//.test(path)) {

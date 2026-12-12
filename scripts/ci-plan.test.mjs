@@ -32,10 +32,15 @@ test('docs, UI, collaboration, native and tooling changes select their dependenc
     'formatting',
     'javascript',
     'rust',
+    'document',
     'desktop',
     'integration',
   ]);
   assert.ok(planChecks(['apps/desktop/src-tauri/src/network.rs']).networking);
+  assert.ok(planChecks(['apps/veil/src/workspace/mod.rs']).rust);
+  assert.ok(planChecks(['apps/veil/src/sharing/mod.rs']).networking);
+  assert.ok(planChecks(['apps/veil/src/updates/service.rs']).release);
+  assert.ok(planChecks(['crates/veil-doc/src/doc.rs']).document);
   assert.ok(planChecks(['apps/desktop/src-tauri/src/updates.rs']).release);
   for (const path of [
     'pnpm-lock.yaml',
