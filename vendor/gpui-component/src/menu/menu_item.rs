@@ -1,3 +1,5 @@
+// Modified for Veil (see vendor/README.md): items can leave their highlight
+// background to the menu's gliding highlight.
 use crate::{ActiveTheme, Disableable, StyledExt, h_flex};
 use gpui::{
     AnyElement, App, Background, ClickEvent, ElementId, InteractiveElement, IntoElement,
@@ -19,6 +21,9 @@ pub(crate) struct MenuItemElement {
     disabled: bool,
     danger: bool,
     selected: bool,
+    /// The menu draws the highlight itself, as one shape gliding between
+    /// items, so the item only changes its text colour.
+    glided: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
@@ -38,6 +43,7 @@ impl MenuItemElement {
             disabled: false,
             danger: false,
             selected: false,
+            glided: false,
             checked: None,
             on_click: None,
             on_hover: None,
@@ -48,6 +54,12 @@ impl MenuItemElement {
     /// Set ListItem as the selected item style.
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Leave the highlight background to the menu's gliding highlight.
+    pub(crate) fn glided(mut self, glided: bool) -> Self {
+        self.glided = glided;
         self
     }
 
@@ -170,10 +182,15 @@ impl RenderOnce for MenuItemElement {
                 // Not `group_hover` on the item's own group: GPUI styles an
                 // element before registering its group, and that fallback keeps
                 // the pointer's item lit after a key moves the highlight away.
+                let glided = self.glided;
                 this.when(self.danger, |this| this.text_color(cx.theme().danger))
-                    .hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
+                    .hover(|this| {
+                        let this = this.text_color(highlight_fg);
+                        if glided { this } else { this.bg(highlight_bg) }
+                    })
                     .when(self.selected, |this| {
-                        this.bg(highlight_bg).text_color(highlight_fg)
+                        let this = this.text_color(highlight_fg);
+                        if glided { this } else { this.bg(highlight_bg) }
                     })
                     .when_some(self.on_click, |this, on_click| {
                         this.on_mouse_down(MouseButton::Left, move |_, _, cx| {

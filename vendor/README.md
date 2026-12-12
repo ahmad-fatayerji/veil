@@ -10,7 +10,8 @@ through `[patch.crates-io]` in the root `Cargo.toml` and excludes it from the
 workspace, so `cargo fmt --all` and `cargo clippy --workspace` do not touch it.
 
 Removed from the published crate: `Cargo.lock`, `Cargo.toml.orig` and the
-registry markers. Changes to upstream files, each marked in the source:
+registry markers. Changes to upstream files, each of which starts with a
+"Modified for Veil" note:
 
 - `src/menu/popup_menu.rs`, `src/menu/menu_item.rs`: one menu highlight that
   glides between items with the tooltip's 200 ms `ease_in_out_cubic` move,

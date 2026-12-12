@@ -1,3 +1,4 @@
+// Modified for Veil (see vendor/README.md): the gliding menu highlight.
 use crate::ThemeStyled as _;
 use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use crate::actions::{SelectLeft, SelectRight};
@@ -16,10 +17,21 @@ use gpui::{
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
+use gpui::{Background, ElementId, point};
+use gpui_base::animation::{EffectTransition, ease_in_out_cubic, ease_out_cubic};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 use std::rc::Rc;
 
 const CONTEXT: &str = "PopupMenu";
+/// Children of the items container drawn before the items: an empty anchor
+/// at the content origin that items are measured from, and the highlight.
+const GLIDE_CHILDREN: usize = 2;
+/// The items container's padding, which the highlight's offsets add back.
+const ITEMS_PADDING: Rems = rems(0.25);
+/// The tooltip's switch slide and enter fade (`crate::tooltip`).
+const GLIDE_DURATION: Duration = Duration::from_millis(200);
+const GLIDE_ENTER_DURATION: Duration = Duration::from_millis(150);
 
 /// How many frames a newly opened scrollable menu waits for its items to be
 /// measured before it gives up scrolling to the checked item.
@@ -363,6 +375,15 @@ pub struct PopupMenu {
     scroll_to_checked_frames: u8,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
+    /// The selection the highlight last followed, the item it glides from,
+    /// and a count that restarts the animation each time it moves.
+    glide_target: Option<usize>,
+    glide_from: Option<usize>,
+    glide_epoch: u64,
+    /// The item the highlight last lit, and when the selection left it for
+    /// none: the gaps between items, or the pointer leaving the menu.
+    glide_lit: Option<usize>,
+    glide_left_at: Option<Instant>,
     /// The side of its parent menu this submenu is on, as last drawn.
     side: Side,
 
@@ -407,6 +428,11 @@ impl PopupMenu {
             scrollable: false,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
             scroll_handle: ScrollHandle::default(),
+            glide_target: None,
+            glide_from: None,
+            glide_epoch: 0,
+            glide_lit: None,
+            glide_left_at: None,
             external_link_icon: true,
             size: Size::default(),
             side: Side::Right,
@@ -1016,7 +1042,7 @@ impl PopupMenu {
     fn set_selected_index(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.selected_index != Some(ix) {
             self.selected_index = Some(ix);
-            self.scroll_handle.scroll_to_item(ix);
+            self.scroll_handle.scroll_to_item(ix + GLIDE_CHILDREN);
             cx.notify();
         }
     }
@@ -1037,8 +1063,8 @@ impl PopupMenu {
             return;
         }
 
-        // Only a trailing separator is not rendered, so an item's index is
-        // also its index among the scroll container's children.
+        // Only a trailing separator is not rendered, so an item's index plus
+        // the highlight before it is its index among the container's children.
         let checked_ix = self.menu_items.iter().position(|item| item.is_checked());
         let Some(ix) = checked_ix.filter(|ix| *ix > 0) else {
             self.scroll_to_checked_frames = 0;
@@ -1046,8 +1072,8 @@ impl PopupMenu {
         };
 
         match (
-            self.scroll_handle.bounds_for_item(0),
-            self.scroll_handle.bounds_for_item(ix),
+            self.scroll_handle.bounds_for_item(GLIDE_CHILDREN),
+            self.scroll_handle.bounds_for_item(ix + GLIDE_CHILDREN),
         ) {
             (Some(first), Some(checked)) => {
                 self.scroll_to_checked_frames = 0;
@@ -1337,6 +1363,143 @@ impl PopupMenu {
         Some(item_icon(icon))
     }
 
+    /// The highlight's colour for item `ix`, or `None` where nothing lights.
+    fn glide_background(&self, ix: usize, cx: &App) -> Option<Background> {
+        match self.menu_items.get(ix)? {
+            PopupMenuItem::Item {
+                disabled: false,
+                danger,
+                ..
+            } => Some(if *danger {
+                cx.theme().danger.opacity(0.12).into()
+            } else {
+                cx.theme().tokens.accent.into()
+            }),
+            PopupMenuItem::ElementItem {
+                disabled: false, ..
+            }
+            | PopupMenuItem::Submenu {
+                disabled: false, ..
+            } => Some(cx.theme().tokens.accent.into()),
+            _ => None,
+        }
+    }
+
+    /// One highlight for the whole menu that glides from the item it was on
+    /// to the next, the way a tooltip glides between buttons: the same 200 ms
+    /// `ease_in_out_cubic` move, growing or shrinking to the new item's
+    /// height. Coming from no item it fades in as a tooltip enters. It is the
+    /// first child of the items container, so it paints under the items.
+    fn render_glide(
+        &mut self,
+        options: RenderOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.selected_index != self.glide_target {
+            let next = self
+                .selected_index
+                .filter(|&ix| self.glide_background(ix, cx).is_some());
+            match next {
+                Some(next) => {
+                    // Crossing a gap between items still glides.
+                    let recent = self
+                        .glide_left_at
+                        .is_none_or(|at| at.elapsed() < GLIDE_ENTER_DURATION);
+                    self.glide_from = self.glide_lit.filter(|_| recent);
+                    self.glide_lit = Some(next);
+                    self.glide_left_at = None;
+                }
+                None => {
+                    if self.glide_left_at.is_none() {
+                        self.glide_left_at = Some(Instant::now());
+                    }
+                }
+            }
+            self.glide_target = self.selected_index;
+            self.glide_epoch += 1;
+        }
+        let empty = || div().absolute().into_any_element();
+        let leaving = self
+            .glide_target
+            .filter(|&ix| self.glide_background(ix, cx).is_some())
+            .is_none();
+        let Some(ix) = (if leaving {
+            self.glide_lit
+                .filter(|_| self.glide_left_at.is_some_and(|at| at.elapsed() < GLIDE_ENTER_DURATION))
+        } else {
+            self.glide_target
+        }) else {
+            return empty();
+        };
+        let Some(bg) = self.glide_background(ix, cx) else {
+            return empty();
+        };
+        // Layout bounds, before scrolling, measured in the same frame; the
+        // highlight scrolls with the items it sits under.
+        let padding = ITEMS_PADDING.to_pixels(window.rem_size());
+        let anchor = self.scroll_handle.bounds_for_item(0);
+        let place = |ix: usize| {
+            let anchor = anchor?.origin;
+            self.scroll_handle
+                .bounds_for_item(ix + GLIDE_CHILDREN)
+                .map(|b| Bounds::new(b.origin - anchor + point(padding, padding), b.size))
+        };
+        let Some(to) = place(ix) else {
+            // Items are measured as they are drawn; place it on the next frame.
+            window.request_animation_frame();
+            return empty();
+        };
+        let radius = match self.size {
+            Size::Small => options.radius.half(),
+            _ => options.radius,
+        };
+        let shape = div()
+            .absolute()
+            .top(to.top())
+            .left(to.left())
+            .w(to.size.width)
+            .h(to.size.height)
+            .rounded(radius)
+            .bg(bg);
+        if leaving {
+            // Fades where it was, so the next item can glide from it.
+            if cx.reduce_motion() {
+                return empty();
+            }
+            return EffectTransition::new(GLIDE_ENTER_DURATION)
+                .ease(ease_out_cubic)
+                .fade(1., 0.)
+                .apply(
+                    shape,
+                    ElementId::NamedInteger("menu-glide-leave".into(), self.glide_epoch),
+                )
+                .into_any_element();
+        }
+        if cx.reduce_motion() {
+            return shape.into_any_element();
+        }
+        match self.glide_from.and_then(place) {
+            Some(from) => EffectTransition::new(GLIDE_DURATION)
+                .ease(ease_in_out_cubic)
+                .slide_y(from.top(), to.top())
+                .height(from.size.height, to.size.height)
+                .apply(
+                    shape,
+                    ElementId::NamedInteger("menu-glide".into(), self.glide_epoch),
+                )
+                .into_any_element(),
+            None => EffectTransition::new(GLIDE_ENTER_DURATION)
+                .ease(ease_out_cubic)
+                .fade(0., 1.)
+                .apply(
+                    shape,
+                    ElementId::NamedInteger("menu-glide-enter".into(), self.glide_epoch),
+                )
+                .into_any_element(),
+        }
+    }
+
     fn render_item(
         &self,
         ix: usize,
@@ -1372,6 +1535,7 @@ impl PopupMenu {
             .rounded(radius)
             .items_center()
             .selected(selected)
+            .glided(true)
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 if *hovered {
                     // Pointing elsewhere closes the open submenu; take back
@@ -1713,6 +1877,7 @@ impl Render for PopupMenu {
             check_side: self.check_side,
             radius: cx.theme().radius.min(px(8.)),
         };
+        let highlight = self.render_glide(options, window, cx);
 
         v_flex()
             .id("popup-menu")
@@ -1737,7 +1902,7 @@ impl Render for PopupMenu {
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
+                    .p(ITEMS_PADDING)
                     .gap_y_0p5()
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
@@ -1745,11 +1910,16 @@ impl Render for PopupMenu {
                         Some(max_width) => this.max_w(max_width),
                         None => this.max_w(rems(31.25)),
                     })
+                    // Tracked even when not scrolling: the highlight is placed
+                    // from the item bounds the handle records.
+                    .track_scroll(&self.scroll_handle)
                     .when(self.scrollable, |this| {
-                        this.max_h(max_height)
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll_handle)
+                        this.max_h(max_height).overflow_y_scroll()
                     })
+                    // With no inset it sits where the first item starts, so it
+                    // adds nothing to the scrollable content.
+                    .child(div().absolute().size_0())
+                    .child(highlight)
                     .children(
                         self.menu_items
                             .iter()

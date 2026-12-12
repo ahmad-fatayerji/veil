@@ -1,3 +1,4 @@
+// Modified for Veil (see vendor/README.md): `ManagedTooltipExt` is public.
 use crate::root::WindowState;
 use std::{
     cell::RefCell,
@@ -316,7 +317,10 @@ struct TooltipTrigger {
     bounds: Bounds<Pixels>,
 }
 
-pub(crate) trait ManagedTooltipExt:
+/// Tooltips shown through the shared tooltip layer, which glide from one
+/// trigger to the next. Public in this vendored copy so plain elements, not
+/// only this crate's components, get the glide.
+pub trait ManagedTooltipExt:
     StatefulInteractiveElement + crate::ElementExt + Sized
 {
     fn managed_tooltip(
