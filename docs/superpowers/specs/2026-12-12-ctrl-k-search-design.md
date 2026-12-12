@@ -21,8 +21,8 @@ the keystroke, with no loading state and no flicker.
    scrolls into view, and a counter shows `3 of 7`. Up and Down move between
    matches, and the document follows. Enter takes you to the selected match,
    which is selected in the document, and closes the box. Esc closes the box
-   and puts you back where you were, with the same selection and scroll
-   position. (Revised after the user tried the first build: Enter originally
+   and puts you back where you were, at the same scroll position. Search
+   never moves the caret, so the selection is already where it was. (Revised after the user tried the first build: Enter originally
    stepped to the next match.)
 2. **Matches are shown in context.** A list under the box shows each match with
    its surrounding words and the heading it sits under.
@@ -59,9 +59,10 @@ the keystroke, with no loading state and no flicker.
 
 - Search only what is inside Veil: open tabs, their documents, and Veil's
   actions.
-- The pinned gpui has no unmount hook, so animations play on open only and
-  closing is instant (see `apps/veil/src/motion.rs`). All motion must respect
-  `App::reduce_motion`.
+- The pinned gpui has no unmount hook, so a closed box is kept by the
+  workspace for one short fade (see `apps/veil/src/motion.rs`). All motion
+  must respect `App::reduce_motion`, and no motion may delay input: results,
+  focus and landing happen in the frame of the key press.
 - Windows-first. No change to shared React packages or the Tauri app
   (`apps/desktop`).
 - **Server impact: none.** This is a pure UI change. It does not touch
@@ -109,8 +110,10 @@ The user picked approach 1.
     after a downgrade. Making it rebindable later needs its own storage key.
 - **Pressing it again while the box is open** selects the query text and keeps
   the box open.
-- **Esc** closes the box and restores the editor's selection and scroll
-  position from when it opened. It is added at the top of the existing Esc
+- **Esc** closes the box and restores the editor's scroll position from when
+  it opened, kept as a place in the document so re-measured lines and edits
+  above it do not shift it. Search never changes the selection, so it is not
+  restored; after a mode switch nothing is restored. It is added at the top of the existing Esc
   chain in `on_key_down`.
 - **Up / Down** move the list selection through every row, including actions,
   and wrap at the ends. Page Up / Page Down move by a visible page. When the
@@ -238,8 +241,16 @@ offset map, heading spans}`. It is rebuilt lazily when the doc version
   60 % of the window, scrolling inside. Its surface and border tokens match the
   Share dialog's. There is no full-window dim, so the document stays visible
   while you search.
-- **Open animation:** the existing `motion::FAST` enter, fading and moving
-  4 px down, through `AnimationExt`. Closing is instant.
+- **Open and close:** the existing `motion::FAST` enter, fading and moving
+  4 px down, through `AnimationExt`. Closing plays the reverse (fade out,
+  4 px down) over 140 ms while the box ignores input; everything it caused
+  has already happened.
+- **Morphs (added after the first build, at the user's request):** the
+  list's height follows its content with the `motion::LEAD` spring, so the
+  box grows and shrinks instead of snapping; the counter fades up when its
+  value changes; in the editor the current match's highlight glides from the
+  previous match over 150 ms when that was on screen, and fades in
+  otherwise.
 - **The selected row** uses the existing morph (`motion::LEAD` / `TRAIL`
   springs from "morph selections between options"), so the highlight slides
   between rows instead of jumping.
