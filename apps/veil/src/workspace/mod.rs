@@ -323,6 +323,9 @@ impl Workspace {
                 &editor,
                 window,
                 move |w, editor, event: &EditorEvent, window, cx| {
+                    if matches!(event, EditorEvent::Focused) {
+                        w.dismiss_search(cx);
+                    }
                     let active =
                         window.is_window_active() && editor.focus_handle(cx).is_focused(window);
                     w.on_editor_event(id, editor, event, active, cx)

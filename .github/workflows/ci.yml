@@ -178,7 +178,7 @@ jobs:
         run: node scripts/native-build-diagnostics.mjs
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked --timings -- -D warnings
-      - run: cargo test --workspace --exclude veil-doc --locked --timings
+      - run: cargo test --workspace --exclude veil-doc --locked --timings --no-fail-fast
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -63,7 +63,8 @@ test('all document tests run in parallel with the rest of the Rust workspace', (
   const { rust, document, javascript } = workflow('ci').jobs;
   assert.ok(
     rust.steps.some(
-      (s) => s.run === 'cargo test --workspace --exclude veil-doc --locked --timings',
+      (s) =>
+        s.run === 'cargo test --workspace --exclude veil-doc --locked --timings --no-fail-fast',
     ),
   );
   assert.ok(

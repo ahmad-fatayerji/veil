@@ -466,9 +466,14 @@ fn remote_edit_adding_a_match_updates_counter(cx: &mut TestAppContext) {
     let doc = document(&workspace, "x one\n", cx);
     find(&workspace, "x", cx);
     assert_eq!(counter(&workspace, cx), "1 of 1");
-    let end = doc.len();
-    doc.insert(end, "x again\n", veil_doc::Marks::default())
+    let remote = VeilDoc::new();
+    remote.import(&doc.export_snapshot()).unwrap();
+    let before = remote.version();
+    let end = remote.split_block(remote.len() - 1).unwrap();
+    remote
+        .insert(end, "x again", veil_doc::Marks::default())
         .unwrap();
+    doc.import(&remote.export_since(&before).unwrap()).unwrap();
     cx.run_until_parked();
     assert_eq!(counter(&workspace, cx), "1 of 2");
 }

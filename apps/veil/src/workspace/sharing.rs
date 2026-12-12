@@ -543,9 +543,6 @@ impl Workspace {
         active: bool,
         cx: &mut Context<Self>,
     ) {
-        if active && matches!(event, EditorEvent::Focused) {
-            self.dismiss_search(cx);
-        }
         if matches!(event, EditorEvent::SelectionChanged) {
             cx.notify();
         }
