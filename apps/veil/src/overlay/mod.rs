@@ -576,8 +576,9 @@ impl Handle {
     }
 }
 
-/// The strip above the text that holds the grab bar and the header.
-const STRIP_HEIGHT: f32 = 28.;
+/// Leave a resize band's worth of space above and below the header buttons.
+const HEADER_BUTTON_SIZE: f32 = 20.;
+const STRIP_HEIGHT: f32 = HEADER_BUTTON_SIZE + 2. * EDGE;
 /// The edge and corner resize zones (`resize_handles`): the header's
 /// controls stay clear of them so a press never resizes by surprise.
 const EDGE: f32 = 6.;
@@ -999,11 +1000,7 @@ impl OverlayView {
             .flex_shrink_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                Button::new("overlay-more")
-                    .ghost()
-                    .xsmall()
-                    .icon(icon(IconName::Ellipsis, 14., theme.fg_muted))
-                    .tooltip("More")
+                header_button("overlay-more", IconName::Ellipsis, "More", theme)
                     .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                         let view = more_view.clone();
                         let hide = hide_overlay.clone();
@@ -1039,8 +1036,9 @@ impl OverlayView {
             "Hide overlay (use the tray to show again)".to_owned()
         };
         let close_overlay = self.overlay.clone();
-        let close = icon_button("overlay-close", IconName::X, close_tooltip, false, theme)
+        let close = header_button("overlay-close", IconName::X, close_tooltip, theme)
             .flex_shrink_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
                 close_overlay.update(cx, |o, cx| o.set_visible(false, cx));
             });
@@ -1053,6 +1051,7 @@ impl OverlayView {
             .gap(px(4.))
             // Below the top resize band and inside the corner zones.
             .pt(px(EDGE))
+            .pb(px(EDGE - 1.)) // The bottom divider occupies the last pixel.
             .pl(px(CORNER))
             .pr(px(CORNER))
             .bg(theme.surface_raised)
@@ -1159,27 +1158,19 @@ fn dot_color(connection: Connection, theme: &Theme) -> Hsla {
     }
 }
 
-fn icon_button(
+fn header_button(
     id: &'static str,
     glyph: IconName,
     tooltip: impl Into<SharedString>,
-    pressed: bool,
     theme: &Theme,
 ) -> Button {
     Button::new(id)
         .ghost()
         .xsmall()
-        .icon(icon(
-            glyph,
-            14.,
-            if pressed {
-                theme.accent
-            } else {
-                theme.fg_muted
-            },
-        ))
+        .size(px(HEADER_BUTTON_SIZE))
+        .rounded(px(6.))
+        .icon(icon(glyph, 14., theme.fg_muted))
         .tooltip(tooltip.into())
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// Keeps the pointer the default arrow over the whole window: a pointer that
