@@ -606,22 +606,12 @@ mod tests {
         host.doc.insert(0, "base", Marks::default()).unwrap();
         connect(&host, &a, 1);
         connect(&host, &b, 2);
-        eventually("initial sync", || b.doc.text() == host.doc.text()).await;
-
-        let stats = host.sync.connection_stats().await;
-        assert_eq!(stats.len(), 2);
-        assert_eq!(stats[&a.doc.peer_id()].ping_ms, Some(42));
-        assert!(stats.contains_key(&b.doc.peer_id()));
-        let guest = a.sync.connection_stats().await;
-        assert_eq!(guest.len(), 1);
-        assert!(guest.contains_key(&host.doc.peer_id()));
+        eventually("initial sync", || {
+            a.doc.text() == host.doc.text() && b.doc.text() == host.doc.text()
+        })
+        .await;
 
         host.sync.detach(2);
-        assert!(!host
-            .sync
-            .connection_stats()
-            .await
-            .contains_key(&b.doc.peer_id()));
         b.sync.detach(0);
         a.doc.insert(4, " missed", Marks::default()).unwrap();
         b.doc.insert(0, "offline ", Marks::default()).unwrap();
@@ -662,7 +652,20 @@ mod tests {
             .collect();
         assert_eq!(hosts, ["Host"]);
 
+        let stats = host.sync.connection_stats().await;
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[&a.doc.peer_id()].ping_ms, Some(42));
+        assert!(stats.contains_key(&b.doc.peer_id()));
+        let guest = a.sync.connection_stats().await;
+        assert_eq!(guest.len(), 1);
+        assert!(guest.contains_key(&host.doc.peer_id()));
+
         host.sync.detach(2);
+        assert!(!host
+            .sync
+            .connection_stats()
+            .await
+            .contains_key(&b.doc.peer_id()));
         eventually("B's presence is gone", || {
             names(&host) == ["A", "Host"] && names(&a) == ["A", "Host"]
         })

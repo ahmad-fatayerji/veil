@@ -241,6 +241,21 @@ fn recovery_switch_turns_recovery_on(cx: &mut TestAppContext) {
     let (workspace, _, cx) = open(&dir, cx);
     settings(&workspace, Section::General, cx);
     assert!(!workspace.read_with(cx, |w, _| w.recovery_enabled()));
+    // The appearance controls above Documents can push the switch below
+    // the viewport. Bring it into view before dispatching a real click.
+    let content = cx.debug_bounds("settings-content").unwrap();
+    let toggle = cx.debug_bounds("restore-tabs").unwrap();
+    if toggle.bottom() > content.bottom() {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: content.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                gpui::px(0.),
+                content.center().y - toggle.center().y,
+            )),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
     click("restore-tabs", cx);
     assert!(workspace.read_with(cx, |w, _| w.recovery_enabled()));
     assert!(

@@ -300,6 +300,9 @@ fn closing_the_current_tab_closes_search(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clicking_into_the_document_closes_search(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
+    // GPUI only delivers focus transitions to the active window.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     document(&workspace, "one budget\n", cx);
     find(&workspace, "budget", cx);
     workspace.update_in(cx, |w, window, cx| {

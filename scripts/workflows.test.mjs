@@ -240,6 +240,17 @@ test('stable publication skips validation only when identical full validation is
 
 test('relay transports run as parallel network regression jobs', () => {
   const job = workflow('ci').jobs.networking;
+  const server = job.steps.find((step) => step.with?.repository === 'ahmad-fatayerji/veil-server');
+  assert.match(server.with.ref, /^[a-f0-9]{40}$/);
+  assert.equal(server.with.path, '.ci/veil-server');
+  assert.equal(job.env.VEIL_SERVER_SOURCE, '${{ github.workspace }}/.ci/veil-server');
+  assert.ok(
+    job.steps.some(
+      (step) =>
+        step.run?.startsWith('cmp ') &&
+        step.run.includes('.ci/veil-server/fixtures/signaling-v2.json'),
+    ),
+  );
   assert.deepEqual(job.strategy.matrix.transport, ['udp', 'tcp']);
   assert.equal(job.strategy['fail-fast'], false);
   assert.equal(job.env.VEIL_TURN_TRANSPORT, '${{ matrix.transport }}');

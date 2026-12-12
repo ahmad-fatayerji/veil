@@ -303,7 +303,7 @@ jobs:
         transport: [udp, tcp]
     env:
       VEIL_NETWORK_MODE: ${{ needs.plan.outputs.extended == 'true' && 'full' || 'smoke' }}
-      VEIL_SERVER_SOURCE: ${{ github.workspace }}/target/server-source
+      VEIL_SERVER_SOURCE: ${{ github.workspace }}/.ci/veil-server
       VEIL_TURN_TRANSPORT: ${{ matrix.transport }}
     steps:
       - uses: actions/checkout@v7
@@ -313,14 +313,17 @@ jobs:
         with:
           repository: ahmad-fatayerji/veil-server
           ref: 837d7e89c3c808418e02409323ff708a5647b447
-          path: target/server-source
+          # The app cache owns target/. Keep the pinned source outside both
+          # cached build directories so cache restoration cannot replace it.
+          path: .ci/veil-server
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: linux-signaling-v1
+          shared-key: linux-signaling-v2
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: |
-            target/server-source -> target
+            .ci/veil-server -> target
             . -> target
       - uses: actions/setup-node@v7
         with:
@@ -331,8 +334,8 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - name: Require identical public protocol fixture
-        run: cmp packages/protocol/fixtures/signaling-v2.json target/server-source/fixtures/signaling-v2.json
-      - run: cargo build --manifest-path target/server-source/Cargo.toml --locked
+        run: cmp packages/protocol/fixtures/signaling-v2.json .ci/veil-server/fixtures/signaling-v2.json
+      - run: cargo build --manifest-path .ci/veil-server/Cargo.toml --locked
       - name: Native sessions against the pinned server
         if: matrix.transport == 'udp'
         run: cargo test -p veil-net --test session --locked

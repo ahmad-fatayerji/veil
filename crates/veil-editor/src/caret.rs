@@ -68,7 +68,7 @@ impl Glide {
     /// Where the caret is drawn at `now`.
     fn position(&self, now: Instant) -> (Bounds<Pixels>, bool) {
         let t = now.saturating_duration_since(self.started).as_secs_f32() / MOVE.as_secs_f32();
-        if t >= 1. {
+        if self.from == self.to || t >= 1. {
             return (self.to, false);
         }
         let e = in_out(t.max(0.));
@@ -113,6 +113,9 @@ impl Glide {
 
 /// CSS `ease`, `cubic-bezier(0.25, 0.1, 0.25, 1)`.
 fn css_ease(x: f32) -> f32 {
+    if x <= 0. || x >= 1. {
+        return x.clamp(0., 1.);
+    }
     const X1: f32 = 0.25;
     const Y1: f32 = 0.1;
     const X2: f32 = 0.25;
