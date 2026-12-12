@@ -19,6 +19,25 @@ use crate::{
     ui::{icon, kbd, IconName},
 };
 
+/// Reserve the same outline on every tab so selection never shifts the label.
+fn tab_frame(active: bool, theme: &Theme) -> gpui::Div {
+    div()
+        .h(px(32.))
+        .rounded_t(px(8.))
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(theme.accent.opacity(if active { 0.85 } else { 0. }))
+        .when(active, |d| d.bg(theme.bg))
+        .when(!active, |d| {
+            d.hover(|s| {
+                s.bg(theme.hover)
+                    .text_color(theme.fg)
+                    .border_color(theme.accent.opacity(0.28))
+            })
+        })
+}
+
 /// `connectionStates`: the label and tone of a tab's connection.
 pub(crate) fn connection(workspace: &Workspace, tab: &Tab) -> Option<(&'static str, Tone)> {
     Some(match workspace.connection(tab.id) {
@@ -136,7 +155,7 @@ pub(super) fn render(
                     w.request_close(id, window, cx)
                 }))
         };
-        div()
+        tab_frame(active, theme)
             .id(("tab", id.0))
             .debug_selector(move || format!("tab-{index}"))
             .group(group.clone())
@@ -147,14 +166,8 @@ pub(super) fn render(
             .w(px(200.))
             .flex_shrink(1.)
             .min_w(px(96.))
-            .h(px(32.))
-            .rounded_tl(px(8.))
-            .rounded_tr(px(8.))
             .text_color(if active { theme.fg } else { theme.fg_muted })
-            .when(active, |d| d.flex_shrink_0().bg(theme.bg))
-            .when(!active, |d| {
-                d.hover(|s| s.bg(theme.hover).text_color(theme.fg))
-            })
+            .when(active, |d| d.flex_shrink_0())
             .child(
                 div()
                     .flex()
@@ -216,7 +229,7 @@ pub(super) fn render(
         .min_w_0()
         .flex_shrink(1.)
         .child(
-            div()
+            tab_frame(active_home, theme)
                 .id("home-tab")
                 .debug_selector(|| "home-tab".into())
                 .flex_none()
@@ -224,13 +237,8 @@ pub(super) fn render(
                 .items_center()
                 .justify_center()
                 .w(px(40.))
-                .h(px(32.))
                 .mr(px(2.))
-                .rounded_t(px(8.))
-                .when(active_home, |d| d.bg(theme.bg))
-                .when(!active_home, |d| {
-                    d.cursor_pointer().hover(|s| s.bg(theme.hover))
-                })
+                .when(!active_home, |d| d.cursor_pointer())
                 .child(icon(
                     IconName::House,
                     16.,
