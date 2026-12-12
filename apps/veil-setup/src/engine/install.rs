@@ -159,8 +159,16 @@ fn extract(
 fn replace(from: &tempfile::TempPath, to: &Path) -> Result<(), Failure> {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_NORMAL, MOVEFILE_REPLACE_EXISTING,
+        MOVEFILE_WRITE_THROUGH,
     };
+    // tempfile marks its files temporary; a rename would keep that.
+    // SAFETY: a valid, NUL-terminated wide string.
+    unsafe { SetFileAttributesW(&HSTRING::from(from.as_os_str()), FILE_ATTRIBUTE_NORMAL) }
+        .map_err(|e| Failure::Io {
+            step: "replace Veil's files",
+            error: e.into(),
+        })?;
     // SAFETY: both arguments are valid, NUL-terminated wide strings.
     unsafe {
         MoveFileExW(
@@ -179,6 +187,15 @@ pub(crate) fn notify_associations() {
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     // SAFETY: SHCNE_ASSOCCHANGED takes no item pointers.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
+/// Starts Veil in its own folder, never in setup's (a USB stick, Downloads).
+pub fn launch(exe: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    if let Some(folder) = exe.parent() {
+        command.current_dir(folder);
+    }
+    command
 }
 
 #[cfg(test)]
@@ -419,5 +436,28 @@ pub(crate) mod tests {
         assert!(matches!(failure, Failure::NotAllowed));
         assert_eq!(failure.exit() as i32, 2);
         assert!(!elsewhere.path().join("Veil").exists());
+    }
+
+    #[test]
+    fn installed_files_are_not_marked_temporary() {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+        let s = Sandbox::new();
+        run(&s, &opts(&s), Some(4), &AtomicBool::new(false)).unwrap();
+        for name in ["veil-desktop.exe", "uninstall.exe"] {
+            let attributes = std::fs::metadata(s.layout.default_dir.join(name))
+                .unwrap()
+                .file_attributes();
+            assert_eq!(attributes & FILE_ATTRIBUTE_TEMPORARY, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn veil_starts_in_its_own_folder() {
+        let exe = Path::new("C:\\Apps\\Veil\\veil-desktop.exe");
+        assert_eq!(
+            launch(exe).get_current_dir(),
+            Some(Path::new("C:\\Apps\\Veil"))
+        );
     }
 }

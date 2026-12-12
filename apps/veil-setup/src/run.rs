@@ -1,6 +1,5 @@
 //! Silent runs, the single-instance lock, and the uninstaller's relaunch.
 
-use std::ffi::OsString;
 use std::io;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -76,7 +75,7 @@ pub fn run_silent(layout: &Layout, payload: &dyn Payload, args: &Args, log: &Log
     }
     log.line("Installed.");
     if args.relaunch && !layout.is_preview() {
-        if let Err(e) = std::process::Command::new(dir.join(EXE)).spawn() {
+        if let Err(e) = crate::engine::install::launch(&dir.join(EXE)).spawn() {
             log.line(&format!("Couldn't start Veil: {e}"));
         }
     }
@@ -109,17 +108,17 @@ pub fn run_uninstall_silent(layout: &Layout, dir: &Path, log: &Log) -> Exit {
 
 /// An uninstaller can't delete itself, so it runs from a copy in %TEMP%,
 /// as NSIS uninstallers do. The copy is left behind.
-pub fn relaunch_from_temp(dir: &Path, args: &[OsString]) -> io::Result<()> {
+pub fn relaunch_from_temp(dir: &Path, args: &Args) -> io::Result<()> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let copy: PathBuf = std::env::temp_dir().join(format!("veil-uninstall-{nanos}.exe"));
     std::fs::copy(std::env::current_exe()?, &copy)?;
-    let mut place = OsString::from("_?=");
-    place.push(dir.as_os_str());
+    // Run from %TEMP% so the install folder isn't held open as the copy's
+    // working directory, which would stop it from being removed.
     std::process::Command::new(copy)
-        .args(args)
-        .arg(place)
+        .args(crate::cli::relaunch_args(args, dir))
+        .current_dir(std::env::temp_dir())
         .spawn()?;
     Ok(())
 }

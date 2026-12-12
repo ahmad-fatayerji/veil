@@ -63,6 +63,11 @@ fn remove_value(layout: &Layout, key: &str, name: &str) -> io::Result<()> {
     }
 }
 
+/// Registry comparisons ignore case, as NSIS's did.
+fn is(value: Option<String>, expected: &str) -> bool {
+    value.is_some_and(|v| v.eq_ignore_ascii_case(expected))
+}
+
 fn exe(dir: &Path) -> String {
     dir.join(EXE).to_string_lossy().into_owned()
 }
@@ -125,21 +130,30 @@ pub fn write_identity(layout: &Layout, dir: &Path, version: &str, size_kib: u32)
 pub fn remove_identity(layout: &Layout, dir: &Path) -> io::Result<()> {
     let command = command(dir);
     set_startup(layout, dir, false)?;
-    if read(layout, &format!(r"{SCHEME}\shell\open\command"), "").as_deref() == Some(&command) {
+    if is(
+        read(layout, &format!(r"{SCHEME}\shell\open\command"), ""),
+        &command,
+    ) {
         remove_tree(layout, SCHEME)?;
     }
-    if read(layout, &format!(r"{MARKDOWN}\shell\open\command"), "").as_deref() == Some(&command) {
+    if is(
+        read(layout, &format!(r"{MARKDOWN}\shell\open\command"), ""),
+        &command,
+    ) {
         remove_value(layout, OPEN_WITH, PROG_ID)?;
         remove_tree(layout, MARKDOWN)?;
     }
-    if read(layout, &format!(r"{APP}\shell\open\command"), "").as_deref() == Some(&command) {
+    if is(
+        read(layout, &format!(r"{APP}\shell\open\command"), ""),
+        &command,
+    ) {
         remove_tree(layout, APP)?;
     }
     let location = format!("\"{}\"", dir.to_string_lossy());
-    if read(layout, ARP, "InstallLocation").as_deref() == Some(&location) {
+    if is(read(layout, ARP, "InstallLocation"), &location) {
         remove_tree(layout, ARP)?;
     }
-    if read(layout, LOCATION, "").as_deref() == Some(&*dir.to_string_lossy()) {
+    if is(read(layout, LOCATION, ""), &dir.to_string_lossy()) {
         remove_value(layout, LOCATION, "")?;
         if let Ok(key) = CURRENT_USER.open(path(layout, LOCATION)) {
             let empty = key.keys().map_or(false, |mut k| k.next().is_none())
@@ -163,7 +177,7 @@ pub fn set_startup(layout: &Layout, dir: &Path, on: bool) -> io::Result<()> {
     let value = format!("\"{}\" --autostart", exe(dir));
     if on {
         create(layout, RUN)?.set_string("Veil", &value)?;
-    } else if startup(layout).as_deref() == Some(&value) {
+    } else if is(startup(layout), &value) {
         remove_value(layout, RUN, "Veil")?;
     }
     Ok(())
@@ -319,5 +333,20 @@ mod tests {
         assert_eq!(startup(&s.layout), Some(expected));
         set_startup(&s.layout, &dir, false).unwrap();
         assert!(startup(&s.layout).is_none());
+    }
+
+    #[test]
+    fn ownership_ignores_case_like_nsis() {
+        let s = Sandbox::new();
+        let dir = installed_dir(&s);
+        write_identity(&s.layout, &dir, "1.2.3", 42).unwrap();
+        set_startup(&s.layout, &dir, true).unwrap();
+        let shouted = std::path::PathBuf::from(dir.to_string_lossy().to_uppercase());
+        remove_identity(&s.layout, &shouted).unwrap();
+        for key in [ARP, SCHEME, MARKDOWN, APP] {
+            assert!(s.key(key).is_none(), "{key}");
+        }
+        assert!(startup(&s.layout).is_none());
+        assert!(s.string(r"veil\Veil", "").is_none());
     }
 }

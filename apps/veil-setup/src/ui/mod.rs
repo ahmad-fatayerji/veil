@@ -209,7 +209,7 @@ impl Setup {
             Screen::Waiting => self.cancel.store(true, Ordering::SeqCst),
             Screen::Working { .. } => {}
             Screen::Done { .. } => {
-                if let Err(e) = std::process::Command::new(self.dir.join(EXE)).spawn() {
+                if let Err(e) = crate::engine::install::launch(&self.dir.join(EXE)).spawn() {
                     self.log.line(&format!("Couldn't start Veil: {e}"));
                 }
                 window.remove_window();

@@ -32,33 +32,39 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
 }
 
 /// Clears Veil's settings, keeping recovery data and never touching
-/// anything that is or contains `install_dir`.
+/// anything that is or contains `install_dir`. Removes everything it can and
+/// returns the first error.
 pub fn remove_settings(layout: &Layout, install_dir: &Path) -> io::Result<()> {
     let (config, data) = match &layout.profile {
         Profile::User { config, data } => (config, Some(data)),
         Profile::Preview(profile) => (profile, None),
     };
+    let mut first = None;
+    let mut note = |result: io::Result<()>| {
+        if let Err(e) = ignore_missing(result) {
+            first.get_or_insert(e);
+        }
+    };
     if config.is_dir() {
-        for entry in std::fs::read_dir(config)? {
-            let entry = entry?;
+        for entry in std::fs::read_dir(config)?.flatten() {
             let path = entry.path();
             if is_recovery(&entry.file_name().to_string_lossy()) || within(install_dir, &path) {
                 continue;
             }
-            if entry.file_type()?.is_dir() {
-                ignore_missing(std::fs::remove_dir_all(&path))?;
+            if path.is_dir() {
+                note(std::fs::remove_dir_all(&path));
             } else {
-                ignore_missing(std::fs::remove_file(&path))?;
+                note(std::fs::remove_file(&path));
             }
         }
         let _ = std::fs::remove_dir(config);
     }
     if let Some(data) = data.filter(|d| !same_path(d, config)) {
         for name in DATA_SETTINGS {
-            ignore_missing(std::fs::remove_file(data.join(name)))?;
+            note(std::fs::remove_file(data.join(name)));
         }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }
 
 /// The ending of Veil's Credential Manager targets (`<server>.<service>`).
@@ -76,7 +82,8 @@ pub fn credential_suffix(layout: &Layout) -> String {
     }
 }
 
-/// Deletes every generic credential whose target ends in `suffix`.
+/// Deletes every generic credential whose target ends in `suffix`, carrying
+/// on past any that fail. Returns how many were deleted.
 pub fn remove_credentials(suffix: &str) -> io::Result<usize> {
     use windows::Win32::Security::Credentials::{
         CredDeleteW, CredEnumerateW, CredFree, CRED_TYPE_GENERIC,
@@ -100,17 +107,19 @@ pub fn remove_credentials(suffix: &str) -> io::Result<usize> {
         CredFree(list as _);
         targets
     };
+    let mut removed = 0;
     for target in &targets {
         // SAFETY: a valid wide string for a credential just enumerated.
-        unsafe {
+        let deleted = unsafe {
             CredDeleteW(
                 &windows::core::HSTRING::from(target),
                 CRED_TYPE_GENERIC,
                 None,
             )
-        }?;
+        };
+        removed += usize::from(deleted.is_ok());
     }
-    Ok(targets.len())
+    Ok(removed)
 }
 
 #[cfg(test)]

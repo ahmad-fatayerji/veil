@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use crate::engine::identity::{remove_identity, EXE, UNINSTALLER};
 pub use crate::engine::install::Failure;
 use crate::engine::install::{io_step, notify_associations};
+
 use crate::engine::lock::wait_unlocked;
 use crate::engine::settings::{credential_suffix, remove_credentials, remove_settings};
 use crate::engine::shortcut::remove_shortcut_to;
@@ -39,9 +40,11 @@ pub fn uninstall(
     remove_identity(layout, dir).map_err(io_step("unregister Veil"))?;
     remove_shortcut_to(&layout.start_menu_shortcut(dir), &exe);
     remove_shortcut_to(&layout.desktop_shortcut(dir), &exe);
+    // Best effort: Veil is already gone, so a held settings file or one
+    // stubborn credential must not leave the uninstall half done.
     if remove_user_settings {
-        remove_settings(layout, dir).map_err(io_step("remove your settings"))?;
-        remove_credentials(&credential_suffix(layout)).map_err(io_step("remove your sign-ins"))?;
+        let _ = remove_settings(layout, dir);
+        let _ = remove_credentials(&credential_suffix(layout));
     }
     // An uninstaller running in place can't delete itself; that's fine.
     let _ = std::fs::remove_file(dir.join(UNINSTALLER));
@@ -126,5 +129,26 @@ mod tests {
         assert!(matches!(failure, Failure::Busy));
         assert!(dir.join("veil-desktop.exe").exists());
         assert!(installed(&s.layout).is_some());
+    }
+
+    #[test]
+    fn settings_trouble_does_not_stop_the_uninstall() {
+        let s = installed_sandbox();
+        let dir = s.layout.default_dir.clone();
+        let crate::layout::Profile::Preview(profile) = s.layout.profile.clone() else {
+            unreachable!()
+        };
+        std::fs::create_dir_all(&profile).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .share_mode(0)
+            .open(profile.join("app.json"))
+            .unwrap();
+        let result = uninstall(&s.layout, &dir, true, Some(4), &AtomicBool::new(false));
+        drop(held);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(!dir.exists());
+        assert!(installed(&s.layout).is_none());
     }
 }

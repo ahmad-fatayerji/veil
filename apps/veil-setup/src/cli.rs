@@ -58,6 +58,33 @@ pub fn parse(args: &[OsString]) -> Args {
     out
 }
 
+/// The arguments for the log. The updater forwards Veil 1.x's own launch
+/// arguments after `/ARGS`, which can be invitation links carrying keys, so
+/// those are only counted.
+pub fn loggable(args: &[OsString]) -> String {
+    let split = args
+        .iter()
+        .position(|a| a.to_string_lossy().eq_ignore_ascii_case("/ARGS"))
+        .unwrap_or(args.len());
+    let mut line = format!("{:?}", &args[..split]);
+    if split < args.len() {
+        line.push_str(&format!(
+            " and {} forwarded after /ARGS",
+            args.len() - split - 1
+        ));
+    }
+    line
+}
+
+/// What the uninstaller passes to its copy in %TEMP%: only silence and the
+/// folder, so nothing it was given can hide `_?=` from the copy.
+pub fn relaunch_args(args: &Args, dir: &std::path::Path) -> Vec<OsString> {
+    let mut place = OsString::from("_?=");
+    place.push(dir.as_os_str());
+    let silent = args.silent.then(|| OsString::from("/S"));
+    silent.into_iter().chain([place]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +125,28 @@ mod tests {
             [Exit::Ok, Exit::Failed, Exit::NoInstall, Exit::Busy].map(|e| e as i32),
             [0, 1, 2, 32]
         );
+    }
+
+    #[test]
+    fn forwarded_arguments_are_not_logged() {
+        let line = loggable(&os(["/P", "/UPDATE", "/ARGS", "veil://join/secret-key"]));
+        assert!(!line.contains("secret"), "{line}");
+        assert!(
+            line.contains("/UPDATE") && line.contains("1 forwarded"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn relaunch_keeps_its_folder_whatever_it_was_given() {
+        let given = parse(&os(["/S", "/ARGS", "/D=C:\\x"]));
+        let again = parse(&relaunch_args(
+            &given,
+            std::path::Path::new("C:\\T\\Custom Veil"),
+        ));
+        assert!(again.silent);
+        assert_eq!(again.in_place, Some("C:\\T\\Custom Veil".into()));
+        let quiet = parse(&relaunch_args(&parse(&[]), std::path::Path::new("C:\\V")));
+        assert!(!quiet.silent && quiet.in_place.is_some());
     }
 }
