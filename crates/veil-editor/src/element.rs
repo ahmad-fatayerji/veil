@@ -390,6 +390,20 @@ impl Element for EditorElement {
                 });
             }
         });
+        let context = self.editor.clone();
+        let hitbox = prepaint.hitbox.clone();
+        // Before the context menu around the editor opens (it listens
+        // outside, so later in the bubble phase); the press goes on to it.
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble
+                && event.button == MouseButton::Right
+                && hitbox.is_hovered(window)
+            {
+                context.update(cx, |editor, cx| {
+                    editor.context_click(event.position, window, cx)
+                });
+            }
+        });
         let drag = self.editor.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && event.pressed_button == Some(MouseButton::Left) {

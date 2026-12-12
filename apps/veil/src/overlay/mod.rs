@@ -10,18 +10,17 @@
 
 pub mod controls;
 mod strip;
-mod visibility_menu;
 
 use std::path::PathBuf;
 
 use gpui::{
     div, prelude::*, px, AnyWindowHandle, App, Context, Entity, EventEmitter, Global, Hsla,
-    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Subscription, Task, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    MouseButton, MouseDownEvent, SharedString, Subscription, Task, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
+    menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
     Root,
 };
 use veil_editor::{Editor, EditorMode, EditorStyle};
@@ -583,8 +582,6 @@ pub struct OverlayView {
     /// The overlay keeps its own Rich/Markdown choice across documents.
     mode: EditorMode,
     hovered: Option<Handle>,
-    menu: Option<Point<Pixels>>,
-    menu_focus: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -638,14 +635,12 @@ impl OverlayView {
                 }
                 if !this.overlay.read(cx).interactive() {
                     this.hovered = None;
-                    this.menu = None;
                 }
                 cx.notify();
             }),
             cx.observe_global_in::<Theme>(window, |this, window, cx| this.restyle(window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
-                    this.menu = None;
                     this.hovered = None;
                     cx.notify();
                 }
@@ -658,8 +653,6 @@ impl OverlayView {
             editor_observer: None,
             mode: EditorMode::Rich,
             hovered: None,
-            menu: None,
-            menu_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         view.sync(window, cx);
@@ -747,7 +740,6 @@ impl OverlayView {
     }
 
     fn grab(&mut self, handle: Handle, cx: &mut Context<Self>) {
-        self.menu = None;
         let edge = match handle {
             Handle::Move => None,
             Handle::Resize(edge) => Some(edge),
@@ -1142,15 +1134,12 @@ impl Render for OverlayView {
         let overlay = self.overlay.read(cx);
         let opacity = overlay.settings().opacity as f32;
         let click_through = overlay.settings().click_through;
-        let interactive = overlay.interactive();
         let error = overlay
             .error()
             .cloned()
             .or_else(|| overlay.warning().cloned());
-        let menu = self
-            .menu
-            .filter(|_| interactive)
-            .map(|at| visibility_menu::render(at, &self.overlay, &theme, &self.menu_focus, cx));
+        let menu_overlay = self.overlay.clone();
+        let menu_editor = self.editor().cloned();
         div()
             .id("overlay-surface")
             .debug_selector(|| "overlay-surface".into())
@@ -1166,17 +1155,6 @@ impl Render for OverlayView {
             .border_1()
             .border_color(theme.border_strong.opacity(opacity))
             .text_color(theme.fg)
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    if this.overlay.read(cx).interactive() {
-                        window.focus(&this.menu_focus, cx);
-                        this.menu = Some(event.position);
-                        this.overlay.update(cx, |o, cx| o.dismiss_error(cx));
-                        cx.notify();
-                    }
-                }),
-            )
             .child(self.header(&theme, cx))
             .child(self.body(&theme, window, cx))
             .children(error.map(|message| {
@@ -1188,13 +1166,13 @@ impl Render for OverlayView {
                     .child(message)
             }))
             .when(!click_through, |d| d.children(resize_handles(cx)))
-            .children(menu)
-    }
-}
-
-impl OverlayView {
-    pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
-        cx.notify();
+            // Drawn inside this window, so it shares its capture exclusion.
+            .context_menu(move |menu, window, cx| {
+                if !menu_overlay.read(cx).interactive() {
+                    return menu;
+                }
+                menu_overlay.update(cx, |o, cx| o.dismiss_error(cx));
+                crate::document::context_menu::build(menu, menu_editor.as_ref(), window, cx)
+            })
     }
 }

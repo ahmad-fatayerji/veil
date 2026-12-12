@@ -16,14 +16,14 @@ use crate::{
     ui::{icon, kbd, separator, IconName},
 };
 
-struct ToolCommand {
-    label: &'static str,
-    shortcut: Option<&'static str>,
-    icon: IconName,
-    command: fn() -> Command,
+pub(crate) struct ToolCommand {
+    pub(crate) label: &'static str,
+    pub(crate) shortcut: Option<&'static str>,
+    pub(crate) icon: IconName,
+    pub(crate) command: fn() -> Command,
 }
 
-const INLINE: [ToolCommand; 4] = [
+pub(crate) const INLINE: [ToolCommand; 4] = [
     ToolCommand {
         label: "Bold",
         shortcut: Some("Ctrl+B"),
@@ -50,7 +50,7 @@ const INLINE: [ToolCommand; 4] = [
     },
 ];
 
-const BLOCK: [ToolCommand; 6] = [
+pub(crate) const BLOCK: [ToolCommand; 6] = [
     ToolCommand {
         label: "Bulleted list",
         shortcut: Some("Ctrl+Shift+8"),
@@ -93,7 +93,7 @@ const BLOCK: [ToolCommand; 6] = [
     },
 ];
 
-const TEXT_STYLES: [(u8, &str, &str); 4] = [
+pub(crate) const TEXT_STYLES: [(u8, &str, &str); 4] = [
     (0, "Text", "Ctrl+Alt+0"),
     (1, "Heading 1", "Ctrl+Alt+1"),
     (2, "Heading 2", "Ctrl+Alt+2"),
@@ -113,7 +113,7 @@ impl ToolbarState {
         self.pressed.contains(&label)
     }
 
-    fn level(&self) -> u8 {
+    pub(crate) fn level(&self) -> u8 {
         TEXT_STYLES
             .iter()
             .find(|(_, label, _)| *label == self.style)
@@ -165,7 +165,7 @@ impl ToolbarState {
     }
 }
 
-fn run(editor: &Entity<Editor>, command: Command, window: &mut Window, cx: &mut App) {
+pub(crate) fn run(editor: &Entity<Editor>, command: Command, window: &mut Window, cx: &mut App) {
     editor.update(cx, |e, cx| e.run(command, window, cx));
     let handle = gpui::Focusable::focus_handle(editor.read(cx), cx);
     window.focus(&handle, cx);

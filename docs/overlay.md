@@ -23,15 +23,17 @@ Native window-setting commands require the `main` window. The overlay can read s
 ## Verification
 
 The overlay has square corners and a **×** button in its header to hide it without
-ending the document or session. Right-click anywhere inside the overlay
-and choose **Hide overlay**, the only context-menu option. Right-click the main
-document and choose **Show overlay** to bring it back. Editing keyboard shortcuts
-remain available. Both menus use the same app styling and follow the light/dark
-theme, with square corners, matching icons and an accent hover/focus state.
-With capture exclusion enabled, hovering the overlay close button or its menu
-action keeps the default arrow cursor; their visual hover highlights remain.
-The menu stays within its window; Escape, an outside click, scrolling, resizing,
-or the window losing focus dismisses it. Enter or Space activates the focused action.
+ending the document or session. Right-clicking the document in either window
+opens the same context menu: Cut, Copy, Paste and Select all; Bold, Italic,
+Strikethrough and Inline code; **Text style** and **Lists and blocks** submenus
+with the toolbar's commands, checked where they apply; and **Hide overlay** or
+**Show overlay**, whichever changes it. In the overlay that item is always
+**Hide overlay**, and right-clicking its header shows the same menu. A right
+click outside the selection first moves the caret there, so the menu acts on
+the clicked text; a right click inside the selection keeps it. Editing keyboard
+shortcuts remain available.
+The overlay's menu is drawn inside the overlay window and stays within it; Escape
+or an outside click dismisses it, and the arrow keys and Enter choose an item.
 You can also show it from the control panel, the tray,
 or Ctrl+Alt+Shift+V. Ctrl+Alt+V also restores interaction. In click-through mode,
 use these recovery controls before clicking the button. The overlay can hide

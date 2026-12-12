@@ -319,7 +319,7 @@ fn dismiss_visibility_menu(cx: &mut TestAppContext) {
         cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::none());
         cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("overlay-visibility-menu").is_some());
+        assert!(cx.debug_bounds("overlay-visibility-toggle").is_some());
         if escape {
             cx.simulate_keystrokes("escape");
         } else {
@@ -329,7 +329,7 @@ fn dismiss_visibility_menu(cx: &mut TestAppContext) {
             );
         }
         cx.run_until_parked();
-        assert!(cx.debug_bounds("overlay-visibility-menu").is_none());
+        assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
         assert!(h.overlay.read_with(&cx, |o, _| o.settings().visible));
     }
 }
