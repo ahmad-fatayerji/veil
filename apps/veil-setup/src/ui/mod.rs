@@ -17,7 +17,7 @@ use gpui::{
     WindowAppearance, WindowBounds, WindowDecorations, WindowOptions,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::checkbox::Checkbox;
+use gpui_component::switch::Switch;
 use gpui_component::{Root, TitleBar};
 use veil_theme::{system_palette, Theme, FONT_DISPLAY, FONT_UI};
 
@@ -62,7 +62,7 @@ pub fn open(layout: Layout, start: Start, log: Log) -> Exit {
         .run(move |cx| {
             gpui_component::init(cx);
             apply_theme(cx.window_appearance(), cx);
-            let bounds = Bounds::centered(None, size(px(340.), px(400.)), cx);
+            let bounds = Bounds::centered(None, size(px(360.), px(430.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_decorations: Some(WindowDecorations::Client),
@@ -234,6 +234,9 @@ impl Setup {
                 if let Some(chosen) = paths.into_iter().next() {
                     let _ = this.update(cx, |setup, cx| {
                         setup.dir = install_folder(&chosen);
+                        // A preview installs only where it's told to; a
+                        // folder picked here counts.
+                        setup.layout.allow(&setup.dir);
                         cx.notify();
                     });
                 }
@@ -385,34 +388,99 @@ impl Setup {
     }
 }
 
+/// An inline text link, as the app's `ui::link`: accent, underlined and a
+/// step lighter on hover.
 fn link(
     id: &'static str,
     text: &'static str,
-    color: gpui::Hsla,
+    theme: &Theme,
     cx: &mut Context<Setup>,
     on: impl Fn(&mut Setup, &mut Window, &mut Context<Setup>) + 'static,
 ) -> impl IntoElement {
+    let hover = theme.accent_hover;
     div()
         .id(id)
-        .text_size(px(12.))
-        .text_color(color)
+        .text_size(px(13.))
+        .text_color(theme.accent)
         .cursor_pointer()
-        .hover(|s| s.underline())
+        .hover(move |s| s.text_color(hover).underline())
         .on_click(cx.listener(move |setup, _, window, cx| on(setup, window, cx)))
         .child(text)
+}
+
+/// The app's settings card (`settings::card`).
+fn card(theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_raised.blend(theme.fg.opacity(0.02)))
+}
+
+/// One card row, as the app's `settings::row`, sized for a small window.
+fn row(
+    label: &'static str,
+    detail: Option<SharedString>,
+    control: impl IntoElement,
+    first: bool,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .min_h(px(48.))
+        .py(px(10.))
+        .px(px(14.))
+        .when(!first, |d| d.border_t_1().border_color(theme.border))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .min_w_0()
+                .flex_1()
+                .text_left()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
+                .when_some(detail, |d, text| {
+                    d.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.fg_muted)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(text),
+                    )
+                }),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// The app's `.btn` metrics (`ui::ButtonExt::sized`), full width.
+fn sized(button: Button) -> Button {
+    button
+        .w_full()
+        .h(px(32.))
+        .px(px(14.))
+        .rounded(px(6.))
+        .font_weight(FontWeight::MEDIUM)
 }
 
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
-        let muted = |text: SharedString| {
-            div()
-                .text_size(px(12.))
-                .text_color(theme.fg_muted)
-                .child(text)
-        };
         let title_text: SharedString = match &self.screen {
-            Screen::Install => "Veil".into(),
+            Screen::Install => "Install Veil".into(),
             Screen::Update(_) => "Update Veil".into(),
             Screen::Installed(_) => "Veil is installed".into(),
             Screen::Newer(_) => "A newer Veil is installed".into(),
@@ -435,16 +503,15 @@ impl Render for Setup {
             Screen::Update(found) => {
                 Some(format!("Version {} is installed. This is {VERSION}.", version(found)).into())
             }
-            Screen::Installed(found) => {
-                Some(format!("Version {VERSION}, in {}", found.dir.display()).into())
-            }
+            Screen::Installed(_) => Some(format!("Version {VERSION}").into()),
             Screen::Newer(found) => Some(
                 format!("Version {} is installed. This setup is {VERSION}.", version(found)).into(),
             ),
             Screen::Waiting => {
-                Some("Right-click Veil in the system tray and choose Quit.".into())
+                Some("Right-click Veil in the system tray and choose Quit. Setup carries on by itself.".into())
             }
             Screen::Working { .. } => Some(format!("In {}", self.dir.display()).into()),
+            Screen::Done { .. } => Some(format!("In {}", self.dir.display()).into()),
             Screen::ConfirmUninstall { .. } => Some(
                 "Removes the app, its shortcuts and file associations. Your documents stay where they are."
                     .into(),
@@ -453,17 +520,17 @@ impl Render for Setup {
             _ => None,
         };
 
-        let mut body = div()
+        let header = div()
+            .w_full()
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(10.))
-            .px(px(24.))
-            .pb(px(20.))
+            .gap(px(6.))
             .text_center()
             .child(
                 div()
                     .size(px(56.))
+                    .mb(px(6.))
                     .rounded(px(12.))
                     .bg(theme.brand_tile)
                     .border_1()
@@ -485,196 +552,172 @@ impl Render for Setup {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title_text),
             )
-            .when_some(subtitle, |d, text| d.child(muted(text)));
+            .when_some(subtitle, |d, text| {
+                d.child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(theme.fg_muted)
+                        .child(text),
+                )
+            });
 
+        let mut content = div().w_full().flex().flex_col().gap(px(10.));
         match &self.screen {
             Screen::Install => {
-                let folder = div()
-                    .w_full()
-                    .mt(px(6.))
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .gap(px(12.))
+                let change = Button::new("change")
+                    .label("Change")
+                    .h(px(28.))
                     .px(px(10.))
-                    .py(px(6.))
                     .rounded(px(6.))
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.fg_muted)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(self.dir.display().to_string()),
-                    )
-                    .when(!self.layout.is_preview(), |d| {
-                        d.child(link("change", "Change", theme.accent, cx, |s, _, cx| {
-                            s.change_folder(cx)
-                        }))
-                    });
-                body = body.child(folder).child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .text_left()
-                        .gap(px(8.))
-                        .py(px(4.))
-                        .child(
-                            Checkbox::new("startup")
-                                .label("Start Veil when I sign in")
-                                .checked(self.startup)
-                                .on_click(cx.listener(|s, checked: &bool, _, cx| {
-                                    s.startup = *checked;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Checkbox::new("desktop")
-                                .label("Desktop shortcut")
-                                .checked(self.desktop)
-                                .on_click(cx.listener(|s, checked: &bool, _, cx| {
-                                    s.desktop = *checked;
-                                    cx.notify();
-                                })),
-                        ),
+                    .font_weight(FontWeight::MEDIUM)
+                    .on_click(cx.listener(|s, _, _, cx| s.change_folder(cx)));
+                let switch = |id: &'static str, on: bool, set: fn(&mut Setup, bool)| {
+                    Switch::new(id).checked(on).on_click(cx.listener(
+                        move |s, value: &bool, _, cx| {
+                            set(s, *value);
+                            cx.notify();
+                        },
+                    ))
+                };
+                content = content.child(
+                    card(&theme)
+                        .child(row(
+                            "Install location",
+                            Some(self.dir.display().to_string().into()),
+                            change,
+                            true,
+                            &theme,
+                        ))
+                        .child(row(
+                            "Start Veil when I sign in",
+                            None,
+                            switch("startup", self.startup, |s, v| s.startup = v),
+                            false,
+                            &theme,
+                        ))
+                        .child(row(
+                            "Desktop shortcut",
+                            None,
+                            switch("desktop", self.desktop, |s, v| s.desktop = v),
+                            false,
+                            &theme,
+                        )),
                 );
             }
-            Screen::Update(_) if !self.layout.is_preview() => {
-                body = body.child(link(
-                    "whats-new",
-                    "What's new",
-                    theme.accent,
-                    cx,
-                    |_, _, cx| cx.open_url(&whats_new_url(VERSION)),
-                ));
+            Screen::Update(found) | Screen::Installed(found) | Screen::Newer(found) => {
+                content = content.child(card(&theme).child(row(
+                    "Installed in",
+                    Some(found.dir.display().to_string().into()),
+                    div(),
+                    true,
+                    &theme,
+                )));
+                if matches!(self.screen, Screen::Update(_)) && !self.layout.is_preview() {
+                    content = content.child(div().flex().justify_center().child(link(
+                        "whats-new",
+                        "What's new",
+                        &theme,
+                        cx,
+                        |_, _, cx| cx.open_url(&whats_new_url(VERSION)),
+                    )));
+                }
             }
             Screen::Working { done, total, .. } => {
-                let bar = div()
-                    .w_full()
-                    .h(px(4.))
-                    .mt(px(14.))
-                    .rounded(px(2.))
-                    .bg(theme.border_strong)
-                    .overflow_hidden();
                 let fraction = if *total == 0 {
                     0.08
                 } else {
                     *done as f32 / *total as f32
                 };
-                body = body.child(
-                    bar.child(
-                        div()
-                            .h_full()
-                            .rounded(px(2.))
-                            .bg(theme.accent)
-                            .w(relative(fraction.clamp(0.02, 1.))),
-                    ),
+                content = content.child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .mt(px(8.))
+                        .rounded(px(2.))
+                        .bg(theme.border_strong)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded(px(2.))
+                                .bg(theme.accent)
+                                .w(relative(fraction.clamp(0.02, 1.))),
+                        ),
                 );
             }
             Screen::ConfirmUninstall { .. } => {
-                body = body.child(
+                content = content.child(
+                    card(&theme).child(row(
+                        "Also remove my settings and sign-ins",
+                        Some("Recovery data stays.".into()),
+                        Switch::new("remove-settings")
+                            .checked(self.remove_settings)
+                            .on_click(cx.listener(|s, value: &bool, _, cx| {
+                                s.remove_settings = *value;
+                                cx.notify();
+                            })),
+                        true,
+                        &theme,
+                    )),
+                );
+            }
+            Screen::Error { message, details } => {
+                let copied = format!("{message}\n{details}");
+                content = content.child(
                     div()
-                        .w_full()
                         .flex()
-                        .items_start()
-                        .text_left()
-                        .py(px(4.))
-                        .child(
-                            Checkbox::new("remove-settings")
-                                .label("Also remove my settings and sign-ins")
-                                .checked(self.remove_settings)
-                                .on_click(cx.listener(|s, checked: &bool, _, cx| {
-                                    s.remove_settings = *checked;
-                                    cx.notify();
-                                })),
-                        ),
+                        .justify_center()
+                        .gap(px(16.))
+                        .child(link("copy", "Copy details", &theme, cx, move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+                        }))
+                        .child(link("open-log", "Open log", &theme, cx, |s, _, cx| {
+                            cx.open_with_system(s.log.path())
+                        })),
                 );
             }
             _ => {}
         }
 
+        let mut actions = div().w_full().flex().flex_col().items_center().gap(px(8.));
         if let Some(label) = self.screen.primary_label() {
-            let button = Button::new("primary")
-                .label(label)
-                .w_full()
-                .h(px(32.))
-                .rounded(px(6.))
-                .mt(px(4.))
+            let button = sized(Button::new("primary").label(label))
                 .on_click(cx.listener(|s, _, window, cx| s.primary(window, cx)));
-            let button = match &self.screen {
+            actions = actions.child(match &self.screen {
                 Screen::ConfirmUninstall { .. } => button.danger(),
                 Screen::Newer(_) | Screen::Waiting | Screen::Uninstalled | Screen::Error { .. } => {
                     button
                 }
                 _ => button.primary(),
-            };
-            body = body.child(button);
+            });
         }
-
-        let secondary = |id: &'static str, label: &'static str| {
-            Button::new(id)
-                .label(label)
-                .ghost()
-                .w_full()
-                .h(px(28.))
-                .rounded(px(6.))
-        };
         match &self.screen {
             Screen::Done { .. } => {
-                body = body.child(secondary("close", "Close").on_click(cx.listener(
-                    |s, _, _, _| {
+                actions = actions.child(sized(Button::new("close").label("Close")).on_click(
+                    cx.listener(|s, _, _, _| {
                         std::process::exit(s.exit_code() as i32);
-                    },
-                )));
+                    }),
+                ));
             }
             Screen::ConfirmUninstall { .. } => {
-                body = body.child(secondary("cancel", "Cancel").on_click(cx.listener(
-                    |s, _, _, cx| {
+                actions = actions.child(sized(Button::new("cancel").label("Cancel")).on_click(
+                    cx.listener(|s, _, _, cx| {
                         if s.uninstaller {
                             std::process::exit(Exit::Ok as i32);
                         }
                         s.screen = Setup::detect(&s.layout);
                         cx.notify();
-                    },
-                )));
-            }
-            Screen::Error { message, details } => {
-                let copied = format!("{message}\n{details}");
-                body = body.child(
-                    div()
-                        .flex()
-                        .gap(px(16.))
-                        .child(link(
-                            "copy",
-                            "Copy details",
-                            theme.accent,
-                            cx,
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                            },
-                        ))
-                        .child(link(
-                            "open-log",
-                            "Open log",
-                            theme.accent,
-                            cx,
-                            |s, _, cx| cx.open_with_system(s.log.path()),
-                        )),
-                );
+                    }),
+                ));
             }
             _ => {}
         }
         if self.screen.offers_uninstall() && self.payload.is_some() {
-            body = body.child(link(
+            actions = actions.child(div().pt(px(4.)).child(link(
                 "uninstall",
                 "Uninstall Veil",
-                theme.danger,
+                &theme,
                 cx,
                 |s, _, cx| {
                     if let Screen::Update(found) | Screen::Installed(found) | Screen::Newer(found) =
@@ -686,7 +729,7 @@ impl Render for Setup {
                         cx.notify();
                     }
                 },
-            ));
+            )));
         }
 
         let _ = window;
@@ -700,6 +743,24 @@ impl Render for Setup {
             .font_family(FONT_UI)
             .text_size(px(13.))
             .child(caption::caption(&theme))
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(16.))
+                    .px(px(20.))
+                    .pb(px(20.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(header)
+                            .child(content),
+                    )
+                    .child(actions),
+            )
     }
 }

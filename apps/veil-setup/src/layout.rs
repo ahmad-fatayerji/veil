@@ -22,7 +22,7 @@ pub struct Layout {
     pub root: String,
     pub default_dir: PathBuf,
     /// The only directories a preview may install into.
-    pub allowed: Option<[PathBuf; 2]>,
+    pub allowed: Option<Vec<PathBuf>>,
     /// Start menu folder; `None` puts the shortcut in the install directory.
     pub start_menu: Option<PathBuf>,
     /// Desktop folder; `None` puts the shortcut in the install directory.
@@ -66,7 +66,7 @@ impl Layout {
         Layout {
             root: format!("Software\\VeilPackagingPreview\\{id}"),
             default_dir: base.join("Veil"),
-            allowed: Some([base.join("Veil"), base.join("Custom Veil")]),
+            allowed: Some(vec![base.join("Veil"), base.join("Custom Veil")]),
             start_menu: None,
             desktop: None,
             profile: Profile::Preview(base.join("Profile")),
@@ -87,6 +87,14 @@ impl Layout {
         match &self.desktop {
             Some(desktop) => desktop.join("Veil.lnk"),
             None => dir.join("Veil (desktop).lnk"),
+        }
+    }
+
+    /// Lets a preview use a folder picked in its window. Silent `/D=` stays
+    /// limited to the preview's own folders.
+    pub fn allow(&mut self, dir: &Path) {
+        if let Some(allowed) = &mut self.allowed {
+            allowed.push(dir.to_path_buf());
         }
     }
 
@@ -149,6 +157,14 @@ mod tests {
         assert!(l.is_preview());
         assert!(matches!(&l.profile, Profile::Preview(p)
             if p == Path::new("C:\\T\\VeilPackagingPreview-abc\\Profile")));
+    }
+
+    #[test]
+    fn preview_accepts_a_folder_chosen_in_the_window() {
+        let mut l = Layout::preview("abc", Path::new("C:\\T"));
+        l.allow(Path::new("C:\\Apps\\Veil"));
+        assert!(l.accepts_dir(Path::new("c:\\apps\\veil")));
+        assert!(!l.accepts_dir(Path::new("C:\\Other")));
     }
 
     #[test]

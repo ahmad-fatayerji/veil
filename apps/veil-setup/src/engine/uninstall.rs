@@ -23,7 +23,7 @@ pub fn uninstall(
     ticks: Option<u32>,
     cancel: &AtomicBool,
 ) -> Result<(), Failure> {
-    if !layout.accepts_dir(dir) {
+    if !crate::engine::identity::owns(layout, dir) {
         return Err(Failure::NotAllowed);
     }
     let exe = dir.join(EXE);
@@ -82,6 +82,34 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    #[test]
+    fn preview_uninstalls_a_folder_chosen_in_the_window() {
+        let s = Sandbox::new();
+        let chosen = tempfile::tempdir().unwrap();
+        let dir = chosen.path().join("Veil");
+        let mut picked = s.layout.clone();
+        picked.allow(&dir);
+        let opts = Options {
+            dir: dir.clone(),
+            startup: None,
+            desktop: None,
+        };
+        let never = AtomicBool::new(false);
+        install(
+            &picked,
+            &FakePayload(b"app"),
+            &opts,
+            Some(4),
+            &never,
+            &mut |_| {},
+        )
+        .unwrap();
+        // A later run doesn't know what was picked; the record is enough.
+        uninstall(&s.layout, &dir, false, Some(4), &never).unwrap();
+        assert!(!dir.exists());
+        assert!(installed(&s.layout).is_none());
     }
 
     #[test]

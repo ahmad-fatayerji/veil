@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use windows_registry::{Key, CURRENT_USER};
 
-use crate::layout::Layout;
+use crate::layout::{same_path, Layout};
 
 pub const EXE: &str = "veil-desktop.exe";
 pub const UNINSTALLER: &str = "uninstall.exe";
@@ -76,11 +76,23 @@ fn command(dir: &Path) -> String {
     format!("\"{}\" \"%1\"", exe(dir))
 }
 
+/// Whether setup may install into or remove `dir`: a folder the layout
+/// accepts, or the one this layout's registry records. Only a preview
+/// writes under its own root, so its record is a folder picked in its window.
+pub fn owns(layout: &Layout, dir: &Path) -> bool {
+    layout.accepts_dir(dir) || recorded(layout).is_some_and(|r| same_path(&r, dir))
+}
+
+fn recorded(layout: &Layout) -> Option<PathBuf> {
+    read(layout, LOCATION, "")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+}
+
 /// The installation the location key records, if its executable exists.
-/// A preview only recognizes its own two folders.
 pub fn installed(layout: &Layout) -> Option<Installed> {
-    let dir = PathBuf::from(read(layout, LOCATION, "").filter(|d| !d.is_empty())?);
-    if !layout.accepts_dir(&dir) || !dir.join(EXE).is_file() {
+    let dir = recorded(layout)?;
+    if !dir.join(EXE).is_file() {
         return None;
     }
     let version = read(layout, ARP, "DisplayVersion").and_then(|v| semver::Version::parse(&v).ok());
@@ -272,12 +284,19 @@ mod tests {
     }
 
     #[test]
-    fn preview_ignores_install_outside_its_folders() {
+    fn preview_recognizes_the_folder_it_recorded() {
+        // Only the preview writes under its own registry root, so a folder
+        // recorded there was chosen in its window.
         let s = Sandbox::new();
         let elsewhere = tempfile::tempdir().unwrap();
         std::fs::write(elsewhere.path().join("veil-desktop.exe"), b"app").unwrap();
         s.set(r"veil\Veil", "", &elsewhere.path().display().to_string());
-        assert!(installed(&s.layout).is_none());
+        assert_eq!(
+            installed(&s.layout).map(|i| i.dir),
+            Some(elsewhere.path().to_path_buf())
+        );
+        assert!(owns(&s.layout, elsewhere.path()));
+        assert!(!owns(&s.layout, Path::new("C:\\Somewhere\\Else")));
     }
 
     #[test]
