@@ -23,7 +23,7 @@ use gpui_component::{
     menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
     Root, Sizable as _,
 };
-use veil_editor::{Editor, EditorMode, EditorStyle};
+use veil_editor::{Editor, EditorEvent, EditorMode, EditorStyle};
 use veil_platform::{
     capture_support,
     overlay_settings::{self, Bounds, OverlaySettings, DEFAULTS_RESTORED, MIN_SIZE},
@@ -589,6 +589,8 @@ pub struct OverlayView {
     workspace: WeakEntity<Workspace>,
     bound: Option<(TabId, Entity<Editor>)>,
     editor_observer: Option<Subscription>,
+    /// Keeps the overlay's caret and the main editor's in step.
+    selection_links: Vec<Subscription>,
     /// The overlay keeps its own Rich/Markdown choice across documents.
     mode: EditorMode,
     hovered: Option<Handle>,
@@ -672,6 +674,7 @@ impl OverlayView {
             workspace: workspace.downgrade(),
             bound: None,
             editor_observer: None,
+            selection_links: Vec::new(),
             mode: EditorMode::Rich,
             hovered: None,
             strip_hovered: false,
@@ -719,10 +722,28 @@ impl OverlayView {
                     editor
                 });
                 self.editor_observer = Some(cx.observe(&editor, |_, _, cx| cx.notify()));
+                let main = workspace
+                    .read(cx)
+                    .tabs()
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.editor.clone());
+                self.selection_links = main
+                    .map(|main| {
+                        mirror_selection(&main, &editor.downgrade(), cx);
+                        vec![
+                            link_selection(&main, &editor, cx),
+                            link_selection(&editor, &main, cx),
+                        ]
+                    })
+                    .unwrap_or_default();
                 self.bound = Some((id, editor));
                 self.sync_cursors(cx);
             }
-            None => self.bound = None,
+            None => {
+                self.bound = None;
+                self.selection_links.clear();
+            }
         }
         cx.notify();
     }
@@ -780,10 +801,11 @@ impl OverlayView {
         cx.notify();
     }
 
-    /// Whether the header shows: the pointer is on the top strip, or one of
+    /// Whether the header shows: the pointer is over the overlay, or one of
     /// the header's menus is open (it must outlive the pointer leaving).
     fn header_visible(&self, cx: &App) -> bool {
-        self.overlay.read(cx).interactive() && (self.strip_hovered || self.open_menus > 0)
+        self.overlay.read(cx).interactive()
+            && (self.surface_hovered || self.strip_hovered || self.open_menus > 0)
     }
 
     fn menu_open_changed(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -800,9 +822,9 @@ impl OverlayView {
         self.hover(Handle::Move, hovered, cx);
     }
 
-    /// The thin strip above the text: a grab bar at rest, the header while
-    /// the pointer is on it. The header lives inside the strip, so it never
-    /// covers text; pressing anywhere else on the strip moves the overlay.
+    /// The thin strip above the text that holds the header while the pointer
+    /// is over the overlay. The header lives inside the strip, so it never
+    /// covers text; pressing an empty part of it moves the overlay.
     fn top_strip(
         &self,
         theme: &Theme,
@@ -811,22 +833,6 @@ impl OverlayView {
     ) -> impl IntoElement {
         let interactive = self.overlay.read(cx).interactive();
         let visible = self.header_visible(cx);
-        let grip_alpha = if self.strip_hovered { 0.6 } else { 0.35 };
-        let grip = div()
-            .debug_selector(|| "overlay-grip".into())
-            .absolute()
-            .top(px(12.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .w(px(34.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(theme.fg_muted.opacity(grip_alpha)),
-            );
         div()
             .id("overlay-strip")
             .debug_selector(|| "overlay-strip".into())
@@ -839,7 +845,6 @@ impl OverlayView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.grab(Handle::Move, cx)),
             )
-            .child(grip)
             .when(interactive, |d| {
                 d.child(self.header(visible, theme, window, cx))
                     // While the header is hidden its buttons must not take a
@@ -1051,6 +1056,9 @@ impl OverlayView {
             .pl(px(CORNER))
             .pr(px(CORNER))
             .bg(theme.surface_raised)
+            // The card clips to a rectangle, so round the header's own top
+            // corners to stay inside the card's.
+            .rounded_t(px(12.))
             .border_b_1()
             .border_color(theme.fg.opacity(0.08))
             .text_size(px(12.))
@@ -1185,6 +1193,38 @@ fn arrow_cursor() -> impl IntoElement {
     )
     .absolute()
     .size_0()
+}
+
+/// Copies `from`'s caret and selection to `to` whenever `from`'s changes.
+fn link_selection(
+    from: &Entity<Editor>,
+    to: &Entity<Editor>,
+    cx: &mut Context<OverlayView>,
+) -> Subscription {
+    let to = to.downgrade();
+    cx.subscribe(from, move |_, from, event: &EditorEvent, cx| {
+        if matches!(event, EditorEvent::SelectionChanged) {
+            mirror_selection(&from, &to, cx);
+        }
+    })
+}
+
+/// Both windows show one document, so they show one caret. Only in rich
+/// text on both sides: each Markdown view has offsets of its own. Selecting
+/// an equal selection emits nothing, so the two links never loop.
+fn mirror_selection(from: &Entity<Editor>, to: &gpui::WeakEntity<Editor>, cx: &mut App) {
+    let (selection, mode) = {
+        let from = from.read(cx);
+        (from.selection(), from.mode())
+    };
+    if mode != EditorMode::Rich {
+        return;
+    }
+    let _ = to.update(cx, |to, cx| {
+        if to.mode() == EditorMode::Rich && to.selection() != selection {
+            to.select(selection, cx);
+        }
+    });
 }
 
 /// The edge and corner grab areas.

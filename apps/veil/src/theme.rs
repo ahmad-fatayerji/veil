@@ -324,6 +324,9 @@ impl Theme {
             k.success = t.success;
             k.warning = t.warning;
             k.link = t.accent;
+            // Sliders fill with the accent, like every other selected control.
+            k.slider_bar = t.accent;
+            k.slider_thumb = t.accent;
             k.link_hover = t.accent_hover;
             k.link_active = t.accent_hover;
             k.list = t.surface;
