@@ -351,15 +351,25 @@ fn overlay_formatting_follows_preference_and_selection(cx: &mut TestAppContext) 
     cx.simulate_input("select me");
     cx.simulate_keystrokes("ctrl-a");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("selection-toolbar").is_some());
-    assert!(cx.debug_bounds("selection-more").is_some());
+    assert!(cx.debug_bounds("selection-toolbar").is_none());
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_some());
+    assert!(cx.update(|window, cx| editor.focus_handle(cx).is_focused(window)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
+    cx.simulate_keystrokes("left ctrl-a");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_some());
     h.overlay
         .update(&mut cx, |o, cx| {
             o.update(|s| s.formatting = Formatting::None, cx)
         })
         .unwrap();
     cx.run_until_parked();
-    assert!(cx.debug_bounds("selection-toolbar").is_none());
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
+    cx.simulate_keystrokes("left ctrl-a");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
 }
 
 /// A selected document long enough to scroll, the main editor focused.

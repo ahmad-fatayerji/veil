@@ -8,7 +8,6 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
-    Sizable as _,
 };
 use veil_doc::{BlockKind, Mark};
 use veil_editor::{Command, Editor, EditorMode};
@@ -178,7 +177,6 @@ fn tool_button(
     pressed: bool,
     editor: &Entity<Editor>,
     theme: &Theme,
-    small: bool,
 ) -> impl IntoElement {
     let editor = editor.clone();
     let (bg, fg) = if pressed {
@@ -195,7 +193,7 @@ fn tool_button(
         .id(tool.label)
         .debug_selector(|| format!("toolbar-{}", tool.label))
         .flex_shrink_0()
-        .size(px(if small { 26. } else { 32. }))
+        .size(px(32.))
         .flex()
         .items_center()
         .justify_center()
@@ -214,7 +212,7 @@ fn tool_button(
 }
 
 /// Narrow toolbars fold the block
-/// commands into the ⋯ menu.
+/// commands into the â‹¯ menu.
 const COMPACT_WIDTH: f32 = 720.;
 
 pub fn render(
@@ -341,155 +339,19 @@ pub fn render(
                 .justify_center()
                 .child(style_button)
                 .when(!narrow, |d| d.child(separator(theme, 20.)))
-                .children(INLINE.iter().map(|tool| {
-                    tool_button(tool, state.is_pressed(tool.label), editor, theme, false)
-                }))
+                .children(
+                    INLINE
+                        .iter()
+                        .map(|tool| tool_button(tool, state.is_pressed(tool.label), editor, theme)),
+                )
                 .when(!compact, |d| {
-                    d.child(separator(theme, 20.))
-                        .children(BLOCK.iter().map(|tool| {
-                            tool_button(tool, state.is_pressed(tool.label), editor, theme, false)
-                        }))
+                    d.child(separator(theme, 20.)).children(
+                        BLOCK.iter().map(|tool| {
+                            tool_button(tool, state.is_pressed(tool.label), editor, theme)
+                        }),
+                    )
                 })
                 .when(compact, |d| d.child(div().ml_auto().child(more)))
                 .child(mode_switch),
         )
-}
-
-/// The bubble's width, for centring it on the selection.
-const BUBBLE_WIDTH: f32 = 148.;
-/// The bubble's height.
-const BUBBLE_HEIGHT: f32 = 34.;
-
-/// Selection actions float above the text and stay inside the overlay.
-/// `top` is the window y where the editor's view starts.
-pub(crate) fn bubble(
-    editor: &Entity<Editor>,
-    top: gpui::Pixels,
-    theme: &Theme,
-    window: &Window,
-    cx: &App,
-) -> Option<gpui::AnyElement> {
-    let e = editor.read(cx);
-    let selection = e.selection();
-    if selection.is_caret() || e.mode() == EditorMode::Markdown {
-        return None;
-    }
-    let start = e.window_point_for_offset(selection.range().start);
-    let end = e.window_point_for_offset(selection.range().end);
-    // Hidden once the selection has scrolled out of view above.
-    if end.y < top || start.y > window.viewport_size().height {
-        return None;
-    }
-    // Below the selection when there is no room for the bubble above it.
-    let below = start.y < top + px(BUBBLE_HEIGHT + 8.);
-    let x = if start.y == end.y {
-        (start.x + end.x) / 2.
-    } else {
-        start.x
-    };
-    let y = if below {
-        end.y + e.style().font_size * 1.6
-    } else {
-        start.y - px(6.)
-    };
-    let state = ToolbarState::of(e);
-    let level = state.level();
-    let pressed = state.pressed.clone();
-    let more_editor = editor.clone();
-    let menu_theme = theme.clone();
-    // Headings and the block commands, so the bubble stays small enough
-    // for the smallest overlay.
-    let more = div()
-        .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
-        .child(
-            Button::new("selection-more")
-                .ghost()
-                .xsmall()
-                .icon(icon(IconName::Ellipsis, 14., theme.fg_muted))
-                .tooltip("More formatting")
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (value, label, shortcut) in TEXT_STYLES {
-                        let editor = more_editor.clone();
-                        let current = value == level;
-                        let theme = menu_theme.clone();
-                        menu = menu.item(
-                            PopupMenuItem::element(move |_, _| {
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(16.))
-                                    .child(label)
-                                    .when(!current, |d| d.child(kbd(shortcut, &theme)))
-                            })
-                            .checked(current)
-                            .on_click(move |_, window, cx| {
-                                let kind = if value == 0 {
-                                    BlockKind::Paragraph
-                                } else {
-                                    BlockKind::Heading(value)
-                                };
-                                run(&editor, Command::SetBlock(kind), window, cx)
-                            }),
-                        );
-                    }
-                    menu = menu.separator();
-                    for tool in &BLOCK {
-                        let editor = more_editor.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(tool.label)
-                                .icon(gpui_component::Icon::new(tool.icon))
-                                .checked(pressed.contains(&tool.label))
-                                .on_click(move |_, window, cx| {
-                                    run(&editor, (tool.command)(), window, cx)
-                                }),
-                        );
-                    }
-                    menu
-                }),
-        )
-        .debug_selector(|| "selection-more".into());
-    let buttons = div()
-        .id("selection-toolbar")
-        .debug_selector(|| "selection-toolbar".into())
-        .occlude()
-        .flex()
-        .items_center()
-        .gap(px(1.))
-        .p(px(3.))
-        .rounded(px(8.))
-        .shadow_md()
-        .bg(theme.surface_raised)
-        .border_1()
-        .border_color(theme.border)
-        .children(
-            INLINE
-                .iter()
-                .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
-        )
-        .child(separator(theme, 16.))
-        .child(more);
-    // About as wide as the four marks, the separator and ⋯.
-    let half = px(BUBBLE_WIDTH / 2.);
-    let x = (x - half)
-        .max(px(4.))
-        .min(window.viewport_size().width - half * 2. - px(4.));
-    Some(
-        gpui::deferred(
-            gpui::anchored()
-                .position(gpui::point(x, y))
-                .anchor(if below {
-                    gpui::Anchor::TopLeft
-                } else {
-                    gpui::Anchor::BottomLeft
-                })
-                .snap_to_window()
-                .child(buttons),
-        )
-        .into_any_element(),
-    )
 }

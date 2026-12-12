@@ -15,12 +15,12 @@ use std::path::PathBuf;
 
 use gpui::{
     div, prelude::*, px, AnimationExt as _, AnyWindowHandle, App, Context, Entity, EventEmitter,
-    Global, Hsla, MouseButton, MouseDownEvent, SharedString, Subscription, Task, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    Focusable, Global, Hsla, MouseButton, MouseDownEvent, SharedString, Subscription, Task,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
-    menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
+    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     Root, Sizable as _,
 };
 use veil_editor::{Editor, EditorEvent, EditorMode, EditorStyle};
@@ -51,7 +51,7 @@ impl CaptureStatus {
     fn unknown() -> Self {
         Self {
             status: "unknown",
-            message: "Checking capture capability…".into(),
+            message: "Checking capture capabilityâ€¦".into(),
         }
     }
 
@@ -625,6 +625,7 @@ pub struct OverlayView {
     workspace: WeakEntity<Workspace>,
     bound: Option<(TabId, Entity<Editor>)>,
     editor_observer: Option<Subscription>,
+    selection_menu: Option<(Entity<PopupMenu>, Subscription)>,
     /// Keeps the overlay's caret and the main editor's in step.
     selection_links: Vec<Subscription>,
     /// The overlay keeps its own Rich/Markdown choice across documents.
@@ -652,7 +653,15 @@ impl OverlayView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let overlay_window = window.window_handle();
         let subscriptions = vec![
+            // Bound actions such as Ctrl+A are consumed before key-down
+            // listeners run. Observe them after the editor handles them.
+            cx.observe_keystrokes(move |this, event, window, cx| {
+                if window.window_handle() == overlay_window {
+                    this.selection_key(event, window, cx);
+                }
+            }),
             cx.subscribe_in(
                 &workspace,
                 window,
@@ -687,6 +696,9 @@ impl OverlayView {
                 }) {
                     this.restyle(window, cx);
                 }
+                if !this.selection_menu_enabled(cx) {
+                    this.selection_menu = None;
+                }
                 if !this.overlay.read(cx).interactive() {
                     this.hovered = None;
                     // Its menus close with the header; their close
@@ -699,6 +711,7 @@ impl OverlayView {
             cx.observe_global_in::<Theme>(window, |this, window, cx| this.restyle(window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.selection_menu = None;
                     this.hovered = None;
                     this.open_menus = 0;
                     cx.notify();
@@ -710,6 +723,7 @@ impl OverlayView {
             workspace: workspace.downgrade(),
             bound: None,
             editor_observer: None,
+            selection_menu: None,
             selection_links: Vec::new(),
             mode: EditorMode::Rich,
             hovered: None,
@@ -757,7 +771,13 @@ impl OverlayView {
                     editor.set_mode(mode, cx);
                     editor
                 });
-                self.editor_observer = Some(cx.observe(&editor, |_, _, cx| cx.notify()));
+                self.selection_menu = None;
+                self.editor_observer = Some(cx.observe(&editor, |this, editor, cx| {
+                    if this.selection_menu.is_some() && editor.read(cx).selection().is_caret() {
+                        this.selection_menu = None;
+                    }
+                    cx.notify();
+                }));
                 let main = workspace
                     .read(cx)
                     .tabs()
@@ -778,6 +798,7 @@ impl OverlayView {
             }
             None => {
                 self.bound = None;
+                self.selection_menu = None;
                 self.selection_links.clear();
             }
         }
@@ -809,6 +830,7 @@ impl OverlayView {
     }
 
     fn toggle_mode(&mut self, cx: &mut Context<Self>) {
+        self.selection_menu = None;
         self.mode = match self.mode {
             EditorMode::Rich => EditorMode::Markdown,
             EditorMode::Markdown => EditorMode::Rich,
@@ -984,7 +1006,7 @@ impl OverlayView {
                                             name
                                         };
                                         let label = if dirty {
-                                            format!("{label} · Unsaved")
+                                            format!("{label} Â· Unsaved")
                                         } else {
                                             label
                                         };
@@ -1109,35 +1131,93 @@ impl OverlayView {
             )
     }
 
+    fn selection_menu_enabled(&self, cx: &App) -> bool {
+        let o = self.overlay.read(cx);
+        o.interactive()
+            && o.settings().formatting != veil_platform::overlay_settings::Formatting::None
+    }
+
+    /// Build the same menu as a right click, but leave keyboard focus on the
+    /// editor so typing or a shortcut can still replace or format the range.
+    fn show_selection_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor() else { return };
+        if !self.selection_menu_enabled(cx)
+            || editor.read(cx).selection().is_caret()
+            || !editor.focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+        let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+            crate::document::context_menu::build(menu, Some(editor), window, cx)
+        });
+        let dismiss = cx.subscribe(&menu, |this, _, _: &gpui::DismissEvent, cx| {
+            this.selection_menu = None;
+            cx.notify();
+        });
+        self.selection_menu = Some((menu, dismiss));
+        cx.notify();
+    }
+
+    fn selection_key(
+        &mut self,
+        event: &gpui::KeystrokeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        if self.selection_menu.take().is_some() {
+            cx.notify();
+        }
+        if (key.modifiers.control && key.key == "a")
+            || (key.modifiers.shift
+                && matches!(
+                    key.key.as_str(),
+                    "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+                ))
+        {
+            self.show_selection_menu(window, cx);
+        }
+    }
+
     fn body(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let overlay = self.overlay.read(cx);
         let recover = cx
             .try_global::<Keybinds>()
             .map(|k| k.recover_controls.clone())
             .unwrap_or_else(|| Keybinds::default().recover_controls);
         let content = if let Some((_, editor)) = &self.bound {
-            use crate::document::toolbar;
-            use veil_platform::overlay_settings::Formatting;
-            let controls = if overlay.interactive() {
-                overlay.settings().formatting
-            } else {
-                Formatting::None
-            };
             div()
                 .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    div().flex_1().min_h_0().child(
-                        editor
-                            .clone()
-                            .cached(gpui::StyleRefinement::default().size_full()),
-                    ),
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.show_selection_menu(window, cx);
+                    }),
                 )
-                // The overlay has no toolbar row: a saved Toolbar choice
-                // means the selection bubble.
-                .when(controls != Formatting::None, |d| {
-                    d.children(toolbar::bubble(editor, px(STRIP_HEIGHT), theme, window, cx))
+                .child(
+                    editor
+                        .clone()
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                )
+                .when_some(self.selection_menu.as_ref(), |d, (menu, _)| {
+                    let e = editor.read(cx);
+                    let head = e.window_point_for_offset(e.selection().head);
+                    let below = head.y < window.viewport_size().height / 2.;
+                    let y = if below {
+                        head.y + e.style().font_size * 1.6
+                    } else {
+                        head.y - px(6.)
+                    };
+                    d.child(gpui::deferred(
+                        gpui::anchored()
+                            .position(gpui::point(head.x, y))
+                            .anchor(if below {
+                                gpui::Anchor::TopLeft
+                            } else {
+                                gpui::Anchor::BottomLeft
+                            })
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu.clone()),
+                    ))
                 })
                 .into_any_element()
         } else {

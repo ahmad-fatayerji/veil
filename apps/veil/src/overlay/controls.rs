@@ -570,7 +570,7 @@ pub fn render(
                     .child(muted("Shortcuts and Markdown typing always work.", theme))
                     .child(SettingsView::choices(
                         theme,
-                        // A saved Toolbar choice shows the bubble now.
+                        // A saved Toolbar choice also opens the selection menu.
                         match settings.formatting {
                             Formatting::None => Formatting::None,
                             _ => Formatting::Bubble,
