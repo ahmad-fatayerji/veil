@@ -428,3 +428,137 @@ pub fn actions() -> Div {
         .gap(px(10.))
         .pt(px(4.))
 }
+
+/// Where a segmented control's options sit, measured after layout, and
+/// which way the selection last moved.
+#[derive(Default)]
+struct Track {
+    edges: Vec<(f32, f32)>,
+    last: Option<usize>,
+    rightward: bool,
+}
+
+/// A segmented control whose selection morphs between options: one raised
+/// thumb whose edges follow two springs. The leading edge runs ahead and the
+/// trailing one catches up, so the thumb stretches toward its new option
+/// and settles to its width. Until the options are measured (the first
+/// frame), the selected option carries its own fill.
+///
+/// `segments` are the options with their ids, selectors and click handlers;
+/// this styles them.
+pub fn segmented(
+    key: &'static str,
+    selected: usize,
+    segments: Vec<gpui::Stateful<Div>>,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    use gpui::SpringAnimation;
+    let n = segments.len();
+    let track = window.use_keyed_state(SharedString::from(format!("{key}-track")), cx, |_, _| {
+        Track::default()
+    });
+    track.update(cx, |t, _| {
+        if t.last != Some(selected) {
+            if let Some(last) = t.last {
+                t.rightward = selected > last;
+            }
+            t.last = Some(selected);
+        }
+    });
+    let (edges, rightward) = {
+        let t = track.read(cx);
+        (t.edges.clone(), t.rightward)
+    };
+    let measured = edges.len() == n && selected < n;
+    let raised = theme.surface_raised;
+    let thumb = measured.then(|| {
+        let total = edges[n - 1].1;
+        let (left, right) = edges[selected];
+        let (left_spring, right_spring) = if rightward {
+            (motion::TRAIL, motion::LEAD)
+        } else {
+            (motion::LEAD, motion::TRAIL)
+        };
+        let fill = div().size_full().rounded(px(4.)).bg(raised).shadow_sm();
+        let right_edge = div().size_full().child(fill).with_spring(
+            SharedString::from(format!("{key}-right")),
+            SpringAnimation::new(right_spring).to(total - right),
+            |d, v: f32| d.pr(px(v.max(0.))),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .child(right_edge)
+            .with_spring(
+                SharedString::from(format!("{key}-left")),
+                SpringAnimation::new(left_spring).to(left),
+                |d, v: f32| d.pl(px(v.max(0.))),
+            )
+    });
+    let (fg, muted) = (theme.fg, theme.fg_muted);
+    let segments = segments
+        .into_iter()
+        .enumerate()
+        .map(move |(index, segment)| {
+            let on = index == selected;
+            segment
+                .h(px(28.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .when(on, |d| {
+                    d.text_color(fg)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .when(!measured, |d| d.bg(raised).shadow_sm())
+                })
+                .when(!on, |d| {
+                    d.text_color(muted).hover(move |s| s.text_color(fg))
+                })
+        });
+    let store = track.clone();
+    div()
+        .flex()
+        .p(px(2.))
+        .rounded(px(6.))
+        .bg(theme.surface_sunken)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .gap(px(2.))
+                .children(thumb)
+                .children(segments)
+                .on_children_prepainted(move |bounds, _, cx| {
+                    let Some(segs) = bounds.get(bounds.len().saturating_sub(n)..) else {
+                        return;
+                    };
+                    let Some(first) = segs.first() else {
+                        return;
+                    };
+                    let origin = f32::from(first.origin.x);
+                    let edges: Vec<(f32, f32)> = segs
+                        .iter()
+                        .map(|b| (f32::from(b.left()) - origin, f32::from(b.right()) - origin))
+                        .collect();
+                    store.update(cx, |t, cx| {
+                        let moved = t.edges.len() != edges.len()
+                            || t.edges
+                                .iter()
+                                .zip(&edges)
+                                .any(|(a, b)| (a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5);
+                        if moved {
+                            t.edges = edges;
+                            cx.notify();
+                        }
+                    });
+                }),
+        )
+}

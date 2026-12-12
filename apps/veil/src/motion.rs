@@ -21,6 +21,13 @@ pub const BASE: Duration = Duration::from_millis(180);
 /// A critically damped spring that settles in about `FAST`: no overshoot.
 const CONTROL: SpringConfig = SpringConfig::new(1000., 63.25, 1.);
 
+/// The faster of the two edges in a morph: critically damped, like
+/// [`CONTROL`].
+pub const LEAD: SpringConfig = CONTROL;
+/// The slower, trailing edge: it catches up a moment later, so a moving
+/// selection stretches toward its target and settles back to size.
+pub const TRAIL: SpringConfig = SpringConfig::new(420., 41., 1.);
+
 /// `--ease-out`: `cubic-bezier(0.2, 0, 0, 1)`.
 pub fn ease_out(t: f32) -> f32 {
     cubic_bezier(0.2, 0., 0., 1., t)

@@ -562,14 +562,66 @@ fn swatch(color: Hsla, size: f32, theme: &Theme) -> gpui::Div {
 }
 
 impl SettingsView {
-    fn segmented(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn segmented(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current = cx.global::<Prefs>().0.theme;
         let options = [
             (ThemeChoice::System, "System", "theme-system"),
             (ThemeChoice::Light, "Light", "theme-light"),
             (ThemeChoice::Dark, "Dark", "theme-dark"),
         ];
-        Self::choices(theme, current, &options, Self::set_theme, cx)
+        Self::choices(theme, current, &options, Self::set_theme, window, cx)
+    }
+
+    /// The nav's accent bar: one bar that morphs from item to item. Its top
+    /// and bottom edges follow separate springs, the leading edge first, so
+    /// it stretches toward the new section and settles back to size.
+    fn nav_bar(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use gpui::SpringAnimation;
+        // Items are 36px tall, 2px apart, inside 12px of padding.
+        let index = Section::ALL
+            .iter()
+            .position(|(section, _, _)| *section == self.section)
+            .unwrap_or(0);
+        let travel = window.use_keyed_state("settings-nav-travel", cx, |_, _| (index, true));
+        let downward = travel.update(cx, |(last, down), _| {
+            if *last != index {
+                *down = index > *last;
+                *last = index;
+            }
+            *down
+        });
+        let top = 12. + index as f32 * 38. + 10.;
+        let bottom = top + 16.;
+        let (top_spring, bottom_spring) = if downward {
+            (motion::TRAIL, motion::LEAD)
+        } else {
+            (motion::LEAD, motion::TRAIL)
+        };
+        let accent = theme.accent;
+        div().absolute().inset_0().with_spring(
+            "settings-nav-bar-top",
+            SpringAnimation::new(top_spring).to(top),
+            move |d, top: f32| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .w(px(3.))
+                        .rounded_full()
+                        .bg(accent)
+                        .with_spring(
+                            "settings-nav-bar-bottom",
+                            SpringAnimation::new(bottom_spring).to(bottom),
+                            move |d, bottom: f32| d.top(px(top)).h(px((bottom - top).max(3.))),
+                        ),
+                )
+            },
+        )
     }
 
     pub(crate) fn choices<T: Copy + Eq + 'static>(
@@ -577,42 +629,28 @@ impl SettingsView {
         current: T,
         options: &[(T, &'static str, &'static str)],
         select: fn(&mut Self, T, &mut Context<Self>),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .flex()
-            .p(px(2.))
-            .gap(px(2.))
-            .rounded(px(6.))
-            .bg(theme.surface_sunken)
-            .children(options.iter().copied().map(|(choice, label, selector)| {
-                let raised = theme.surface_raised;
-                let selected = choice == current;
+        let selected = options
+            .iter()
+            .position(|(choice, _, _)| *choice == current)
+            .unwrap_or(0);
+        let key = options
+            .first()
+            .map_or("choices", |(_, _, selector)| *selector);
+        let segments = options
+            .iter()
+            .copied()
+            .map(|(choice, label, selector)| {
                 div()
                     .id(selector)
                     .debug_selector(move || selector.into())
-                    .h(px(28.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(13.))
-                    .when(selected, |d| {
-                        d.font_weight(gpui::FontWeight::MEDIUM).shadow_sm()
-                    })
-                    .when(!selected, |d| {
-                        d.text_color(theme.fg_muted)
-                            .hover(|s| s.text_color(theme.fg))
-                    })
                     .child(label)
                     .on_click(cx.listener(move |s, _, _, cx| select(s, choice, cx)))
-                    .with_spring(
-                        SharedString::from(format!("{selector}-thumb")),
-                        motion::toward(selected),
-                        move |d, v: f32| d.bg(raised.opacity(v)),
-                    )
-            }))
-            .into_any_element()
+            })
+            .collect();
+        crate::ui::segmented(key, selected, segments, theme, window, cx).into_any_element()
     }
 
     fn accent_rows(
@@ -969,7 +1007,7 @@ impl SettingsView {
                         .child(row(
                             "Theme",
                             Some("Applies to the control panel and the overlay."),
-                            self.segmented(theme, cx),
+                            self.segmented(theme, window, cx),
                             true,
                             theme,
                         ))
@@ -1018,7 +1056,7 @@ impl SettingsView {
                                 Some("Minimize to tray keeps your document, connections and overlay running."),
                                 if tray {
                                     Self::choices(theme, close, &[(Tray, "Minimize to tray", "close-tray"), (Quit, "Quit app", "close-quit")],
-                                        Self::set_close_behavior, cx)
+                                        Self::set_close_behavior, window, cx)
                                 } else {
                                     muted("Quit app", theme).into_any_element()
                                 },
@@ -1387,27 +1425,7 @@ impl Render for SettingsView {
                                     .text_color(if current { theme.fg } else { theme.fg_muted })
                                     .hover(|s| s.bg(theme.hover_fill(1.)).text_color(theme.fg))
                                     .when(current, |d| {
-                                        // The selection bar grows from its centre.
-                                        d.bg(theme.hover_fill(1.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .left_0()
-                                                    .w(px(3.))
-                                                    .rounded_full()
-                                                    .bg(theme.accent)
-                                                    .with_animation(
-                                                        ("settings-nav-bar", section as usize),
-                                                        motion::enter(
-                                                            motion::BASE,
-                                                            std::time::Duration::ZERO,
-                                                        ),
-                                                        |d, t| {
-                                                            d.top(px(18. - 8. * t)).h(px(16. * t))
-                                                        },
-                                                    ),
-                                            )
+                                        d.bg(theme.hover_fill(1.)).font_weight(FontWeight::MEDIUM)
                                     })
                                     .child(icon(
                                         glyph,
@@ -1436,7 +1454,10 @@ impl Render for SettingsView {
                                     .on_click(
                                         cx.listener(move |s, _, _, cx| s.set_section(section, cx)),
                                     )
-                            })),
+                            }))
+                            .when(!narrow, |d| {
+                                d.relative().child(self.nav_bar(&theme, window, cx))
+                            }),
                     )
                     .child(
                         div()

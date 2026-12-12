@@ -123,7 +123,19 @@ pub fn render(
                     14.,
                     color,
                 ))
-                .child(label)
+                // The words cross-fade as the update moves along; the note
+                // itself stays put.
+                .child(motion::fade_in(
+                    // Keyed without digits, so progress ticks don't replay it.
+                    SharedString::from(format!(
+                        "statusbar-update-text-{}",
+                        label
+                            .chars()
+                            .filter(|c| !c.is_ascii_digit())
+                            .collect::<String>()
+                    )),
+                    div().child(label.clone()),
+                ))
                 .on_click(move |e, window, cx| open(e, window, cx)),
             4.,
             Duration::ZERO,

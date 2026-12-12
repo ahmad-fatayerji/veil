@@ -215,7 +215,7 @@ fn range_row(
 pub fn render(
     view: &SettingsView,
     theme: &Theme,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let Some(overlay) = Overlay::global(cx) else {
@@ -395,6 +395,7 @@ pub fn render(
                                 });
                             }
                         },
+                        window,
                         cx,
                     )),
             ),

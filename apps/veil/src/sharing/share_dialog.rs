@@ -2,8 +2,8 @@
 //! and the capacity dialog (AutomaticApp.tsx).
 
 use gpui::{
-    div, prelude::FluentBuilder, px, AnimationExt as _, Context, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -52,6 +52,7 @@ fn join_mode_control(
     mode: JoinMode,
     busy: bool,
     theme: &Theme,
+    window: &mut gpui::Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let id = tab.id;
@@ -63,47 +64,24 @@ fn join_mode_control(
             "join-mode-approval",
         ),
     ];
-    div()
-        .flex()
-        .p(px(2.))
-        .gap(px(2.))
-        .rounded(px(6.))
-        .bg(theme.surface_sunken)
-        .children(options.into_iter().map(|(choice, label, selector)| {
-            let selected = choice == mode;
-            let raised = theme.surface_raised;
-            div()
-                .id(selector)
-                .debug_selector(move || selector.into())
-                .flex_1()
-                .h(px(28.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .text_size(px(13.))
-                .when(selected, |d| {
-                    d.font_weight(gpui::FontWeight::MEDIUM).shadow_sm()
-                })
-                .when(!selected, |d| {
-                    d.text_color(theme.fg_muted)
-                        .hover(|s| s.text_color(theme.fg))
-                })
-                .child(label)
-                .when(!busy, |d| {
-                    d.on_click(
-                        cx.listener(move |w, _, window, cx| {
+    let selected = options.iter().position(|(m, _, _)| *m == mode).unwrap_or(0);
+    let segments =
+        options
+            .into_iter()
+            .map(|(choice, label, selector)| {
+                div()
+                    .id(selector)
+                    .debug_selector(move || selector.into())
+                    .flex_1()
+                    .child(label)
+                    .when(!busy, |d| {
+                        d.on_click(cx.listener(move |w, _, window, cx| {
                             w.set_join_mode(id, choice, window, cx)
-                        }),
-                    )
-                })
-                .with_spring(
-                    SharedString::from(format!("{selector}-thumb")),
-                    crate::motion::toward(selected),
-                    move |d, v: f32| d.bg(raised.opacity(v)),
-                )
-        }))
+                        }))
+                    })
+            })
+            .collect();
+    crate::ui::segmented("join-mode", selected, segments, theme, window, cx)
 }
 
 /// The host's server as a card: what it is, and a way to change it.
@@ -311,7 +289,7 @@ pub fn render(
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child("Who can join"),
                             )
-                            .child(join_mode_control(tab, mode, busy, theme, cx))
+                            .child(join_mode_control(tab, mode, busy, theme, window, cx))
                             .child(
                                 div()
                                     .text_color(theme.fg_muted)

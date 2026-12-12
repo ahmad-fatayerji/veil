@@ -277,6 +277,7 @@ impl SettingsView {
                     service.update(cx, |s, cx| s.choose(choice, cx));
                 }
             },
+            window,
             cx,
         );
         let channel_hint = if channel == Channel::Beta {
