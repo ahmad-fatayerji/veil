@@ -14,8 +14,8 @@ registry markers. Changes to upstream files, each of which starts with a
 "Modified for Veil" note:
 
 - `src/menu/popup_menu.rs`, `src/menu/menu_item.rs`: one menu highlight that
-  glides between items with the tooltip's 200 ms `ease_in_out_cubic` move,
-  fades in from no item and fades out when the pointer leaves. Items no longer
+  moves from its last drawn position with a 100 ms ease-out, fades in on entry
+  and waits 32 ms before fading out to bridge gaps between rows. Items no longer
   paint their own highlight background.
 - `src/tooltip.rs`: `ManagedTooltipExt` is public, so plain elements can use the
   shared tooltip layer and glide between triggers like the library's buttons.

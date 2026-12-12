@@ -17,8 +17,8 @@ use gpui::{
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
-use gpui::{Background, ElementId, point};
-use gpui_base::animation::{EffectTransition, ease_in_out_cubic, ease_out_cubic};
+use gpui::{Background, point};
+use gpui_base::animation::ease_out_cubic;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -29,9 +29,25 @@ const CONTEXT: &str = "PopupMenu";
 const GLIDE_CHILDREN: usize = 2;
 /// The items container's padding, which the highlight's offsets add back.
 const ITEMS_PADDING: Rems = rems(0.25);
-/// The tooltip's switch slide and enter fade (`crate::tooltip`).
-const GLIDE_DURATION: Duration = Duration::from_millis(200);
-const GLIDE_ENTER_DURATION: Duration = Duration::from_millis(150);
+const GLIDE_DURATION: Duration = Duration::from_millis(100);
+const FADE_DURATION: Duration = Duration::from_millis(75);
+// Crossing the gap between rows should not start a visible fade.
+const LEAVE_DELAY: Duration = Duration::from_millis(32);
+
+#[derive(Clone, Copy)]
+struct Highlight {
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+}
+
+struct Glide {
+    item: usize,
+    leaving: bool,
+    started: Instant,
+    last_frame: Instant,
+    from: Highlight,
+    current: Highlight,
+}
 
 /// How many frames a newly opened scrollable menu waits for its items to be
 /// measured before it gives up scrolling to the checked item.
@@ -375,15 +391,7 @@ pub struct PopupMenu {
     scroll_to_checked_frames: u8,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
-    /// The selection the highlight last followed, the item it glides from,
-    /// and a count that restarts the animation each time it moves.
-    glide_target: Option<usize>,
-    glide_from: Option<usize>,
-    glide_epoch: u64,
-    /// The item the highlight last lit, and when the selection left it for
-    /// none: the gaps between items, or the pointer leaving the menu.
-    glide_lit: Option<usize>,
-    glide_left_at: Option<Instant>,
+    glide: Option<Glide>,
     /// The side of its parent menu this submenu is on, as last drawn.
     side: Side,
 
@@ -428,11 +436,7 @@ impl PopupMenu {
             scrollable: false,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
             scroll_handle: ScrollHandle::default(),
-            glide_target: None,
-            glide_from: None,
-            glide_epoch: 0,
-            glide_lit: None,
-            glide_left_at: None,
+            glide: None,
             external_link_icon: true,
             size: Size::default(),
             side: Side::Right,
@@ -1385,121 +1389,125 @@ impl PopupMenu {
         }
     }
 
-    /// One highlight for the whole menu that glides from the item it was on
-    /// to the next, the way a tooltip glides between buttons: the same 200 ms
-    /// `ease_in_out_cubic` move, growing or shrinking to the new item's
-    /// height. Coming from no item it fades in as a tooltip enters. It is the
-    /// first child of the items container, so it paints under the items.
+    /// Retarget from the last painted frame, even when the pointer changes
+    /// direction before the highlight reaches the previous row.
     fn render_glide(
         &mut self,
         options: RenderOptions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.selected_index != self.glide_target {
-            let next = self
-                .selected_index
-                .filter(|&ix| self.glide_background(ix, cx).is_some());
-            match next {
-                Some(next) => {
-                    // Crossing a gap between items still glides.
-                    let recent = self
-                        .glide_left_at
-                        .is_none_or(|at| at.elapsed() < GLIDE_ENTER_DURATION);
-                    self.glide_from = self.glide_lit.filter(|_| recent);
-                    self.glide_lit = Some(next);
-                    self.glide_left_at = None;
-                }
-                None => {
-                    if self.glide_left_at.is_none() {
-                        self.glide_left_at = Some(Instant::now());
-                    }
-                }
-            }
-            self.glide_target = self.selected_index;
-            self.glide_epoch += 1;
-        }
         let empty = || div().absolute().into_any_element();
-        let leaving = self
-            .glide_target
-            .filter(|&ix| self.glide_background(ix, cx).is_some())
-            .is_none();
-        let Some(ix) = (if leaving {
-            self.glide_lit.filter(|_| {
-                self.glide_left_at
-                    .is_some_and(|at| at.elapsed() < GLIDE_ENTER_DURATION)
-            })
-        } else {
-            self.glide_target
-        }) else {
+        let now = Instant::now();
+        let target = self
+            .selected_index
+            .filter(|&ix| self.glide_background(ix, cx).is_some());
+        if self.glide.as_ref().is_some_and(|g| {
+            g.leaving && now.duration_since(g.started) >= LEAVE_DELAY + FADE_DURATION
+        }) {
+            self.glide = None;
+        }
+        let leaving = target.is_none();
+        let Some(ix) = target.or_else(|| self.glide.as_ref().map(|g| g.item)) else {
             return empty();
         };
         let Some(bg) = self.glide_background(ix, cx) else {
+            self.glide = None;
             return empty();
         };
-        // Layout bounds, before scrolling, measured in the same frame; the
-        // highlight scrolls with the items it sits under.
+        // Keep the highlight in content coordinates so it scrolls with the rows.
         let padding = ITEMS_PADDING.to_pixels(window.rem_size());
-        let anchor = self.scroll_handle.bounds_for_item(0);
-        let place = |ix: usize| {
-            let anchor = anchor?.origin;
-            self.scroll_handle
-                .bounds_for_item(ix + GLIDE_CHILDREN)
-                .map(|b| Bounds::new(b.origin - anchor + point(padding, padding), b.size))
+        let to = if let Some(g) = self.glide.as_ref().filter(|_| leaving) {
+            g.current.bounds
+        } else {
+            let Some((anchor, row)) = self
+                .scroll_handle
+                .bounds_for_item(0)
+                .zip(self.scroll_handle.bounds_for_item(ix + GLIDE_CHILDREN))
+            else {
+                window.request_animation_frame();
+                return empty();
+            };
+            Bounds::new(
+                row.origin - anchor.origin + point(padding, padding),
+                row.size,
+            )
         };
-        let Some(to) = place(ix) else {
-            // Items are measured as they are drawn; place it on the next frame.
-            window.request_animation_frame();
-            return empty();
+        let frame = if cx.reduce_motion() {
+            self.glide = None;
+            if leaving {
+                return empty();
+            }
+            Highlight {
+                bounds: to,
+                opacity: 1.,
+            }
+        } else {
+            let initial = Highlight {
+                bounds: to,
+                opacity: 0.,
+            };
+            let g = self.glide.get_or_insert(Glide {
+                item: ix,
+                leaving,
+                started: now,
+                last_frame: now,
+                from: initial,
+                current: initial,
+            });
+            if g.item != ix || g.leaving != leaving {
+                g.from = g.current;
+                g.item = ix;
+                g.leaving = leaving;
+                // A fast sweep may target a different row on every frame.
+                // Keep moving on those frames without counting idle time.
+                g.started = if leaving {
+                    now
+                } else {
+                    g.last_frame.max(now - Duration::from_millis(16))
+                };
+            }
+            g.last_frame = now;
+            let elapsed = now.duration_since(g.started);
+            let fade_time = if leaving {
+                elapsed.saturating_sub(LEAVE_DELAY)
+            } else {
+                elapsed
+            };
+            let progress = |time: Duration, duration: Duration| {
+                ease_out_cubic((time.as_secs_f32() / duration.as_secs_f32()).min(1.))
+            };
+            let slide = progress(elapsed, GLIDE_DURATION);
+            let fade = progress(fade_time, FADE_DURATION);
+            let opacity = if leaving { 0. } else { 1. };
+            let mut bounds = to;
+            bounds.origin.y += (g.from.bounds.top() - to.top()) * (1. - slide);
+            bounds.size.height += (g.from.bounds.size.height - to.size.height) * (1. - slide);
+            g.current = Highlight {
+                bounds,
+                opacity: g.from.opacity + (opacity - g.from.opacity) * fade,
+            };
+            if fade_time < FADE_DURATION
+                || (!leaving && elapsed < GLIDE_DURATION && g.from.bounds != to)
+            {
+                window.request_animation_frame();
+            }
+            g.current
         };
         let radius = match self.size {
             Size::Small => options.radius.half(),
             _ => options.radius,
         };
-        let shape = div()
+        div()
             .absolute()
-            .top(to.top())
-            .left(to.left())
-            .w(to.size.width)
-            .h(to.size.height)
+            .top(frame.bounds.top())
+            .left(frame.bounds.left())
+            .w(frame.bounds.size.width)
+            .h(frame.bounds.size.height)
             .rounded(radius)
-            .bg(bg);
-        if leaving {
-            // Fades where it was, so the next item can glide from it.
-            if cx.reduce_motion() {
-                return empty();
-            }
-            return EffectTransition::new(GLIDE_ENTER_DURATION)
-                .ease(ease_out_cubic)
-                .fade(1., 0.)
-                .apply(
-                    shape,
-                    ElementId::NamedInteger("menu-glide-leave".into(), self.glide_epoch),
-                )
-                .into_any_element();
-        }
-        if cx.reduce_motion() {
-            return shape.into_any_element();
-        }
-        match self.glide_from.and_then(place) {
-            Some(from) => EffectTransition::new(GLIDE_DURATION)
-                .ease(ease_in_out_cubic)
-                .slide_y(from.top(), to.top())
-                .height(from.size.height, to.size.height)
-                .apply(
-                    shape,
-                    ElementId::NamedInteger("menu-glide".into(), self.glide_epoch),
-                )
-                .into_any_element(),
-            None => EffectTransition::new(GLIDE_ENTER_DURATION)
-                .ease(ease_out_cubic)
-                .fade(0., 1.)
-                .apply(
-                    shape,
-                    ElementId::NamedInteger("menu-glide-enter".into(), self.glide_epoch),
-                )
-                .into_any_element(),
-        }
+            .bg(bg)
+            .opacity(frame.opacity)
+            .into_any_element()
     }
 
     fn render_item(
