@@ -111,6 +111,40 @@ impl Glide {
     }
 }
 
+/// The caret of a text field outside the editor (a title, a name, a link),
+/// moving and pulsing like the editor's own. Positions are relative to the
+/// field, so a field that moves (a scrolled list) carries its caret along.
+#[derive(Clone, Copy, Debug)]
+pub struct FieldCaret {
+    glide: Glide,
+    target: Bounds<Pixels>,
+    moved: Instant,
+}
+
+impl FieldCaret {
+    /// A caret resting at `target`, lit.
+    pub fn at(target: Bounds<Pixels>, now: Instant) -> Self {
+        Self {
+            glide: Glide::at(target),
+            target,
+            moved: now,
+        }
+    }
+
+    /// Heads for `target` and returns the bar to paint, its opacity, and
+    /// whether it is still moving. Once it rests it pulses, which also needs
+    /// every frame, so callers keep asking for frames while it shows.
+    pub fn step(&mut self, target: Bounds<Pixels>, now: Instant) -> (Bounds<Pixels>, f32, bool) {
+        if target != self.target {
+            self.target = target;
+            self.moved = now;
+        }
+        let frame = self.glide.step(target, now);
+        let alpha = pulse_alpha(now.saturating_duration_since(self.moved));
+        (frame.bar, alpha, frame.moving)
+    }
+}
+
 /// CSS `ease`, `cubic-bezier(0.25, 0.1, 0.25, 1)`.
 fn css_ease(x: f32) -> f32 {
     if x <= 0. || x >= 1. {

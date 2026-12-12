@@ -5,6 +5,7 @@ pub mod assets;
 pub mod dialogs;
 pub mod discord;
 pub mod document;
+pub mod field_caret;
 pub mod files;
 pub mod hosting;
 pub mod keybinds;
