@@ -1186,63 +1186,38 @@ impl Workspace {
         }
     }
 
-    fn render_overlay_toggle(&self, theme: &Theme, cx: &App) -> Option<gpui::AnyElement> {
-        use crate::ui::{icon, IconName};
+    fn render_overlay_toggle(&self, cx: &App) -> Option<gpui::AnyElement> {
+        use crate::ui::{IconButton, IconName};
         let overlay = crate::overlay::Overlay::global(cx)?;
         let state = overlay.read(cx);
-        let visible = state.settings().visible;
+        let settings = state.settings();
+        let visible = settings.visible;
+        // The status bar no longer names the capture state, so a failed
+        // capture exclusion shows here, on the overlay's own control.
+        let capture = state.capture().label(settings.capture_exclusion);
+        let problem = capture.starts_with("Capture exclusion");
         let (glyph, label) = if visible {
             (IconName::Eye, "Hide overlay")
         } else {
             (IconName::EyeOff, "Show overlay")
         };
-        let tooltip = if let Some(shortcut) = state.toggle_shortcut(cx) {
+        let mut tooltip = if let Some(shortcut) = state.toggle_shortcut(cx) {
             format!("{label} ({shortcut})")
         } else {
             label.to_owned()
         };
+        if problem {
+            tooltip = format!("{tooltip}\n{capture}");
+        }
         Some(
-            div()
-                .id("document-overlay-toggle")
-                .debug_selector(|| "document-overlay-toggle".into())
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .hover(|s| s.bg(theme.hover))
-                .child(icon(
-                    glyph,
-                    18.,
-                    if visible { theme.accent } else { theme.fg },
-                ))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                })
+            IconButton::new("document-overlay-toggle", glyph)
+                .selector("document-overlay-toggle")
+                .pressed(visible)
+                .danger(problem)
+                .tooltip(tooltip)
                 .on_click(move |_, _, cx| overlay.update(cx, |o, cx| o.toggle_visible(cx)))
                 .into_any_element(),
         )
-    }
-
-    fn render_overlay_status(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let overlay = crate::overlay::Overlay::global(cx)?;
-        let o = overlay.read(cx);
-        let settings = o.settings();
-        let shortcut = o.toggle_shortcut(cx);
-        Some(status_bar::overlay(
-            settings.visible,
-            o.capture().label(settings.capture_exclusion),
-            shortcut,
-            theme,
-            cx.listener(|w, _, window, cx| {
-                w.open_settings(crate::settings::Section::Overlay, window, cx);
-            }),
-        ))
     }
 
     /// Opens Settings at `section` (it keeps its state while open).
@@ -1536,40 +1511,29 @@ impl Workspace {
     }
 
     /// The title bar's Share (hosts and local documents only).
-    fn render_share_button(
-        &self,
-        tab: &Tab,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn render_share_button(&self, tab: &Tab, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        use crate::ui::{IconButton, IconName};
         if tab.session.as_ref().is_some_and(|s| !s.hosted) {
             return None;
         }
         let id = tab.id;
         let sharing = tab.session.as_ref().is_some_and(|s| s.link.is_some());
-        let (glyph, color) = if sharing {
-            (crate::ui::IconName::Radio, theme.accent)
+        let glyph = if sharing {
+            IconName::Radio
         } else {
-            (crate::ui::IconName::UserPlus, theme.fg)
+            IconName::UserPlus
         };
-        let busy = self.share.busy;
         Some(
-            div()
-                .id("share-button")
-                .debug_selector(|| "share-button".into())
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .hover(|s| s.bg(theme.hover))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Share").build(window, cx)
+            IconButton::new("share-button", glyph)
+                .selector("share-button")
+                .pressed(sharing)
+                .tooltip(if sharing {
+                    "Sharing: manage invite"
+                } else {
+                    "Share"
                 })
-                .child(crate::ui::icon(glyph, 18., color))
-                .when(!busy, |d| {
-                    d.on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx)))
-                }),
+                .disabled(self.share.busy)
+                .on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx))),
         )
     }
 
@@ -1715,8 +1679,8 @@ impl Render for Workspace {
                                             cx,
                                         )
                                     }))
-                                    .children(self.render_overlay_toggle(&theme, cx))
-                                    .children(self.render_share_button(t, &theme, cx))
+                                    .children(self.render_overlay_toggle(cx))
+                                    .children(self.render_share_button(t, cx))
                                     .child(document_menu::render(
                                         t.id,
                                         &t.doc.title(),
@@ -1735,7 +1699,6 @@ impl Render for Workspace {
             .child(status_bar::render(
                 connection,
                 note,
-                self.render_overlay_status(&theme, cx),
                 crate::updates::attention(cx),
                 &theme,
                 cx.listener(|w, _, window, cx| {

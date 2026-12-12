@@ -238,7 +238,7 @@ pub(super) fn render(
                 .child(
                     Button::new("new-document")
                         .ghost()
-                        .icon(icon(IconName::Plus, 16., theme.fg))
+                        .icon(icon(IconName::Plus, 16., theme.fg_muted))
                         .tooltip(format!("New document ({})", keybinds.new_document))
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.new_document(window, cx);

@@ -58,7 +58,7 @@ pub(super) fn render(
     );
     Button::new("document-menu")
         .ghost()
-        .icon(icon(IconName::Ellipsis, 18., theme.fg))
+        .icon(icon(IconName::Ellipsis, 16., theme.fg_muted))
         .tooltip(label)
         .dropdown_menu(move |menu, _, _| {
             let rename = workspace.clone();
