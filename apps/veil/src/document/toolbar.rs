@@ -212,7 +212,7 @@ fn tool_button(
 }
 
 /// Narrow toolbars fold the block
-/// commands into the â‹¯ menu.
+/// commands into the ⋯ menu.
 const COMPACT_WIDTH: f32 = 720.;
 
 pub fn render(

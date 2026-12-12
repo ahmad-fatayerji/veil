@@ -51,7 +51,7 @@ impl CaptureStatus {
     fn unknown() -> Self {
         Self {
             status: "unknown",
-            message: "Checking capture capabilityâ€¦".into(),
+            message: "Checking capture capability…".into(),
         }
     }
 
@@ -1006,7 +1006,7 @@ impl OverlayView {
                                             name
                                         };
                                         let label = if dirty {
-                                            format!("{label} Â· Unsaved")
+                                            format!("{label} · Unsaved")
                                         } else {
                                             label
                                         };
