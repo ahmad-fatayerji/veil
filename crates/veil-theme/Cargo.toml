@@ -1,0 +1,14 @@
+[package]
+name = "veil-theme"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Veil's theme tokens and accent rules, shared by the app and its setup"
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui-component = "=0.13.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"

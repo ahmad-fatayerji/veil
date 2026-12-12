@@ -19,7 +19,7 @@ pub mod settings;
 pub mod sharing;
 pub mod shell;
 pub mod shortcuts;
-pub mod theme;
+pub use veil_theme as theme;
 pub mod ui;
 pub mod updates;
 pub mod workspace;
