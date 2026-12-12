@@ -92,7 +92,7 @@ pub fn show_main(cx: &mut App) {
 
 pub fn tray_command(command: TrayCommand, cx: &mut App) {
     match command {
-        TrayCommand::Menu { x, y } => tray_menu::open(x, y, cx),
+        TrayCommand::Menu(anchor) => tray_menu::open(anchor, cx),
         TrayCommand::ShowMain => show_main(cx),
         TrayCommand::NewDocument
         | TrayCommand::OpenDocument

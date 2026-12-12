@@ -73,11 +73,8 @@ pub fn frame(ico: &'static [u8], size: u32) -> Option<&'static [u8]> {
 /// What the tray asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
-    /// Physical cursor position when the Windows tray icon was right-clicked.
-    Menu {
-        x: i32,
-        y: i32,
-    },
+    /// Physical bounds of the Windows tray icon, or the click if unavailable.
+    Menu(crate::Rect),
     NewDocument,
     OpenDocument,
     Join,
@@ -169,16 +166,37 @@ pub fn on_command(handler: impl Fn(TrayCommand) + Send + Sync + 'static) {
         if let TrayIconEvent::Click {
             button,
             position,
+            rect,
             button_state: MouseButtonState::Up,
             ..
         } = event
         {
             match button {
                 MouseButton::Left => handler(TrayCommand::ShowMain),
-                MouseButton::Right if cfg!(windows) => handler(TrayCommand::Menu {
-                    x: position.x as i32,
-                    y: position.y as i32,
-                }),
+                MouseButton::Right if cfg!(windows) => {
+                    let (x, y) = (position.x as i32, position.y as i32);
+                    let left = rect.position.x as i32;
+                    let top = rect.position.y as i32;
+                    let right = left + rect.size.width as i32;
+                    let bottom = top + rect.size.height as i32;
+                    // Explorer can report an empty or stale rectangle for an overflow icon.
+                    let anchor = if (left..right).contains(&x) && (top..bottom).contains(&y) {
+                        crate::Rect {
+                            left,
+                            top,
+                            right,
+                            bottom,
+                        }
+                    } else {
+                        crate::Rect {
+                            left: x,
+                            top: y,
+                            right: x,
+                            bottom: y,
+                        }
+                    };
+                    handler(TrayCommand::Menu(anchor));
+                }
                 _ => {}
             }
         }

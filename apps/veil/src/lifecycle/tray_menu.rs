@@ -12,8 +12,10 @@ use gpui::{
 };
 use veil_platform::{tray::overlay_label, NativeWindow, Rect};
 
-const WIDTH: f32 = 292.;
-const ROW: f32 = 34.;
+const WIDTH: f32 = 232.;
+const ROW: f32 = 27.;
+const DIVIDER: f32 = 7.;
+const PADDING: f32 = 4.;
 const ITEMS: [TrayCommand; 8] = [
     TrayCommand::ShowMain,
     TrayCommand::NewDocument,
@@ -25,10 +27,12 @@ const ITEMS: [TrayCommand; 8] = [
     TrayCommand::Quit,
 ];
 const BREAKS: [usize; 3] = [1, 4, 6];
-const HEIGHT: f32 = ROW * ITEMS.len() as f32 + 9. * BREAKS.len() as f32 + 14.;
+const HEIGHT: f32 = ROW * ITEMS.len() as f32 + DIVIDER * BREAKS.len() as f32 + 2. * (PADDING + 1.);
 
-fn placement(x: i32, y: i32, scale: f32, areas: &[(i32, i32, u32, u32)]) -> Option<Rect> {
-    // The cursor can be outside the work area, over the taskbar itself.
+fn placement(anchor: Rect, scale: f32, areas: &[(i32, i32, u32, u32)]) -> Option<Rect> {
+    let x = anchor.left + (anchor.right - anchor.left) / 2;
+    let y = anchor.top + (anchor.bottom - anchor.top) / 2;
+    // The icon can be outside the work area, over the taskbar itself.
     let &(l, t, w, h) = areas.iter().min_by_key(|&&(l, t, w, h)| {
         let dx = x - x.clamp(l, l + w as i32);
         let dy = y - y.clamp(t, t + h as i32);
@@ -43,8 +47,13 @@ fn placement(x: i32, y: i32, scale: f32, areas: &[(i32, i32, u32, u32)]) -> Opti
         return None;
     }
     let left = (x - width / 2).clamp(l + gap, right - width);
-    let above = y - gap - height;
-    let top = if above >= t + gap { above } else { y + gap }.clamp(t + gap, bottom - height);
+    let above = anchor.top - gap - height;
+    let top = if above >= t + gap {
+        above
+    } else {
+        anchor.bottom + gap
+    }
+    .clamp(t + gap, bottom - height);
     Some(Rect {
         left,
         top,
@@ -53,26 +62,27 @@ fn placement(x: i32, y: i32, scale: f32, areas: &[(i32, i32, u32, u32)]) -> Opti
     })
 }
 
-fn present(window: &mut Window, x: i32, y: i32) -> Option<()> {
+fn present(window: &mut Window, anchor: Rect) -> Option<()> {
     let native = NativeWindow::from_gpui(window)?;
     native.set_frameless().ok()?;
     native.set_tool_window(true).ok()?;
     let areas = veil_platform::work_areas();
     let scale = native.scale();
-    native.set_bounds(placement(x, y, scale, &areas)?).ok()?;
+    native.set_bounds(placement(anchor, scale, &areas)?).ok()?;
     // Moving to a monitor with a different scale triggers WM_DPICHANGED.
     if native.scale() != scale {
         native
-            .set_bounds(placement(x, y, native.scale(), &areas)?)
+            .set_bounds(placement(anchor, native.scale(), &areas)?)
             .ok()?;
     }
     native.set_topmost(true).ok()?;
+    // GPUI activate_window asynchronously reapplies the hidden window's
+    // initial placement. Show and focus the positioned HWND only once.
     native.focus();
-    window.activate_window();
     native.is_visible().then_some(())
 }
 
-pub(super) fn open(x: i32, y: i32, cx: &mut App) {
+pub(super) fn open(anchor: Rect, cx: &mut App) {
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
@@ -109,7 +119,7 @@ pub(super) fn open(x: i32, y: i32, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Ok(handle) = opening.await {
             let shown = handle.update(cx, |_, window, _| {
-                if present(window, x, y).is_some() {
+                if present(window, anchor).is_some() {
                     true
                 } else {
                     window.remove_window();
@@ -193,19 +203,19 @@ impl Render for Popup {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .p(px(6.))
-            .rounded(px(9.))
+            .p(px(PADDING))
+            .rounded(px(7.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.surface_raised)
             .font_family(theme::FONT_UI)
-            .text_size(px(14.))
+            .text_size(px(13.))
             .text_color(theme.fg);
         for (index, action) in ITEMS.into_iter().enumerate() {
             if BREAKS.contains(&index) {
                 menu = menu.child(
                     div()
-                        .h(px(9.))
+                        .h(px(DIVIDER))
                         .px(px(6.))
                         .flex()
                         .items_center()
@@ -237,7 +247,7 @@ impl Render for Popup {
                 ),
                 TrayCommand::Settings => (IconName::Settings, "Settings", None),
                 TrayCommand::Quit => (IconName::LogOut, "Quit Veil", None),
-                TrayCommand::Menu { .. } => unreachable!(),
+                TrayCommand::Menu(_) => unreachable!(),
             };
             let tint = match action {
                 TrayCommand::ShowMain => theme.accent,
@@ -250,10 +260,10 @@ impl Render for Popup {
                     .id(("tray-action", index))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(7.))
                     .h(px(ROW))
-                    .px(px(10.))
-                    .rounded(px(6.))
+                    .px(px(7.))
+                    .rounded(px(4.))
                     .when(!available, |d| d.opacity(0.45))
                     .when(available, |d| {
                         d.cursor_pointer()
@@ -266,7 +276,7 @@ impl Render for Popup {
                             }))
                             .on_click(move |_, window, cx| choose(action, window, cx))
                     })
-                    .child(icon(glyph, 16., tint))
+                    .child(icon(glyph, 14., tint))
                     .child(
                         div()
                             .flex_1()
@@ -276,7 +286,12 @@ impl Render for Popup {
                             .child(label),
                     )
                     .when_some(shortcut.filter(|s| !s.is_empty()), |d, s| {
-                        d.child(kbd(s.clone(), &theme))
+                        d.child(
+                            kbd(s.clone(), &theme)
+                                .px(px(4.))
+                                .h(px(18.))
+                                .text_size(px(10.)),
+                        )
                     }),
             );
         }
@@ -288,13 +303,34 @@ impl Render for Popup {
 mod tests {
     use super::*;
 
+    fn icon_at(x: i32, y: i32) -> Rect {
+        Rect {
+            left: x - 12,
+            top: y - 12,
+            right: x + 12,
+            bottom: y + 12,
+        }
+    }
+
+    #[test]
+    fn centers_above_the_icon_and_leaves_a_gap() {
+        let icon = icon_at(1500, 960);
+        let popup = placement(icon, 1., &[(0, 0, 1920, 1032)]).unwrap();
+        assert_eq!(popup.left + popup.right, icon.left + icon.right);
+        assert_eq!(popup.bottom, icon.top - 6);
+        assert_eq!(
+            (popup.right - popup.left, popup.bottom - popup.top),
+            (232, 247)
+        );
+    }
+
     #[test]
     fn fits_the_monitor_above_or_below_the_taskbar() {
         let areas = [(-1920, 0, 1920, 1032), (0, 48, 1920, 1032)];
-        let left = placement(-60, 1060, 1.5, &areas).unwrap();
+        let left = placement(icon_at(-60, 1060), 1.5, &areas).unwrap();
         assert!(left.right < 0 && left.bottom < 1032 && left.top > 0);
-        let right = placement(1900, 15, 1., &areas).unwrap();
+        let right = placement(icon_at(1900, 15), 1., &areas).unwrap();
         assert!(right.right < 1920 && right.top > 48 && right.bottom < 1080);
-        assert!(placement(0, 0, 1., &[(0, 0, 100, 100)]).is_none());
+        assert!(placement(Rect::default(), 1., &[(0, 0, 100, 100)]).is_none());
     }
 }
