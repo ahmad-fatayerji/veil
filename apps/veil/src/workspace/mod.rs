@@ -180,6 +180,7 @@ pub enum WorkspaceEvent {
 pub struct Workspace {
     tabs: Vec<Tab>,
     selected: TabId,
+    window_title: String,
     tab_scroll: gpui::ScrollHandle,
     next_id: u64,
     focus: FocusHandle,
@@ -225,6 +226,7 @@ impl Workspace {
         let mut workspace = Self {
             tabs: Vec::new(),
             selected: TabId(0),
+            window_title: String::new(),
             tab_scroll: gpui::ScrollHandle::new(),
             next_id: 1,
             focus: cx.focus_handle(),
@@ -1662,6 +1664,16 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Windows uses the native title for taskbar previews and Alt+Tab,
+        // independently of the tabs drawn in our custom title bar.
+        let title = match self.selected() {
+            Some(tab) => format!("{} — Veil", tab.label()),
+            None => "Veil".to_owned(),
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         let theme = cx.global::<Theme>().clone();
         let connection = self
             .selected()

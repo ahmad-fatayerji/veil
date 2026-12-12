@@ -108,6 +108,24 @@ fn ctrl_9_selects_last(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn native_title_follows_the_selected_tab(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("Home — Veil"));
+    new_documents(&workspace, 1, cx);
+    assert_eq!(cx.window_title().as_deref(), Some("Untitled — Veil"));
+    let title = workspace.read_with(cx, |w, _| w.selected().unwrap().title_input.clone());
+    title.update_in(cx, |input, window, cx| input.focus(window, cx));
+    cx.simulate_input("Meeting notes");
+    cx.run_until_parked();
+    assert_eq!(cx.window_title().as_deref(), Some("Meeting notes — Veil"));
+    new_documents(&workspace, 1, cx);
+    assert_eq!(cx.window_title().as_deref(), Some("Untitled — Veil"));
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    assert_eq!(cx.window_title().as_deref(), Some("Meeting notes — Veil"));
+}
+
+#[gpui::test]
 fn title_edit_updates_doc_title(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     new_documents(&workspace, 1, cx);
