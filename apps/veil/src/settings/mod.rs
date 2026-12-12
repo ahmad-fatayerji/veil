@@ -103,6 +103,7 @@ pub struct SettingsView {
     pub hosting: HostingState,
     keys: keybinds::KeybindState,
     overlay: crate::overlay::controls::ControlsState,
+    scroll: motion::SmoothScroll,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -224,6 +225,7 @@ impl SettingsView {
                 testing: false,
                 saving: false,
             },
+            scroll: motion::SmoothScroll::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -247,6 +249,10 @@ impl SettingsView {
         if section == Section::General {
             self.startup = veil_platform::startup::status();
             self.startup_error = None;
+        }
+        if section != self.section {
+            // Each section opens at its top.
+            self.scroll.reset();
         }
         self.section = section;
         self.keys.recording = None;
@@ -1375,6 +1381,7 @@ fn heading(text: &'static str) -> impl IntoElement {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scroll.step(window);
         let theme = cx.global::<Theme>().clone();
         let content = match self.section {
             Section::Updates => self.updates(&theme, window, cx),
@@ -1482,16 +1489,32 @@ impl Render for SettingsView {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            .track_scroll(self.scroll.handle())
                             .overflow_y_scroll()
-                            .pt(px(16.))
-                            .px(px(24.))
-                            .pb(px(24.))
-                            .child(motion::rise_in(
-                                ("settings-section", self.section as usize),
-                                div().child(content),
-                                6.,
-                                std::time::Duration::ZERO,
-                            )),
+                            .child(
+                                // The wheel is caught here, on the content, so
+                                // it runs before the scroller's own handler;
+                                // the padding lives here so the content still
+                                // covers the whole scroller.
+                                div()
+                                    .id("settings-scroll-content")
+                                    .min_h_full()
+                                    .pt(px(16.))
+                                    .px(px(24.))
+                                    .pb(px(24.))
+                                    .on_scroll(cx.listener(|s, event, window, cx| {
+                                        if s.scroll.wheel(event, window, cx) {
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(motion::rise_in(
+                                        ("settings-section", self.section as usize),
+                                        div().child(content),
+                                        6.,
+                                        std::time::Duration::ZERO,
+                                    )),
+                            ),
                     ),
             );
         motion::rise_in("settings-enter", card, 12., std::time::Duration::ZERO).into_any_element()
