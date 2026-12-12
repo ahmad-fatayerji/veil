@@ -57,11 +57,13 @@ pub fn avatar(person: &Participant, small: bool, theme: &Theme) -> gpui::Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme.surface.blend(color.opacity(0.22)))
-        .text_color(theme.fg.blend(color.opacity(0.7)))
-        .text_size(px(if small { 11. } else { 12. }))
+        .bg(theme.surface.blend(color.opacity(0.26)))
+        .text_color(theme.fg.blend(color.opacity(0.4)))
+        .text_size(px(if small { 12. } else { 13. }))
+        .line_height(px(16.))
+        .text_center()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(initial(&person.name))
+        .child(div().w_full().child(initial(&person.name)))
 }
 
 /// The people to show: the session's participants, or at least this
@@ -102,7 +104,6 @@ pub fn button(
         .as_ref()
         .filter(|s| s.hosted)
         .map_or(0, |s| s.pending.len());
-    let extra = people.len().saturating_sub(3);
     let tip = if open { "Hide people" } else { "Show people" };
     let hover = Hover::of("people-trigger", window, cx);
     // The title bar is `surface_sunken`; stacked avatars are separated by a
@@ -140,31 +141,12 @@ pub fn button(
         .gap(px(6.))
         .p(px(4.))
         .when(stacked, |d| d.pr(px(10.)))
-        .rounded_full()
+        .rounded(px(7.))
+        .cursor_pointer()
         .managed_tooltip_with_hover(None, None, hover.listener(), move |window, cx| {
             Tooltip::new(tip).build(window, cx)
         })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .children(avatars)
-                .when(extra > 0, |d| {
-                    d.child(ring(3, theme)(
-                        div()
-                            .size(px(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(theme.surface)
-                            .text_color(theme.fg_muted)
-                            .text_size(px(11.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(format!("+{extra}")),
-                    ))
-                }),
-        )
+        .child(div().flex().items_center().children(avatars))
         .when(stacked, |d| {
             d.child(
                 div()
