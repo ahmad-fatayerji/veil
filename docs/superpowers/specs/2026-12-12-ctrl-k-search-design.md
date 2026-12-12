@@ -18,9 +18,12 @@ the keystroke, with no loading state and no flicker.
 
 1. **Find stays at the core.** Ctrl+K opens a box over the document. As you
    type, every match in the current document is highlighted, the current one
-   scrolls into view, and a counter shows `3 of 7`. Enter goes to the next
-   match and Shift+Enter to the previous one. Esc closes the box and puts you
-   back where you were, with the same selection and scroll position.
+   scrolls into view, and a counter shows `3 of 7`. Up and Down move between
+   matches, and the document follows. Enter takes you to the selected match,
+   which is selected in the document, and closes the box. Esc closes the box
+   and puts you back where you were, with the same selection and scroll
+   position. (Revised after the user tried the first build: Enter originally
+   stepped to the next match.)
 2. **Matches are shown in context.** A list under the box shows each match with
    its surrounding words and the heading it sits under.
 3. **Headings come first.** Matching headings are listed at the top, so typing
@@ -110,18 +113,14 @@ The user picked approach 1.
   position from when it opened. It is added at the top of the existing Esc
   chain in `on_key_down`.
 - **Up / Down** move the list selection through every row, including actions,
-  and wrap at the ends. Page Up / Page Down move by a visible page.
-- **Enter** and **Shift+Enter**:
-  - With a query, they step to the next / previous **current-document match
-    row in list order**: Sections rows first, then This document rows, wrapping
-    within those two groups. The editor reveals each match as it is selected.
-    List order is used rather than document order, so the selection never jumps
-    back and forth between the two groups and the morph stays calm.
-  - If the selected row is an action, a tab or an other-tab match, Enter
-    activates it. That is possible only because the user moved there with the
-    arrows or the mouse.
-  - With an empty query, Enter runs the selected action.
-- **Ctrl+Enter or a click on a row** opens that row and closes the box:
+  and wrap at the ends. Page Up / Page Down move by a visible page. When the
+  selection lands on a current-document match, the editor reveals it and the
+  counter follows.
+- **Enter, Ctrl+Enter or a click on a row** opens the selected row and closes
+  the box. With no selected row, which happens when the query matches nothing
+  in the current document, Enter does nothing. The selection only reaches an
+  action, a tab or another tab's match through the arrows or the mouse, or
+  with an empty query, which selects the first action. Opening a row means:
   - A match in this document: the editor selects the match and gets focus.
   - A match in another tab: Veil switches to that tab and selects the match.
   - A tab: Veil switches to it.
@@ -156,7 +155,7 @@ With a query, the groups appear in this order. Empty groups are hidden.
 with the first one selected.
 
 **Counter:** `n of m` counts the current document's body matches, in the
-Enter order above (headings first), with `n` the match the editor is showing.
+list order (headings first), with `n` the match the editor is showing.
 A title hit is not counted. With no matches it shows
 `No results`.
 
@@ -206,9 +205,9 @@ nothing when there is none.
 - **The title is searched as a heading.** A document's title (which lives in
   the tab's `title_input`, not the editor body) appears as the first Sections
   row when it matches.
-  - It is not counted in `n of m`, is not highlighted in the editor, and Enter
-    skips it.
-  - Clicking it, or Ctrl+Enter on it, closes the box and focuses the title
+  - It is not counted in `n of m`, is not highlighted in the editor, and is
+    never selected by default.
+  - Opening it (Enter, Ctrl+Enter or a click) closes the box and focuses the title
     field with the match selected.
 - **Minimum query length is one character.** A one-letter query highlights
   everything, subject to the row cap.
@@ -278,7 +277,7 @@ offset map, heading spans}`. It is rebuilt lazily when the doc version
 - **GPUI tests in `apps/veil/tests/`:**
   - Ctrl+K opens the box
   - Esc restores the selection
-  - Enter steps through matches
+  - Up/Down step through matches and Enter lands on the selected one
   - Ctrl+Enter on another tab's match switches tab
   - an empty query plus Enter runs New document
   - a custom keybind on Ctrl+K takes precedence
@@ -290,11 +289,11 @@ offset map, heading spans}`. It is rebuilt lazily when the doc version
 The overlay shows the same document in its own editor, with its own scroll
 position.
 
-- **Landing on a match moves the overlay too.** On a click or Ctrl+Enter, the
+- **Landing on a match moves the overlay too.** On Enter, Ctrl+Enter or a click, the
   overlay's editor (`OverlayView::editor()`) scrolls to the same range through
   `Editor::reveal`. This applies when it is bound to that tab, including after
   a tab switch to another tab's match.
-- **Stepping with Enter does not move it.**
+- **Stepping with Up / Down does not move it.**
 - **Esc does not move it**, since it never moved while you stepped.
 
 ## Workflow

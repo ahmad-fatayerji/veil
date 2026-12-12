@@ -1,4 +1,4 @@
-//! The grouped result list, its caps, the order Enter steps in and which
+//! The grouped result list, its caps, the counter's order and which
 //! row is selected after typing.
 
 use std::ops::Range;
@@ -99,7 +99,7 @@ pub struct Results {
     pub current_tab: Option<u64>,
     /// Every match in the current document, uncapped, in document order.
     pub highlights: Vec<Range<usize>>,
-    /// The order Enter steps in: heading matches, then the others.
+    /// The counter's order: heading matches, then the others (list order).
     pub enter_order: Vec<Range<usize>>,
     pub selected: Option<usize>,
 }
@@ -113,7 +113,7 @@ impl Results {
             .position(|row| row.target() == Some((tab, range)))
     }
 
-    /// The Enter position of row `row`, when it is a current-document match.
+    /// The counter position of row `row`, when it is a current-document match.
     pub fn enter_index(&self, row: usize) -> Option<usize> {
         let (tab, range) = self.rows.get(row)?.target()?;
         if Some(tab) != self.current_tab {

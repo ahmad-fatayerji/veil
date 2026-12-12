@@ -307,25 +307,6 @@ impl Search {
         });
     }
 
-    /// Enter and Shift+Enter: the next or previous current-document match.
-    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let count = self.results.enter_order.len();
-        if count == 0 {
-            return;
-        }
-        let next = match self.current {
-            None if forward => 0,
-            None => count - 1,
-            Some(i) if forward => (i + 1) % count,
-            Some(i) => (i + count - 1) % count,
-        };
-        self.current = Some(next);
-        let row = self.results.row_of(&self.results.enter_order[next]);
-        self.set_selected(row);
-        self.show_current(true, cx);
-        cx.notify();
-    }
-
     /// Moves the selected row by `delta`; single steps wrap, pages stop at
     /// the ends.
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -382,15 +363,12 @@ impl Search {
         }
     }
 
-    fn enter(&mut self, shift: bool, cx: &mut Context<Self>) {
-        let empty = self.query(cx).trim().is_empty();
-        match self.selected {
-            Some(row) if empty => self.activate(row, cx),
-            // Only the arrows or the mouse put the selection on anything but
-            // a current-document match; Enter opens it.
-            Some(row) if self.results.enter_index(row).is_none() => self.activate(row, cx),
-            _ if !empty => self.step(!shift, cx),
-            _ => {}
+    /// Enter opens the selected row: a match lands on it in its document,
+    /// an action runs. Typing alone never selects an action, a tab or
+    /// another tab's match, so with no selection Enter does nothing.
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.selected {
+            self.activate(row, cx);
         }
     }
 
@@ -420,12 +398,7 @@ impl Search {
             ("down", false, false) => self.move_selection(1, cx),
             ("pageup", false, false) => self.move_selection(-8, cx),
             ("pagedown", false, false) => self.move_selection(8, cx),
-            ("enter", false, shift) => self.enter(shift, cx),
-            ("enter", true, false) => {
-                if let Some(row) = self.selected {
-                    self.activate(row, cx);
-                }
-            }
+            ("enter", _, false) => self.enter(cx),
             ("escape", false, false) => cx.emit(SearchEvent::Close { restore: true }),
             _ => return false,
         }

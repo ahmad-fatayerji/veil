@@ -411,7 +411,7 @@ fn stepping_does_not_scroll_the_overlay(cx: &mut TestAppContext) {
     long_document(&h, cx);
     cx.simulate_keystrokes("ctrl-k");
     cx.simulate_input("line 2");
-    cx.simulate_keystrokes("enter enter");
+    cx.simulate_keystrokes("down down");
     cx.run_until_parked();
     assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
 }

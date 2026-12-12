@@ -108,20 +108,33 @@ fn typing_highlights_and_counts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn enter_steps_and_shift_enter_steps_back_wrapping(cx: &mut TestAppContext) {
+fn arrows_step_through_matches_and_count(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     document(&workspace, "budget a\n\nb budget\n", cx);
     find(&workspace, "budget", cx);
     assert_eq!(counter(&workspace, cx), "1 of 2");
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("down");
     assert_eq!(counter(&workspace, cx), "2 of 2");
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("up");
     assert_eq!(counter(&workspace, cx), "1 of 2");
-    cx.simulate_keystrokes("shift-enter");
-    assert_eq!(counter(&workspace, cx), "2 of 2");
-    assert!(
-        search_open(&workspace, cx),
-        "Enter steps; it does not close"
+    assert!(search_open(&workspace, cx), "the arrows do not close");
+}
+
+#[gpui::test]
+fn enter_lands_on_the_selected_match(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let doc = document(&workspace, "budget a\n\nb budget\n", cx);
+    find(&workspace, "budget", cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert!(!search_open(&workspace, cx));
+    let at = doc.text().rfind("budget").unwrap();
+    assert_eq!(
+        editor_selection(&workspace, cx),
+        Selection {
+            anchor: at,
+            head: at + 6
+        }
     );
 }
 
@@ -399,7 +412,7 @@ fn remote_edit_while_open_keeps_current_match(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     let doc = document(&workspace, "x one\n\nx two\n", cx);
     find(&workspace, "x", cx);
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("down");
     assert_eq!(counter(&workspace, cx), "2 of 2");
     doc.insert(0, "intro ", veil_doc::Marks::default()).unwrap();
     cx.run_until_parked();
