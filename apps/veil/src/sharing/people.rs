@@ -2,7 +2,7 @@
 //! (`PeopleButton`, `PeoplePanel`, `JoinRequests`; packages/ui/src/components/people.tsx).
 
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use gpui::{
     div, prelude::FluentBuilder, px, Animation, AnimationExt as _, Context, Hsla,
@@ -14,7 +14,7 @@ use gpui_component::{
     tooltip::Tooltip,
     Disableable,
 };
-use veil_net::{Activity, JoinMode, Participant, PendingGuest};
+use veil_net::{Activity, JoinMode, LinkStats, Participant, PathKind, PendingGuest};
 
 use crate::{
     motion::{self, Hover},
@@ -27,7 +27,7 @@ use crate::{
 /// `activityLabels`.
 pub fn activity_label(activity: Activity) -> &'static str {
     match activity {
-        Activity::Typing => "Typingâ€¦",
+        Activity::Typing => "Typing…",
         Activity::Selecting => "Selecting text",
         Activity::Document => "In document",
         Activity::Away => "Away from document",
@@ -251,7 +251,7 @@ pub fn requests(
                         div()
                             .text_size(px(12.))
                             .text_color(theme.fg_muted)
-                            .child("Names are chosen by guests and arenâ€™t verified."),
+                            .child("Names are chosen by guests and aren’t verified."),
                     ),
             )
             .child(
@@ -313,7 +313,156 @@ fn presence(person: &Participant, theme: &Theme) -> gpui::AnyElement {
     }
 }
 
-fn participant_row(person: &Participant, you: bool, host: bool, theme: &Theme) -> gpui::Div {
+type Readings = HashMap<u64, LinkStats>;
+
+struct Network {
+    readings: Readings,
+    _poll: gpui::Task<()>,
+}
+
+// Keyed state is dropped with the panel, cancelling the polling loop.
+fn network(tab: &Tab, window: &mut Window, cx: &mut gpui::App) -> Option<gpui::Entity<Network>> {
+    let control = tab.session.as_ref()?.control.clone();
+    Some(window.use_keyed_state(
+        ("people-network", tab.doc.peer_id()),
+        cx,
+        |_, cx: &mut Context<Network>| {
+            let poll = cx.spawn(async move |this, cx| loop {
+                let readings = control.connection_stats().await;
+                if this
+                    .update(cx, |state, cx| {
+                        if state.readings != readings {
+                            state.readings = readings;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            });
+            Network {
+                readings: Readings::new(),
+                _poll: poll,
+            }
+        },
+    ))
+}
+
+fn route(path: PathKind) -> (&'static str, &'static str) {
+    match path {
+        PathKind::Direct | PathKind::Stun => (
+            "Direct",
+            "Your devices send changes straight to each other.",
+        ),
+        PathKind::Relay => (
+            "Relayed",
+            "A relay server forwards encrypted changes between your devices.",
+        ),
+        PathKind::Unknown => ("Checking", "No route measurement is available yet."),
+    }
+}
+
+fn route_summary(readings: &Readings, peers: &[u64]) -> (&'static str, &'static str) {
+    let links = peers.len();
+    if links == 0 {
+        return ("No peers", "The route appears when someone connects.");
+    }
+    if readings.len() != links
+        || peers
+            .iter()
+            .any(|id| readings.get(id).is_none_or(|r| r.path == PathKind::Unknown))
+    {
+        return route(PathKind::Unknown);
+    }
+    let relays = readings
+        .values()
+        .filter(|r| r.path == PathKind::Relay)
+        .count();
+    if relays == 0 {
+        route(PathKind::Direct)
+    } else if relays == links {
+        route(PathKind::Relay)
+    } else {
+        (
+            "Mixed",
+            "Some guests connect directly. Others use a relay. See each person's row.",
+        )
+    }
+}
+
+fn quality(
+    person: &Participant,
+    hosted: bool,
+    reading: Option<&LinkStats>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let (path, explanation) = if !hosted && !person.is_host {
+        (
+            "Via host",
+            "The host forwards edits between guests. Only the host can measure this guest's ping.",
+        )
+    } else {
+        route(reading.map_or(PathKind::Unknown, |r| r.path))
+    };
+    let ping = reading.and_then(|r| r.ping_ms);
+    let (level, word, color) = match ping {
+        Some(0..=99) => (3, "Good", theme.success),
+        Some(100..=199) => (2, "Fair", theme.warning),
+        Some(_) => (1, "High delay", theme.danger),
+        None => (0, "", theme.fg_muted),
+    };
+    let tip = if ping.is_some() {
+        format!("{word} ping. Lower means less delay. {explanation}")
+    } else if hosted || person.is_host {
+        format!("{explanation} Ping isn't available yet.")
+    } else {
+        explanation.to_owned()
+    };
+    div()
+        .id(("peer-quality", person.peer_id))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_end()
+        .text_size(px(11.))
+        .text_color(theme.fg_muted)
+        .gap(px(2.))
+        .when_some(ping, |d, ms| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(px(2.))
+                            .children((1..=3).map(|i| {
+                                div()
+                                    .w(px(3.))
+                                    .h(px(2. + i as f32 * 3.))
+                                    .rounded(px(1.))
+                                    .bg(if i <= level { color } else { theme.border })
+                            })),
+                    )
+                    .child(format!("{ms} ms")),
+            )
+        })
+        .child(path)
+        .managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}
+
+fn participant_row(
+    person: &Participant,
+    you: bool,
+    hosted: bool,
+    reading: Option<&LinkStats>,
+    theme: &Theme,
+) -> gpui::Div {
+    let host = if you { hosted } else { person.is_host };
     let away = !you && person.activity == Activity::Away;
     let name = person.name.clone();
     div()
@@ -346,6 +495,7 @@ fn participant_row(person: &Participant, you: bool, host: bool, theme: &Theme) -
                                     Tooltip::new(name.clone()).build(window, cx)
                                 }),
                         )
+                        .when(host, |d| d.child(chip("Host", theme)))
                         .when(you && person.name != "You", |d| {
                             d.child(
                                 div()
@@ -369,7 +519,7 @@ fn participant_row(person: &Participant, you: bool, host: bool, theme: &Theme) -
                     )
                 }),
         )
-        .when(host, |d| d.child(chip("Host", theme)))
+        .when(!you, |d| d.child(quality(person, hosted, reading, theme)))
 }
 
 /// The invite action stays available while a long participant list scrolls.
@@ -383,15 +533,16 @@ fn invite_controls(
     let session = tab.session.as_ref().filter(|s| s.hosted)?;
     let id = tab.id;
     let paused = session.link.is_none();
-    let options = Button::new("people-options")
-        .off(busy, theme)
-        .on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx)));
+    let options =
+        cx.listener(move |w: &mut Workspace, _, window, cx| w.request_share(id, window, cx));
     let controls = div().flex().flex_col().gap(px(9.));
     if paused {
         return Some(
             controls
                 .child(
-                    options
+                    Button::new("people-options")
+                        .on_click(options)
+                        .off(busy, theme)
                         .primary()
                         .sized()
                         .w_full()
@@ -455,11 +606,10 @@ fn invite_controls(
         controls
             .child(
                 div().flex().items_center().gap(px(8.)).child(copy).child(
-                    options
-                        .size(px(32.))
-                        .rounded(px(6.))
-                        .icon(icon(IconName::Settings, 16., theme.fg))
-                        .accessibility_label("Sharing options")
+                    IconButton::new("people-options", IconName::Settings)
+                        .turn_on_hover(std::f32::consts::FRAC_PI_3)
+                        .disabled(busy)
+                        .on_click(options)
                         .tooltip("Sharing options"),
                 ),
             )
@@ -484,7 +634,12 @@ fn invite_controls(
     )
 }
 
-fn detail(label: &'static str, value: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
+fn detail(
+    label: &'static str,
+    value: impl Into<SharedString>,
+    tip: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -492,11 +647,14 @@ fn detail(label: &'static str, value: impl Into<SharedString>, theme: &Theme) ->
         .gap(px(12.))
         .child(div().flex_none().text_color(theme.fg_muted).child(label))
         .child(div().min_w_0().truncate().child(value.into()))
+        .id(SharedString::from(format!("session-{label}")))
+        .managed_tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
 }
 
 /// Connection information and less frequent actions live below the roster.
 fn session_footer(
     tab: &Tab,
+    route: (&'static str, &'static str),
     workspace: &Workspace,
     theme: &Theme,
     cx: &mut Context<Workspace>,
@@ -553,21 +711,21 @@ fn session_footer(
                 .child(detail(
                     "Your role",
                     if hosted { "Host" } else { "Guest" },
-                    theme,
+                    "The host manages invites. Guests can edit the document.", theme,
                 ))
                 .when(hosted && !workspace.share.hosting_summary.is_empty(), |d| {
                     d.child(detail(
                         "Server",
                         workspace.share.hosting_summary.clone(),
-                        theme,
+                        "The server helps people join the session.", theme,
                     ))
                 })
                 .child(detail(
                     "Sharing service",
                     if online { "Available" } else { "Unavailable" },
-                    theme,
+                    "The service helps people connect. Existing connections can keep working if it goes offline.", theme,
                 ))
-                .child(detail("Route", "Direct, relay if needed", theme));
+                .child(detail("Route", route.0, route.1, theme));
             d.child(motion::rise_in(
                 "connection-body",
                 facts,
@@ -590,11 +748,11 @@ fn session_footer(
             d.child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
+                    .justify_between().items_center().mt(px(4.)).pt(px(8.)).border_t_1().border_color(theme.border)
                     .child(
                         Button::new("reconnect")
-                            .slim()
+                            .ghost().slim().h(px(26.)).px(px(6.)).text_size(px(12.))
+                            .tooltip("Try connecting again after a network change")
                             .icon(icon(IconName::RefreshCw, 14., theme.fg))
                             .label("Reconnect")
                             .off(busy, theme)
@@ -607,7 +765,7 @@ fn session_footer(
                             Button::new("people-stop")
                                 .ghost()
                                 .slim()
-                                .text_color(theme.danger)
+                                .h(px(26.)).px(px(6.)).text_size(px(12.)).text_color(theme.danger)
                                 .label("Stop sharing")
                                 .tooltip("Stop new joins and keep current collaborators connected")
                                 .disabled(busy)
@@ -630,6 +788,14 @@ pub fn panel(
     let local = tab.doc.peer_id();
     let hosted = tab.session.as_ref().is_some_and(|s| s.hosted);
     let people = people(tab, cx);
+    let peers: Vec<_> = people
+        .iter()
+        .filter(|p| p.peer_id != local && (hosted || p.is_host))
+        .map(|p| p.peer_id)
+        .collect();
+    let network = (!peers.is_empty())
+        .then(|| network(tab, window, cx))
+        .flatten();
     let heading = div()
         .flex()
         .items_center()
@@ -664,12 +830,16 @@ pub fn panel(
             window,
             cx,
         ));
+    let empty = Readings::new();
+    let readings = network
+        .as_ref()
+        .map_or(&empty, |state| &state.read(cx).readings);
+    let route = route_summary(readings, &peers);
     let rows = people.iter().enumerate().map(|(index, person)| {
         let you = person.peer_id == local;
-        let host = if you { hosted } else { person.is_host };
         motion::rise_in(
             ("person-enter", person.peer_id),
-            participant_row(person, you, host, theme),
+            participant_row(person, you, hosted, readings.get(&person.peer_id), theme),
             6.,
             Duration::from_millis(30 * index.min(6) as u64),
         )
@@ -707,6 +877,6 @@ pub fn panel(
         .bg(theme.bg)
         .child(header)
         .child(roster)
-        .child(session_footer(tab, workspace, theme, cx).flex_shrink_0());
+        .child(session_footer(tab, route, workspace, theme, cx).flex_shrink_0());
     motion::slide_in_x("people-panel-enter", body, 24.)
 }

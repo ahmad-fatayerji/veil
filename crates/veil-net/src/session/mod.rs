@@ -957,6 +957,11 @@ pub struct SessionHandle {
 type Started = (SessionHandle, broadcast::Receiver<SessionEvent>);
 
 impl SessionHandle {
+    /// Local-only measurements keyed by the remote document peer.
+    pub async fn connection_stats(&self) -> HashMap<u64, crate::LinkStats> {
+        self.sync.connection_stats().await
+    }
+
     /// Starts hosting `doc` and publishes a short sharing link (see [`SessionEvent::Link`]).
     pub async fn share(
         doc: Arc<VeilDoc>,

@@ -61,6 +61,14 @@ pub enum PathKind {
     Unknown,
 }
 
+/// Local WebRTC measurements for the selected ICE pair. No candidate
+/// addresses or signaling identifiers leave the transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkStats {
+    pub path: PathKind,
+    pub ping_ms: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkState {
     Connecting,
@@ -147,7 +155,7 @@ impl Reassembler {
 }
 
 /// Path of the selected candidate pair from W3C-JSON stats entries.
-fn path_kind_from_stats(entries: &[Value]) -> PathKind {
+fn selected_stats(entries: &[Value]) -> Option<LinkStats> {
     let text = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
     let of_type = |kind: &'static str| {
         entries
@@ -166,13 +174,10 @@ fn path_kind_from_stats(entries: &[Value]) -> PathKind {
             })
         })
     };
-    let Some(pair) = of_type("transport")
+    let pair = of_type("transport")
         .find_map(|transport| text(transport, "selectedCandidatePairId"))
         .filter(|id| !id.is_empty())
-        .and_then(|id| find("candidate-pair", &id))
-    else {
-        return PathKind::Unknown;
-    };
+        .and_then(|id| find("candidate-pair", &id))?;
     let kind = |side: &'static str, key: &str| {
         text(pair, key)
             .and_then(|id| find(side, &id).and_then(|candidate| text(candidate, "candidateType")))
@@ -182,12 +187,19 @@ fn path_kind_from_stats(entries: &[Value]) -> PathKind {
     let remote = kind("remote-candidate", "remoteCandidateId")
         .or_else(|| text(pair, "remoteCandidateId").map(|_| "prflx".to_owned()));
     let reflexive = |kind: &str| kind == "srflx" || kind == "prflx";
-    match (kind("local-candidate", "localCandidateId"), remote) {
+    let path = match (kind("local-candidate", "localCandidateId"), remote) {
         (Some(local), Some(remote)) if local == "relay" || remote == "relay" => PathKind::Relay,
         (Some(local), Some(remote)) if reflexive(&local) || reflexive(&remote) => PathKind::Stun,
         (Some(_), Some(_)) => PathKind::Direct,
         _ => PathKind::Unknown,
-    }
+    };
+    // The ICE implementation initializes RTT to zero before the first reply.
+    let ping_ms = pair
+        .get("currentRoundTripTime")
+        .and_then(Value::as_f64)
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.)
+        .map(|seconds| (seconds * 1000.).round().max(1.) as u32);
+    Some(LinkStats { path, ping_ms })
 }
 
 /// Moves the link to `next` unless it already ended (Failed may still become Closed).
@@ -570,6 +582,12 @@ impl Link {
 
     /// The network path of the selected candidate pair.
     pub async fn path(&self) -> PathKind {
+        self.selected_stats()
+            .await
+            .map_or(PathKind::Unknown, |stats| stats.path)
+    }
+
+    pub(crate) async fn selected_stats(&self) -> Option<LinkStats> {
         let report = self.pc.get_stats(Instant::now(), StatsSelector::None).await;
         let entries: Vec<Value> = report
             .iter()
@@ -581,7 +599,7 @@ impl Link {
                 _ => None,
             })
             .collect();
-        path_kind_from_stats(&entries)
+        selected_stats(&entries)
     }
 
     /// Queues one message. Past the message or queue limit it fails and ends the link.
@@ -772,6 +790,27 @@ mod tests {
             json!({"type":"local-candidate","id":"Lh","candidateType":"host"}),
             json!({"type":"remote-candidate","id":"Rh","candidateType":"host"}),
         ]
+    }
+
+    fn path_kind_from_stats(entries: &[Value]) -> PathKind {
+        selected_stats(entries).map_or(PathKind::Unknown, |stats| stats.path)
+    }
+
+    #[test]
+    fn ping_comes_only_from_the_selected_pair_in_seconds() {
+        let mut entries = stats("host", "relay");
+        entries[1]["currentRoundTripTime"] = json!(0.9);
+        assert_eq!(selected_stats(&entries).unwrap().ping_ms, None);
+        entries[2]["currentRoundTripTime"] = json!(0.0426);
+        assert_eq!(
+            selected_stats(&entries),
+            Some(LinkStats {
+                path: PathKind::Relay,
+                ping_ms: Some(43)
+            })
+        );
+        entries[2]["currentRoundTripTime"] = json!(0.);
+        assert_eq!(selected_stats(&entries).unwrap().ping_ms, None);
     }
 
     #[test]

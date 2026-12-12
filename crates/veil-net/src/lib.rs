@@ -14,7 +14,7 @@ mod test_support;
 
 pub use awareness::{participant_color, participant_name, Activity, LocalPresence, Participant};
 pub use error::NetError;
-pub use link::{IceServer, Link, LinkState, PathKind, Phase};
+pub use link::{IceServer, Link, LinkState, LinkStats, PathKind, Phase};
 pub use server::{
     Credentials, Method, ServerClient, NO_PUBLIC_HOSTING, OFFICIAL_SERVER, PUBLIC_LIMIT,
     SERVER_FULL,
