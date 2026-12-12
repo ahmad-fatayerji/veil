@@ -92,8 +92,10 @@ pub struct Editor {
     pub(crate) caret_glide: Option<crate::caret::Glide>,
     /// Collaborators' carets' glides, by peer.
     pub(crate) remote_glides: std::collections::HashMap<u64, crate::caret::Glide>,
-    /// When the caret last blinked; `None` while it is held lit.
-    pub(crate) blink_at: Option<Instant>,
+    /// The last key or caret move: the smooth caret stays lit after it.
+    pub(crate) last_activity: Instant,
+    /// Repaints when the hold after `last_activity` ends, to start the pulse.
+    _pulse_wake: Option<Task<()>>,
     /// The current match's highlight moving to a new match.
     pub(crate) search_glide: Option<Glide>,
     /// The current match's first rect at the last paint (document space).
@@ -210,6 +212,7 @@ impl Editor {
             cx.on_focus(&focus_handle, window, |editor, _, cx| {
                 editor.focused = true;
                 editor.caret_visible = true;
+                editor.last_activity = Instant::now();
                 cx.emit(EditorEvent::Focused);
                 cx.notify();
             }),
@@ -245,7 +248,8 @@ impl Editor {
             last_current_rect: None,
             caret_glide: None,
             remote_glides: Default::default(),
-            blink_at: None,
+            last_activity: Instant::now(),
+            _pulse_wake: None,
             drag: Drag::None,
             pending_marks: None,
             marked: None,
@@ -468,7 +472,11 @@ impl Editor {
         };
         self.caret_visible = true;
         self.blink_hold = true;
-        self.blink_at = None;
+        self.last_activity = Instant::now();
+        self._pulse_wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::caret::HOLD).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }));
         if changed {
             cx.emit(EditorEvent::SelectionChanged);
             if !selection.is_caret() {
@@ -483,7 +491,6 @@ impl Editor {
             return;
         }
         self.caret_visible = !self.caret_visible;
-        self.blink_at = Some(Instant::now());
         cx.notify();
     }
 }

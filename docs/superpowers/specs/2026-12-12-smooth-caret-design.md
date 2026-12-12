@@ -8,21 +8,24 @@ never feel like the caret lags behind typing.
 
 ## What it does
 
-- **Spring glide.** The caret's x, top and height follow the laid-out caret
-  with a critically damped spring (no overshoot, about 80 ms to settle).
-  Velocity carries across keystrokes, so fast typing is one continuous motion
-  rather than a restart per key.
-- **Soft trail.** While the caret moves sideways, a short fading tail
-  stretches behind it, proportional to its speed (at most 24 px), and
-  vanishes as it arrives.
-- **Soft blink.** The caret fades in and out (150 ms) instead of switching.
-  It stays solid while you type or move.
-- **Line changes glide**; the height morphs between heading and body lines.
+Revised after the first try ("not quite it"): it now copies Monkeytype's
+caret (`frontend/src/ts/components/pages/test/caret.ts`, `caret.scss`,
+`animations.scss`) instead of a spring with a trail.
+
+- **Tween per move.** Each new caret position starts a 100 ms tween
+  (Monkeytype's default "medium") eased with anime.js `inOut(1.25)`: a soft
+  start and a soft landing. A move during a tween restarts it from where the
+  caret is drawn. x, top and height move together, so line changes glide.
+- **No blink while typing.** The caret stays lit while you type or move it,
+  and for 500 ms after.
+- **Soft pulse when idle.** Then it pulses like `caretFlashSmooth` (opacity
+  0 → 1 → 0 over 1 s, CSS `ease` on each half), starting lit.
+- **Rounded bar**, like Monkeytype's caret.
 - **Far jumps snap**: a move of more than four caret heights vertically
   (clicks in another paragraph, Ctrl+End, Page Down), a drag selection, the
   first paint after focus, and a document switch.
-- **Collaborators' carets glide** the same way (no trail, no blink), and
-  their name labels move with them.
+- **Collaborators' carets glide** the same way (no pulse), and their name
+  labels move with them.
 - **Off switch:** Settings > General > Appearance > "Smooth cursor", on by
   default, stored as `smoothCaret` in the app preferences. With it off, or
   with reduced motion, the caret is today's: instant, hard blink.
@@ -31,19 +34,21 @@ never feel like the caret lags behind typing.
 
 - No effect on typing latency: text, selection and layout update in the same
   frame as the key; only the caret's paint position animates.
-- Frames are requested only while a caret moves or fades. An idle, settled
-  caret costs nothing beyond today's blink timer.
+- Frames are requested only while a caret moves or pulses. The pulse, like
+  Monkeytype's CSS animation, repaints every frame while an idle caret is
+  focused; with the switch off the caret blinks on a timer as before.
 - Pure UI change: no server or protocol impact.
 
 ## Approaches
 
 1. A fixed-duration ease restarted on each move: simple, but stutters when
    typing fast because every key restarts the curve.
-2. **Chosen:** a velocity-preserving spring advanced at paint time in the
-   editor element, like the search highlight glide.
-3. A full Neovide-style smear trail: flashy, distracting for prose; only the
-   short tail is kept.
+2. A velocity-preserving spring with a short trail: built first, rejected
+   by the user as not the Monkeytype feel.
+3. **Chosen:** Monkeytype's own tween, easing and pulse, advanced at paint
+   time in the editor element.
+4. A full Neovide-style smear trail: flashy, distracting for prose.
 
 ## Left to the builder
 
-Spring constants, the tail's opacity and exact easing curves.
+The hold before pulsing (Monkeytype resumes on mouse move; an editor resumes after 500 ms idle).

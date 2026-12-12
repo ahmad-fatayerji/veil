@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::{
-    caret::{blink_alpha, CaretFrame, Glide, SmoothCaret},
+    caret::{pulse_alpha, CaretFrame, Glide, SmoothCaret},
     editor::Editor,
     layout::{BlockLayout, DocumentLayout, Marker, CODE_PAD_X, QUOTE_BAR},
     motion::Drag,
@@ -190,21 +190,17 @@ impl Element for EditorElement {
                         editor.caret_glide = Some(Glide::at(target));
                         CaretFrame {
                             bar: target,
-                            tail: None,
                             moving: false,
                         }
                     };
-                    let alpha = match editor.blink_at {
-                        None => 1.,
-                        Some(at) if smooth => {
-                            let (alpha, fading) = blink_alpha(
-                                editor.caret_visible,
-                                now.saturating_duration_since(at),
-                            );
-                            animating |= fading;
-                            alpha
-                        }
-                        Some(_) => f32::from(u8::from(editor.caret_visible)),
+                    let alpha = if smooth {
+                        let idle = now.saturating_duration_since(editor.last_activity);
+                        // Pulsing needs every frame; while held lit, the
+                        // blink timer wakes the editor to start it.
+                        animating |= idle >= crate::caret::HOLD;
+                        pulse_alpha(idle)
+                    } else {
+                        f32::from(u8::from(editor.caret_visible))
                     };
                     animating |= frame.moving;
                     Some((frame, alpha))
@@ -476,25 +472,16 @@ impl Element for EditorElement {
             }
             if let Some((frame, alpha)) = &prepaint.caret {
                 // document.css:171 `caret-color: var(--fg)`.
-                let color = style.text.opacity(*alpha);
-                if let Some((tail, moving_right)) = frame.tail {
-                    // Fades out away from the bar.
-                    let (from, to) = (color.opacity(0.), color.opacity(0.35));
-                    let (from, to) = if moving_right { (from, to) } else { (to, from) };
-                    window.paint_quad(fill(
-                        Bounds::new(at(tail.origin), tail.size),
-                        gpui::linear_gradient(
-                            90.,
-                            gpui::linear_color_stop(from, 0.),
-                            gpui::linear_color_stop(to, 1.),
-                        ),
-                    ));
-                }
                 if *alpha > 0. {
-                    window.paint_quad(fill(
-                        Bounds::new(at(frame.bar.origin), frame.bar.size),
-                        color,
-                    ));
+                    // Rounded ends, like Monkeytype's caret.
+                    let radius = frame.bar.size.width / 2.;
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(at(frame.bar.origin), frame.bar.size),
+                            style.text.opacity(*alpha),
+                        )
+                        .corner_radii(radius),
+                    );
                 }
             }
         });
