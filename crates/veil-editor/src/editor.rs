@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{
@@ -64,6 +64,11 @@ pub struct Editor {
     pub(crate) goal_x: Option<Pixels>,
     /// Scroll the caret into view at the next paint.
     pub(crate) autoscroll: bool,
+    /// Search matches in the shown document, in order, and the current one.
+    pub(crate) search: Vec<Range<usize>>,
+    pub(crate) search_current: Option<usize>,
+    /// Centre this offset's line at the next paint, unless it is visible.
+    pub(crate) pending_reveal: Option<usize>,
     pub(crate) drag: Drag,
     /// Marks for the next typed text, toggled on a caret; valid only while
     /// the caret stays at that offset.
@@ -196,6 +201,9 @@ impl Editor {
             },
             goal_x: None,
             autoscroll: false,
+            search: Vec::new(),
+            search_current: None,
+            pending_reveal: None,
             drag: Drag::None,
             pending_marks: None,
             marked: None,
@@ -222,6 +230,55 @@ impl Editor {
         &self.rich
     }
 
+    /// The document on screen: the source view in Markdown mode, else the
+    /// real document. Search offsets are offsets into this one.
+    pub fn view_doc(&self) -> &Arc<VeilDoc> {
+        &self.doc
+    }
+
+    /// Highlights search matches (byte ranges into [`Self::view_doc`], in
+    /// order); `current` indexes the one drawn stronger. The ranges are for
+    /// the document as it is now: the caller sets them again after edits.
+    /// An empty list clears them.
+    pub fn set_search_highlights(
+        &mut self,
+        ranges: Vec<Range<usize>>,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if ranges == self.search && current == self.search_current {
+            return;
+        }
+        self.search_current = current.filter(|&i| i < ranges.len());
+        self.search = ranges;
+        cx.notify();
+    }
+
+    pub fn search_highlights(&self) -> (&[Range<usize>], Option<usize>) {
+        (&self.search, self.search_current)
+    }
+
+    /// Scrolls `range` into view at the next paint, its line centred, unless
+    /// it is already fully visible. The caret does not move.
+    pub fn reveal(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.pending_reveal = Some(range.start.min(self.doc.len()));
+        cx.notify();
+    }
+
+    /// The scroll position, for restoring it later.
+    pub fn scroll_top(&self) -> Pixels {
+        self.layout_state.scroll_top()
+    }
+
+    pub fn set_scroll_top(&mut self, top: Pixels, cx: &mut Context<Self>) {
+        let viewport = self
+            .last_bounds
+            .map_or(Pixels::ZERO, |bounds| bounds.size.height);
+        self.pending_reveal = None;
+        self.layout_state.scroll_to(top, viewport);
+        cx.notify();
+    }
+
     /// The style layout uses: the source style in Markdown mode.
     pub(crate) fn view_style(&self) -> EditorStyle {
         let mut style = self.style.clone();
@@ -245,6 +302,10 @@ impl Editor {
         self.marked = None;
         self.pending_marks = None;
         self.goal_x = None;
+        // Offsets of the old document mean nothing in the new one.
+        self.search.clear();
+        self.search_current = None;
+        self.pending_reveal = None;
         self.selection = StoredSelection {
             anchor: Vec::new(),
             head: Vec::new(),

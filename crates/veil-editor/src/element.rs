@@ -38,6 +38,8 @@ struct RemotePaint {
 pub(crate) struct Prepaint {
     layout: Arc<DocumentLayout>,
     selection: Vec<Bounds<Pixels>>,
+    /// Search match rows on screen; `true` for the current match.
+    search: Vec<(Bounds<Pixels>, bool)>,
     /// IME composition rows, underlined.
     marked: Vec<Bounds<Pixels>>,
     caret: Option<Bounds<Pixels>>,
@@ -149,6 +151,20 @@ impl Element for EditorElement {
                             .scroll_to(caret.bottom() + margin - viewport, viewport);
                     }
                 }
+                if let Some(at) = editor.pending_reveal.take() {
+                    if !layout.contains(at) {
+                        let line = editor.doc.line_of(at);
+                        editor.layout_state.scroll_to_line(line);
+                        layout = lay_out(editor);
+                    }
+                    let target = layout.caret_bounds(at);
+                    let top = editor.layout_state.scroll_top();
+                    if target.top() < top || target.bottom() > top + viewport {
+                        let centred = target.top() - (viewport - target.size.height) / 2.;
+                        editor.layout_state.scroll_to(centred, viewport);
+                        layout = lay_out(editor);
+                    }
+                }
                 editor.last_layout = layout.clone();
                 editor.last_bounds = Some(bounds);
                 let selection = layout.selection_rects(current.range());
@@ -247,10 +263,12 @@ impl Element for EditorElement {
                 }
             })
             .collect();
+        let search = search_rects(&self.editor.read(cx).search_highlights(), &layout);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         Prepaint {
             layout,
             selection,
+            search,
             marked,
             caret,
             remote,
@@ -332,6 +350,14 @@ impl Element for EditorElement {
         let layout = &prepaint.layout;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_groups(layout, style, &at, window);
+            for (rect, current) in &prepaint.search {
+                let color = if *current {
+                    style.search_current
+                } else {
+                    style.search_match
+                };
+                window.paint_quad(fill(Bounds::new(at(rect.origin), rect.size), color));
+            }
             for cursor in &prepaint.remote {
                 // index.tsx selectionRender: 22 % of the collaborator's color.
                 for rect in &cursor.rects {
@@ -394,6 +420,31 @@ impl Element for EditorElement {
             }
         });
     }
+}
+
+/// Rects of the search matches that fall in the laid-out blocks. The matches
+/// are in document order, so only the visible slice is measured.
+fn search_rects(
+    (ranges, current): &(&[std::ops::Range<usize>], Option<usize>),
+    layout: &DocumentLayout,
+) -> Vec<(Bounds<Pixels>, bool)> {
+    let (Some(first), Some(last)) = (layout.blocks.first(), layout.blocks.last()) else {
+        return Vec::new();
+    };
+    let (low, high) = (first.block.start, last.block.end);
+    let from = ranges.partition_point(|range| range.end < low);
+    ranges[from..]
+        .iter()
+        .enumerate()
+        .take_while(|(_, range)| range.start <= high)
+        .flat_map(|(i, range)| {
+            let is_current = *current == Some(from + i);
+            layout
+                .selection_rects(range.clone())
+                .into_iter()
+                .map(move |rect| (rect, is_current))
+        })
+        .collect()
 }
 
 /// Backgrounds of code groups and bars of quote runs, joined across the gaps
