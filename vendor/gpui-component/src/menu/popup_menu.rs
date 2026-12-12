@@ -20,8 +20,8 @@ use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 use gpui::{Background, ElementId, point};
 use gpui_base::animation::{EffectTransition, ease_in_out_cubic, ease_out_cubic};
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 const CONTEXT: &str = "PopupMenu";
 /// Children of the items container drawn before the items: an empty anchor
@@ -1425,8 +1425,10 @@ impl PopupMenu {
             .filter(|&ix| self.glide_background(ix, cx).is_some())
             .is_none();
         let Some(ix) = (if leaving {
-            self.glide_lit
-                .filter(|_| self.glide_left_at.is_some_and(|at| at.elapsed() < GLIDE_ENTER_DURATION))
+            self.glide_lit.filter(|_| {
+                self.glide_left_at
+                    .is_some_and(|at| at.elapsed() < GLIDE_ENTER_DURATION)
+            })
         } else {
             self.glide_target
         }) else {
