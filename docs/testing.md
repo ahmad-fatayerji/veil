@@ -1,5 +1,21 @@
 # Verification record
 
+## GPUI Windows installer preview - 11 December 2026
+
+Windows 11 Pro x64 build 26300, NSIS 3.11. The
+[isolated installer test](../packaging/windows/IDENTITY.md) passed for a fresh
+install, passive replacement at a custom path containing spaces, refusal to
+replace a locked executable, and uninstall. It checked the installed binary
+hash, version metadata, shortcut target, protocol and Markdown commands,
+startup preservation, removal of owned entries, and preservation of foreign
+handlers and unrelated files. The installed Veil 1.0.2 registration remained
+in place.
+
+The published 1.0.1 installer passed the signature verification test without
+being executed. The preview does not exercise a live 1.x updater, Explorer
+activation, restart, cross-version sharing or migration of real credentials.
+Those checks remain open for the packaged cutover.
+
 ## Duplicate sessions and admission policy - 24 October 2026
 
 An isolated Windows/WebView2 probe reproduced duplicate participation in an

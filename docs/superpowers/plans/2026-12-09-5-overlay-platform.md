@@ -67,9 +67,9 @@ Move `overlay/settings.rs` (+ tests) to `veil-platform::overlay_settings` with `
 
 ### Task 4: Global shortcuts, click-through and recovery
 
-`veil-platform::hotkeys`: wraps `global-hotkey`; `register(binding: &str) -> Result<HotkeyId, PlatformError>` using the 1.x accelerator syntax (`Ctrl+Alt+V`); re-register on keybind change. Click-through toggle refuses (1.x message) when the recovery shortcut is not registered. Restore controls: click-through off, show + focus main window, show overlay. Toggle overlay: show/hide and persist `visible`.
+`veil-platform::hotkeys`: wraps `global-hotkey`; `register(binding: &str) -> Result<HotkeyId, PlatformError>` using the 1.x accelerator syntax (`Ctrl+Alt+V`); re-register on keybind change. Register letters by virtual-key code (`VK_V`), never by scan code: Windows resolves virtual keys with the active layout at input time. A binding then follows the layout (issue #91), and a layout switch needs no re-registration. Click-through toggle refuses (1.x message) when the recovery shortcut is not registered. Restore controls: click-through off, show + focus main window, show overlay. Toggle overlay: show/hide and persist `visible`.
 
-- [ ] Step 1: Tests: `accelerator_parsing_matches_1x` (table from `overlay/mod.rs` usage), `click_through_refused_without_recovery`, `restore_controls_turns_off_click_through`. Steps 2–4: FAIL → implement → PASS. Manual: run `scripts/overlay-native.ps1`-equivalent checks by hand and record results. Step 5: Commit `feat(app): global shortcuts and click-through recovery`.
+- [ ] Step 1: Tests: `accelerator_parsing_matches_1x` (table from `overlay/mod.rs` usage), `click_through_refused_without_recovery`, `restore_controls_turns_off_click_through`. Steps 2–4: FAIL → implement → PASS. Manual: run `scripts/overlay-native.ps1`-equivalent checks by hand and record results, including Ctrl+Alt+V on French AZERTY and on Russian, switching layouts while Veil runs. Step 5: Commit `feat(app): global shortcuts and click-through recovery`.
 
 ### Task 5: Tray, close-to-tray, lifecycle
 

@@ -44,7 +44,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           cache: true
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
         id: rust-cache
         with:
