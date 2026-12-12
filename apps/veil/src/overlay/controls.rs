@@ -32,6 +32,7 @@ pub struct ControlsState {
     /// Text minus window opacity, in percent, captured when linking.
     gap: f32,
     capture_open: bool,
+    retried_shortcuts: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,6 +94,7 @@ impl ControlsState {
             text,
             font,
             capture_open: false,
+            retried_shortcuts: false,
             _subscriptions: subscriptions,
         }
     }
@@ -227,7 +229,8 @@ pub fn render(
     let recovery = o.recovery_available();
     let unsupported = o.capture_support() == CaptureSupport::Unsupported;
     let capture_test = o.capture_test();
-    let error = o.error().cloned().or_else(|| o.warning().cloned());
+    let error = o.error().cloned().or_else(|| o.warning.clone());
+    let shortcut_warning = o.shortcut_warning.clone();
     let visible = settings.visible;
     let linked = settings.opacity_linked;
     let pct = |v: f64| format!("{}%", percent(v) as i32);
@@ -283,21 +286,23 @@ pub fn render(
                 div()
                     .flex()
                     .items_end()
-                    .child(range_row(
-                        "Window opacity",
-                        Some(
-                            if linked {
-                                "Linked with text"
-                            } else {
-                                "Background only"
-                            }
-                            .into(),
-                        ),
-                        pct(settings.opacity),
-                        &state.opacity,
-                        "overlay-opacity",
-                        theme,
-                    ))
+                    .child(
+                        div().flex_1().min_w_0().child(range_row(
+                            "Window opacity",
+                            Some(
+                                if linked {
+                                    "Linked with text"
+                                } else {
+                                    "Background only"
+                                }
+                                .into(),
+                            ),
+                            pct(settings.opacity),
+                            &state.opacity,
+                            "overlay-opacity",
+                            theme,
+                        )),
+                    )
                     .child(
                         div().pb(px(12.)).child(
                             Button::new("overlay-link")
@@ -333,9 +338,9 @@ pub fn render(
                                 "Text opacity",
                                 Some(
                                     if linked {
-                                        "Moves with the background"
+                                        "Linked with window"
                                     } else {
-                                        "Independent of the background"
+                                        "Text only"
                                     }
                                     .into(),
                                 ),
@@ -616,6 +621,29 @@ pub fn render(
                 .text_size(px(13.))
                 .text_color(theme.danger)
                 .child(e)
+        }))
+        .children(shortcut_warning.map(|message| {
+            card(theme)
+                .px(px(16.))
+                .py(px(12.))
+                .gap(px(8.))
+                .child(div().text_size(px(13.)).text_color(theme.warning).child(message))
+                .child(
+                    div().flex().items_center().gap(px(12.))
+                        .child(div().flex_1().min_w_0().child(muted(
+                            if state.retried_shortcuts {
+                                "Still unavailable. Quit other copies of Veil or change your keybinds."
+                            } else {
+                                "Quit any other copies of Veil, then retry."
+                            }, theme)))
+                        .child(Button::new("retry-shortcuts").label("Retry").on_click(
+                            cx.listener(|view: &mut SettingsView, _, _, cx| {
+                                view.overlay_controls_mut().retried_shortcuts = true;
+                                crate::shortcuts::retry_missing(cx);
+                                cx.notify();
+                            })
+                        )),
+                )
         }))
         .child(appearance)
         .child(behavior)

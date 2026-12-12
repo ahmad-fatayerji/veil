@@ -99,6 +99,7 @@ pub struct Overlay {
     workspace: WeakEntity<Workspace>,
     support: CaptureSupport,
     capture: CaptureStatus,
+    shortcut_warning: Option<SharedString>,
     warning: Option<SharedString>,
     error: Option<SharedString>,
     /// The global recovery shortcut is registered (plan 5, Task 4).
@@ -141,6 +142,7 @@ impl Overlay {
             workspace,
             support: capture_support(),
             capture: CaptureStatus::unknown(),
+            shortcut_warning: None,
             warning,
             error: None,
             recovery_available: false,
@@ -177,7 +179,7 @@ impl Overlay {
     }
 
     pub fn warning(&self) -> Option<&SharedString> {
-        self.warning.as_ref()
+        self.shortcut_warning.as_ref().or(self.warning.as_ref())
     }
 
     pub fn error(&self) -> Option<&SharedString> {
@@ -337,7 +339,7 @@ impl Overlay {
     ) {
         self.recovery_available = recovery;
         self.toggle_available = toggle;
-        self.warning = warning;
+        self.shortcut_warning = warning;
         if !recovery && self.settings.click_through {
             let mut next = self.settings.clone();
             next.click_through = false;

@@ -73,6 +73,24 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+/// Retry each missing binding independently. A busy visibility key must
+/// not prevent the user from regaining the recovery shortcut.
+pub(crate) fn retry_missing(cx: &mut App) {
+    if !cx.has_global::<GlobalShortcuts>() {
+        return;
+    }
+    let keys = cx.global::<Keybinds>().clone();
+    let state = cx.global_mut::<GlobalShortcuts>();
+    if state.recover.is_none() && state.hotkeys.register(&keys.recover_controls).is_ok() {
+        state.recover = Some(keys.recover_controls.clone());
+    }
+    if state.toggle.is_none() && state.hotkeys.register(&keys.toggle_overlay).is_ok() {
+        state.toggle = Some(keys.toggle_overlay.clone());
+    }
+    let (recovery, toggle) = (state.recover.is_some(), state.toggle.is_some());
+    publish(&keys, recovery, toggle, cx);
+}
+
 fn publish(keybinds: &Keybinds, recovery: bool, toggle: bool, cx: &mut App) {
     let message = warning(
         &keybinds.recover_controls,
