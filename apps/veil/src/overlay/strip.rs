@@ -150,6 +150,7 @@ mod tests {
             color: "#2563eb".into(),
             activity,
             cursor: None,
+            markdown: None,
             is_host: false,
         }
     }

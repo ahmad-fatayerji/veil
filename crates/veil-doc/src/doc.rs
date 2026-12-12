@@ -394,6 +394,11 @@ impl VeilDoc {
         self.index().text()
     }
 
+    /// Validate a byte offset before drawing a remote cursor.
+    pub fn is_char_boundary(&self, at: usize) -> bool {
+        self.index().is_char_boundary(at)
+    }
+
     /// Body length in UTF-8 bytes.
     pub fn len(&self) -> usize {
         let _lock = self.lock();

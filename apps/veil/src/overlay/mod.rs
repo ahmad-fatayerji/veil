@@ -700,6 +700,7 @@ impl OverlayView {
                     this.selection_menu = None;
                 }
                 if !this.overlay.read(cx).interactive() {
+                    this.presence(&EditorEvent::Blurred, window, cx);
                     this.hovered = None;
                     // Its menus close with the header; their close
                     // callbacks may never run.
@@ -710,6 +711,7 @@ impl OverlayView {
             }),
             cx.observe_global_in::<Theme>(window, |this, window, cx| this.restyle(window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
+                this.presence(&EditorEvent::Focused, window, cx);
                 if !window.is_window_active() {
                     this.selection_menu = None;
                     this.hovered = None;
@@ -793,6 +795,13 @@ impl OverlayView {
                         ]
                     })
                     .unwrap_or_default();
+                self.selection_links.push(cx.subscribe_in(
+                    &editor,
+                    window,
+                    |this, _, event: &EditorEvent, window, cx| {
+                        this.presence(event, window, cx);
+                    },
+                ));
                 self.bound = Some((id, editor));
                 self.sync_cursors(cx);
             }
@@ -803,6 +812,18 @@ impl OverlayView {
             }
         }
         cx.notify();
+    }
+
+    fn presence(&self, event: &EditorEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some((id, editor)) = &self.bound else {
+            return;
+        };
+        let active = self.overlay.read(cx).interactive()
+            && window.is_window_active()
+            && editor.focus_handle(cx).is_focused(window);
+        let _ = self.workspace.update(cx, |w, cx| {
+            w.on_editor_event(*id, editor, event, active, cx)
+        });
     }
 
     fn sync_cursors(&mut self, cx: &mut Context<Self>) {

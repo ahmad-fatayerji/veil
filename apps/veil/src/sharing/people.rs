@@ -86,6 +86,7 @@ fn people(tab: &Tab, cx: &gpui::App) -> Vec<Participant> {
         color: session.color.clone(),
         activity: session.activity,
         cursor: None,
+        markdown: None,
         is_host: session.hosted,
     }]
 }

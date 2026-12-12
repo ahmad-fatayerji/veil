@@ -121,3 +121,32 @@ fn paste_in_source_is_literal(cx: &mut TestAppContext) {
     let copied = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
     assert_eq!(copied.text().as_deref(), Some("x\n\n# Head"));
 }
+
+#[gpui::test]
+fn markdown_presence_tracks_multiline_ranges_and_hides_mismatched_views(cx: &mut TestAppContext) {
+    let d = doc("# Title\n\nSome **bold** text.\n\nNext line.\n");
+    let (editor, cx) = open(cx, d.clone());
+    let text = source(&editor, cx);
+    let start = text.find("bold").unwrap();
+    let end = text.find("line").unwrap();
+    select(&editor, cx, end, start);
+    let remote = editor.read_with(cx, |e, _| veil_editor::RemoteCursor {
+        peer_id: 7,
+        name: "Ada".into(),
+        color: hsla(0.1, 0.8, 0.45, 1.),
+        markdown: Some(e.markdown_cursor().unwrap()),
+        anchor: vec![],
+        head: vec![],
+    });
+    editor.update(cx, |e, cx| e.set_remote_cursors(vec![remote], cx));
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.resolved_remote_cursors()),
+        [(7, start..end)]
+    );
+    editor.update(cx, |e, cx| e.set_mode(EditorMode::Rich, cx));
+    assert!(editor.read_with(cx, |e, _| e.resolved_remote_cursors().is_empty()));
+    editor.update(cx, |e, cx| e.set_mode(EditorMode::Markdown, cx));
+    d.insert(0, "prefix ", Marks::default()).unwrap();
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.resolved_remote_cursors().is_empty()));
+}

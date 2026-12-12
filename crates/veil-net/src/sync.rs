@@ -529,6 +529,7 @@ mod tests {
             color: "#112233".into(),
             activity: Activity::Document,
             cursor: None,
+            markdown: None,
         }
     }
 

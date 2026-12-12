@@ -11170,6 +11170,7 @@ dependencies = [
  "gpui-pre-platform",
  "gpui-pre-sum-tree",
  "serde_json",
+ "sha2 0.10.9",
  "similar",
  "unicode-segmentation",
  "veil-doc",

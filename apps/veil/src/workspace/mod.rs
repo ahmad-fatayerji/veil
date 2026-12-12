@@ -92,8 +92,14 @@ impl Tab {
             .iter()
             .filter(|p| p.peer_id != local)
             .filter_map(|p| {
-                let (anchor, head) = p.cursor.clone()?;
+                if p.activity == veil_net::Activity::Away
+                    || (p.cursor.is_none() && p.markdown.is_none())
+                {
+                    return None;
+                }
+                let (anchor, head) = p.cursor.clone().unwrap_or_default();
                 Some(veil_editor::RemoteCursor {
+                    markdown: p.markdown.clone(),
                     peer_id: p.peer_id,
                     name: p.name.clone(),
                     color: crate::theme::hex(&p.color)?,
@@ -272,6 +278,11 @@ impl Workspace {
             },
         );
         let activation = cx.observe_window_activation(window, |w, window, cx| {
+            if let Some(editor) = w.selected().map(|t| t.editor.clone()) {
+                let active =
+                    window.is_window_active() && editor.focus_handle(cx).is_focused(window);
+                w.on_editor_event(w.selected, &editor, &EditorEvent::Focused, active, cx);
+            }
             if !window.is_window_active() && w.switcher.take().is_some() {
                 cx.notify();
             }
@@ -308,9 +319,15 @@ impl Workspace {
             },
         );
         let subscriptions = vec![
-            cx.subscribe(&editor, move |w, _, event: &EditorEvent, cx| {
-                w.on_editor_event(id, event, cx)
-            }),
+            cx.subscribe_in(
+                &editor,
+                window,
+                move |w, editor, event: &EditorEvent, window, cx| {
+                    let active =
+                        window.is_window_active() && editor.focus_handle(cx).is_focused(window);
+                    w.on_editor_event(id, editor, event, active, cx)
+                },
+            ),
             watch_join_name,
             submit_invitation,
             // Join session enables once there is a link.
@@ -471,6 +488,16 @@ impl Workspace {
     pub fn select(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(index) = self.index_of(id).filter(|_| self.selected != id) {
             self.dismiss_search(cx);
+            if let Some(session) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == self.selected)
+                .and_then(|t| t.session.as_mut())
+            {
+                session.idle = None;
+                session.presence_editor = None;
+                self.publish_presence(self.selected, Some(veil_net::Activity::Away), cx);
+            }
             if index > 0 {
                 self.tab_scroll.scroll_to_item(index - 1);
             }

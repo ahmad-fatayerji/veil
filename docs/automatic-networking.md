@@ -272,3 +272,22 @@ accepted. Upgrade the server before distributing this client. Source PRs do not
 authorize deployment or release publication.
 
 Coordinated short-link server support: [server PR #5](https://github.com/ahmad-fatayerji/veil-server/pull/5).
+
+## Markdown presence in the Windows client
+
+The focused editor in the active window publishes the participant's activity.
+Typing and selecting return to in-document activity after two idle seconds.
+Blur and tab switches clear the cursor. Only editors in the same mode draw
+each other's cursors and selections. Mixed views still show activity in People.
+
+Peer generation 1 supports an optional `markdownV1` binary value in the Loro
+presence map. Its 40 bytes contain the SHA-256 digest of the canonical Markdown
+serialization and two little-endian unsigned 32-bit UTF-8 byte offsets for the
+anchor and head. The sender omits rich `anchor` and `head` fields in source mode.
+Older peers ignore the extra key and continue receiving activity. The server
+does not interpret this peer data. Signaling and relay behavior are unchanged.
+
+Each editor maps local Markdown spelling to matching spans in the canonical
+serialization. A remote edit moves the local sticky selection and refreshes
+the published offsets. Unmatched spans, mismatched document revisions and
+invalid byte boundaries hide the marker until it can be placed safely.

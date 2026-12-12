@@ -105,6 +105,8 @@ pub struct Session {
     /// This participant's colour and activity, for presence.
     pub color: String,
     pub activity: veil_net::Activity,
+    pub(crate) presence_editor: Option<gpui::WeakEntity<veil_editor::Editor>>,
+    pub(crate) idle: Option<gpui::Task<()>>,
     pub(crate) events: Option<gpui::Task<()>>,
 }
 
@@ -121,6 +123,8 @@ impl Session {
             warning: None,
             color: COLORS[0].to_owned(),
             activity: veil_net::Activity::Document,
+            presence_editor: None,
+            idle: None,
             events: None,
         }
     }

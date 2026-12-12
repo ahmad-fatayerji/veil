@@ -8,12 +8,14 @@
 //! import from a hidden mirror, so its cursors follow them and undo never
 //! reverts them.
 
-use std::sync::Arc;
+use std::{cell::OnceCell, sync::Arc, time::Duration};
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{Context, Task};
+use sha2::{Digest, Sha256};
 use similar::{ChangeTag, TextDiff};
 use veil_doc::{apply_markdown, save_markdown, Marks, UpdateSubscription, VeilDoc};
+use veil_net::MarkdownCursor;
 
 use crate::{
     commands::Command,
@@ -27,8 +29,57 @@ pub(crate) struct Source {
     mirror: VeilDoc,
     /// `save_markdown` of the real document when the source last matched it.
     last_synced: String,
+    projection: OnceCell<Projection>,
     _rich_changes: UpdateSubscription,
     _rich_task: Task<()>,
+}
+
+/// Local Markdown can use different whitespace or delimiters. Match equal
+/// UTF-8 spans once per edit, never while painting each individual caret.
+struct Projection {
+    digest: [u8; 32],
+    // (local start, canonical start, length)
+    spans: Vec<(usize, usize, usize)>,
+}
+
+impl Projection {
+    fn new(local: &str, canonical: &str) -> Self {
+        let digest = Sha256::digest(canonical.as_bytes()).into();
+        let mut spans = Vec::new();
+        if local == canonical {
+            spans.push((0, 0, local.len()));
+        } else {
+            let diff = TextDiff::configure()
+                .timeout(Duration::from_millis(8))
+                .diff_chars(local, canonical);
+            let (mut a, mut b) = (0, 0);
+            for change in diff.iter_all_changes() {
+                let n = change.value().len();
+                match change.tag() {
+                    ChangeTag::Delete => a += n,
+                    ChangeTag::Insert => b += n,
+                    ChangeTag::Equal => {
+                        match spans.last_mut() {
+                            Some((x, y, len)) if *x + *len == a && *y + *len == b => *len += n,
+                            _ => spans.push((a, b, n)),
+                        }
+                        a += n;
+                        b += n;
+                    }
+                }
+            }
+        }
+        Self { digest, spans }
+    }
+
+    fn translate(&self, at: usize, outgoing: bool) -> Option<usize> {
+        self.spans.iter().find_map(|&(a, b, len)| {
+            let (from, to) = if outgoing { (a, b) } else { (b, a) };
+            at.checked_sub(from)
+                .filter(|&delta| delta <= len)
+                .map(|delta| to + delta)
+        })
+    }
 }
 
 /// Writes `text` (which may hold line breaks) at `at`; returns its end.
@@ -107,6 +158,37 @@ fn markdown_command(command: &Command) -> Option<MarkdownCommand> {
 }
 
 impl Editor {
+    fn projection(&self) -> Option<&Projection> {
+        let source = self.source.as_ref()?;
+        Some(
+            source
+                .projection
+                .get_or_init(|| Projection::new(&self.doc.text(), &source.last_synced)),
+        )
+    }
+
+    pub fn markdown_cursor(&self) -> Option<MarkdownCursor> {
+        let map = self.projection()?;
+        let selection = self.selection();
+        Some(MarkdownCursor {
+            digest: map.digest,
+            anchor: map.translate(selection.anchor, true)?.try_into().ok()?,
+            head: map.translate(selection.head, true)?.try_into().ok()?,
+        })
+    }
+
+    pub(crate) fn resolve_markdown(&self, cursor: &MarkdownCursor) -> Option<(usize, usize)> {
+        let map = self.projection()?;
+        if cursor.digest != map.digest {
+            return None;
+        }
+        let resolve = |offset: u32| {
+            let local = map.translate(offset as usize, false)?;
+            (local < self.doc.len() && self.doc.is_char_boundary(local)).then_some(local)
+        };
+        Some((resolve(cursor.anchor)?, resolve(cursor.head)?))
+    }
+
     /// The Markdown source, in Markdown mode.
     pub fn source_text(&self) -> Option<String> {
         self.source.as_ref().map(|_| text_of(&self.doc))
@@ -135,6 +217,7 @@ impl Editor {
         self.source = Some(Source {
             mirror,
             last_synced: source,
+            projection: OnceCell::new(),
             _rich_changes: rich_changes,
             _rich_task: rich_task,
         });
@@ -154,6 +237,7 @@ impl Editor {
         };
         apply_markdown(&self.rich, &text_of(&self.doc));
         source.last_synced = save_markdown(&self.rich);
+        source.projection.take();
     }
 
     /// Brings a remote change of the real document into the source.
@@ -175,6 +259,7 @@ impl Editor {
             let _ = self.doc.import(&update);
         }
         source.last_synced = now;
+        source.projection.take();
         cx.emit(EditorEvent::ViewChanged);
         cx.notify();
     }

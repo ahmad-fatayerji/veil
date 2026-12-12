@@ -31,6 +31,7 @@ pub enum EditorMode {
 /// A collaborator's selection, as encoded veil-doc cursors.
 #[derive(Clone, Debug)]
 pub struct RemoteCursor {
+    pub markdown: Option<veil_net::MarkdownCursor>,
     pub peer_id: u64,
     pub name: String,
     pub color: Hsla,

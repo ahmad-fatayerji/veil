@@ -12,7 +12,9 @@ mod sync;
 #[cfg(test)]
 mod test_support;
 
-pub use awareness::{participant_color, participant_name, Activity, LocalPresence, Participant};
+pub use awareness::{
+    participant_color, participant_name, Activity, LocalPresence, MarkdownCursor, Participant,
+};
 pub use error::NetError;
 pub use link::{IceServer, Link, LinkState, LinkStats, PathKind, Phase};
 pub use server::{

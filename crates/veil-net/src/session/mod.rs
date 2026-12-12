@@ -1203,6 +1203,7 @@ fn presence(cfg: &ShareConfig) -> LocalPresence {
         color: cfg.color.clone(),
         activity: crate::Activity::Document,
         cursor: None,
+        markdown: None,
     }
 }
 
