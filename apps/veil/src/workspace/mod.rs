@@ -195,6 +195,8 @@ pub struct Workspace {
     settings: Option<Entity<SettingsView>>,
     search: Option<search::hooks::OpenSearch>,
     search_closing: Option<search::hooks::Closing>,
+    /// Each tab's searchable text, kept between searches.
+    search_cache: std::rc::Rc<std::cell::RefCell<search::text::TextCache>>,
     pub(crate) share: sharing::ShareUi,
     /// The display name sessions last heard.
     shared_name: String,
@@ -237,6 +239,7 @@ impl Workspace {
             settings: None,
             search: None,
             search_closing: None,
+            search_cache: Default::default(),
             share: sharing::ShareUi::new(window, cx),
             shared_name: sharing::display_name(cx),
             _watch: Vec::new(),
@@ -319,6 +322,8 @@ impl Workspace {
         });
         let watch = cx.spawn(async move |this, cx| {
             while changes.next().await.is_some() {
+                // One search per burst of changes, not one per change.
+                while changes.try_recv().is_ok() {}
                 if this
                     .update(cx, |w, cx| {
                         w.search_doc_changed(cx);

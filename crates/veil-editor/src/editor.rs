@@ -44,6 +44,21 @@ pub enum EditorEvent {
     Activity(veil_net::Activity),
     Focused,
     Blurred,
+    /// The text on screen changed without a local edit: a mode switch
+    /// swapped the view document, or a collaborator's change reached the
+    /// Markdown source. Offsets into [`Editor::view_doc`] taken before are
+    /// stale.
+    ViewChanged,
+}
+
+/// A scroll position kept as a place in the document, so it survives line
+/// heights being measured again and edits above it.
+#[derive(Clone)]
+pub struct ScrollAnchor {
+    doc: Arc<VeilDoc>,
+    cursor: Vec<u8>,
+    line: usize,
+    offset: f32,
 }
 
 pub struct Editor {
@@ -294,6 +309,38 @@ impl Editor {
         cx.notify();
     }
 
+    /// The scroll position as a place in the document.
+    pub fn scroll_anchor(&self) -> ScrollAnchor {
+        let (line, offset) = self.layout_state.anchor();
+        let cursor = self
+            .doc
+            .blocks(line..line + 1)
+            .first()
+            .map(|block| self.doc.cursor_at(block.start, true))
+            .unwrap_or_default();
+        ScrollAnchor {
+            doc: self.doc.clone(),
+            cursor,
+            line,
+            offset,
+        }
+    }
+
+    /// Scrolls back to `anchor`. Does nothing when the view document was
+    /// swapped since it was taken (a mode switch).
+    pub fn restore_scroll(&mut self, anchor: &ScrollAnchor, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(&anchor.doc, &self.doc) {
+            return;
+        }
+        let line = self
+            .doc
+            .resolve_cursor(&anchor.cursor)
+            .map_or(anchor.line, |at| self.doc.line_of(at));
+        self.pending_reveal = None;
+        self.layout_state.set_anchor(line, anchor.offset);
+        cx.notify();
+    }
+
     /// The scroll position, for restoring it later.
     pub fn scroll_top(&self) -> Pixels {
         self.layout_state.scroll_top()
@@ -341,6 +388,7 @@ impl Editor {
             fallback: Selection::default(),
         };
         self.select(Selection::default(), cx);
+        cx.emit(EditorEvent::ViewChanged);
     }
 
     pub fn mode(&self) -> EditorMode {

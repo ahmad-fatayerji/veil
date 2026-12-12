@@ -686,6 +686,19 @@ impl LayoutState {
         self.anchor = (line, y - self.heights.y_of(line));
     }
 
+    /// The top line and the pixel offset into it.
+    pub fn anchor(&self) -> (usize, f32) {
+        self.anchor
+    }
+
+    /// Scrolls so `line` is at the top, `offset` pixels into it.
+    pub fn set_anchor(&mut self, line: usize, offset: f32) {
+        self.anchor = (
+            line.min(self.heights.len().saturating_sub(1)),
+            offset.max(0.),
+        );
+    }
+
     pub fn scroll_to_line(&mut self, line: usize) {
         self.anchor = (line.min(self.heights.len().saturating_sub(1)), 0.);
     }

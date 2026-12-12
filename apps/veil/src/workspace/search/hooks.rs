@@ -77,13 +77,19 @@ impl Workspace {
 
     /// Ctrl+K: opens search, or selects its query when it is open.
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_search_with(String::new(), window, cx);
+    }
+
+    /// Opens search with `query` already typed and searched.
+    fn open_search_with(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = &self.search {
             open.view.update(cx, |s, cx| s.select_query(window, cx));
             return;
         }
         let snapshot = self.search_snapshot(cx);
         let workspace = cx.entity().downgrade();
-        let view = cx.new(|cx| Search::new(workspace, snapshot, window, cx));
+        let cache = self.search_cache.clone();
+        let view = cx.new(|cx| Search::new(workspace, snapshot, cache, &query, window, cx));
         let events = cx.subscribe_in(&view, window, |w, _, event: &SearchEvent, window, cx| {
             w.on_search_event(event, window, cx)
         });
@@ -145,13 +151,10 @@ impl Workspace {
         }
         let (origin, saved) = {
             let search = view.read(cx);
-            (search.origin_tab(), search.origin_view())
+            (search.origin_tab(), search.origin_scroll().cloned())
         };
-        if let (Some(tab), Some((selection, scroll))) = (self.tab(origin), saved) {
-            tab.editor.update(cx, |e, cx| {
-                e.select(selection, cx);
-                e.set_scroll_top(scroll, cx);
-            });
+        if let (Some(tab), Some(scroll)) = (self.tab(origin), saved) {
+            tab.editor.update(cx, |e, cx| e.restore_scroll(&scroll, cx));
         }
         self.focus_selected(window, cx);
     }
@@ -253,10 +256,7 @@ impl Workspace {
             Row::More { tab, .. } => {
                 self.select(TabId(tab), cx);
                 self.focus_selected(window, cx);
-                self.open_search(window, cx);
-                if let Some(search) = self.search().cloned() {
-                    search.update(cx, |s, cx| s.set_query(query, window, cx));
-                }
+                self.open_search_with(query.to_owned(), window, cx);
             }
             Row::Tab { tab } => {
                 self.select(TabId(tab), cx);

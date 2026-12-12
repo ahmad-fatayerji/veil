@@ -13,28 +13,41 @@ pub const SNIPPET_RADIUS: usize = 20;
 pub struct Folded {
     pub text: String,
     /// For each folded byte, the original byte range of the character it
-    /// came from.
-    map: Vec<(usize, usize)>,
+    /// came from. Empty for ASCII text, whose offsets do not change.
+    map: Vec<(u32, u32)>,
 }
 
 impl Folded {
     /// The original range covering folded bytes `range`, widened to whole
     /// original characters.
     fn original(&self, range: Range<usize>) -> Range<usize> {
-        let start = self.map[range.start].0;
-        let end = self.map[range.end - 1].1;
+        if self.map.is_empty() {
+            return range;
+        }
+        let start = self.map[range.start].0 as usize;
+        let end = self.map[range.end - 1].1 as usize;
         start..end
     }
 }
 
 pub fn fold(text: &str) -> Folded {
+    // The common case: lowercasing ASCII keeps every offset.
+    if text.is_ascii() {
+        return Folded {
+            text: text.to_ascii_lowercase(),
+            map: Vec::new(),
+        };
+    }
     let mut folded = String::with_capacity(text.len());
     let mut map = Vec::with_capacity(text.len());
     for (start, c) in text.char_indices() {
         let end = start + c.len_utf8();
         let before = folded.len();
         folded.extend(c.to_lowercase());
-        map.extend(std::iter::repeat_n((start, end), folded.len() - before));
+        map.extend(std::iter::repeat_n(
+            (start as u32, end as u32),
+            folded.len() - before,
+        ));
     }
     Folded { text: folded, map }
 }
@@ -100,23 +113,26 @@ pub struct Snippet {
 /// Up to [`SNIPPET_RADIUS`] characters each side of `range`, stopping at line
 /// ends, with `…` where the line was cut.
 pub fn snippet(text: &str, range: Range<usize>) -> Snippet {
-    let line_start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[range.end..]
-        .find('\n')
-        .map_or(text.len(), |i| range.end + i);
-    let head = &text[line_start..range.start];
-    let tail = &text[range.end..line_end];
-
-    let head_chars = head.chars().count();
-    let mut before: String = head
+    // Only ever look SNIPPET_RADIUS + 1 characters each way, so a match in
+    // a very long paragraph costs the same as one in a short line.
+    let mut head: Vec<char> = text[..range.start]
         .chars()
-        .skip(head_chars.saturating_sub(SNIPPET_RADIUS))
+        .rev()
+        .take_while(|&c| c != '\n')
+        .take(SNIPPET_RADIUS + 1)
         .collect();
-    if head_chars > SNIPPET_RADIUS {
+    let cut_head = head.len() > SNIPPET_RADIUS;
+    head.truncate(SNIPPET_RADIUS);
+    let mut before: String = head.into_iter().rev().collect();
+    if cut_head {
         before.insert(0, '…');
     }
-    let mut after: String = tail.chars().take(SNIPPET_RADIUS).collect();
-    if tail.chars().count() > SNIPPET_RADIUS {
+    let mut tail = text[range.end..]
+        .chars()
+        .take_while(|&c| c != '\n')
+        .take(SNIPPET_RADIUS + 1);
+    let mut after: String = tail.by_ref().take(SNIPPET_RADIUS).collect();
+    if tail.next().is_some() {
         after.push('…');
     }
     Snippet {

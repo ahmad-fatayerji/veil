@@ -19,6 +19,6 @@ mod style;
 
 pub use actions::{init, KEY_CONTEXT};
 pub use commands::{command_for, ActiveFormat, Command};
-pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor};
+pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor, ScrollAnchor};
 pub use selection::Selection;
 pub use style::EditorStyle;

@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn groups_appear_in_spec_order_and_empty_groups_hide() {
-        let t = texts(&[("T", "# Plan\nthe plan is\n"), ("U", "plan b\n")]);
+        let t = texts(&[("T", "intro\n# Plan\nthe plan is\n"), ("U", "plan b\n")]);
         let mut i = input("plan", &t);
         i.tabs = vec![(1, "Plans")];
         i.actions = vec![SearchAction::NewDocument, SearchAction::Share];
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn heading_matches_go_to_sections_not_this_document() {
-        let t = texts(&[("T", "# Budget\nthe budget\n")]);
+        let t = texts(&[("T", "intro\n# Budget\nthe budget\n")]);
         let r = build(&input("budget", &t));
         assert!(matches!(r.rows[0], Row::Section { .. }));
         assert!(matches!(r.rows[1], Row::Match { .. }));

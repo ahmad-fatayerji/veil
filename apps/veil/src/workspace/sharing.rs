@@ -534,7 +534,7 @@ impl Workspace {
             EditorEvent::Focused => Some(Activity::Document),
             EditorEvent::Blurred => Some(Activity::Away),
             EditorEvent::SelectionChanged => None,
-            EditorEvent::Edited => return,
+            EditorEvent::Edited | EditorEvent::ViewChanged => return,
         };
         if matches!(event, EditorEvent::SelectionChanged) {
             cx.notify();

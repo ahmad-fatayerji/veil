@@ -17,7 +17,7 @@ use veil_doc::{apply_markdown, save_markdown, Marks, UpdateSubscription, VeilDoc
 
 use crate::{
     commands::Command,
-    editor::Editor,
+    editor::{Editor, EditorEvent},
     markdown_format::{format_markdown, MarkdownCommand},
     selection::Selection,
 };
@@ -175,6 +175,7 @@ impl Editor {
             let _ = self.doc.import(&update);
         }
         source.last_synced = now;
+        cx.emit(EditorEvent::ViewChanged);
         cx.notify();
     }
 

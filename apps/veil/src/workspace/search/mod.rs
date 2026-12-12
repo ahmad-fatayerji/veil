@@ -11,22 +11,22 @@ mod render;
 pub(crate) mod results;
 pub(crate) mod text;
 
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable, Keystroke, Pixels,
-    ScrollHandle, SharedString, Subscription, WeakEntity, Window,
+    App, AppContext as _, Context, Entity, EventEmitter, Focusable, Keystroke, ScrollHandle,
+    SharedString, Subscription, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use veil_doc::VeilDoc;
-use veil_editor::{Editor, Selection};
+use veil_editor::{Editor, EditorEvent, ScrollAnchor, Selection};
 
 pub use actions::SearchAction;
 pub use results::Row;
 
 use super::{TabId, Workspace};
 use results::{Input, Results};
-use text::TextCache;
+use text::{TextCache, LARGE_TAB_BYTES};
 
 /// One tab, as search sees it.
 pub(crate) struct SearchTab {
@@ -59,15 +59,24 @@ pub enum SearchEvent {
 /// Where the user was when search opened.
 struct Origin {
     tab: TabId,
-    /// The current document's selection and scroll, if it is a document.
-    view: Option<(Selection, Pixels)>,
+    /// The current document's selection, for ranking matches after the caret.
+    selection: Option<Selection>,
+    /// The current document's scroll position, to restore on Esc.
+    scroll: Option<ScrollAnchor>,
 }
 
 pub struct Search {
     workspace: WeakEntity<Workspace>,
     input: Entity<InputState>,
-    cache: TextCache,
+    /// Shared with the workspace, so reopening search reuses it.
+    cache: Rc<RefCell<TextCache>>,
     results: Results,
+    /// The query `results` were built for.
+    built_for: String,
+    /// The document the current tab shows (its source view in Markdown mode).
+    view_doc: Option<Arc<VeilDoc>>,
+    /// The current match's start, anchored in `view_doc` so it follows edits.
+    anchor: Option<Vec<u8>>,
     /// The selected row.
     selected: Option<usize>,
     /// The current-document match the editor shows: an index into
@@ -91,21 +100,39 @@ impl Search {
     pub(crate) fn new(
         workspace: WeakEntity<Workspace>,
         snapshot: Snapshot,
+        cache: Rc<RefCell<TextCache>>,
+        query: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search documents, tabs and actions")
+            let mut input =
+                InputState::new(window, cx).placeholder("Search documents, tabs and actions");
+            if !query.is_empty() {
+                // `set_value` emits no Change; the first refresh below reads it.
+                input.set_value(query.to_owned(), window, cx);
+            }
+            input
         });
-        let current = snapshot.tabs.iter().find(|t| t.id == snapshot.selected);
-        let view = current.filter(|t| t.doc.is_some()).map(|t| {
-            let editor = t.editor.read(cx);
-            (editor.selection(), editor.scroll_top())
-        });
+        let current = snapshot
+            .tabs
+            .iter()
+            .find(|t| t.id == snapshot.selected)
+            .filter(|t| t.doc.is_some());
+        let selection = current.map(|t| t.editor.read(cx).selection());
+        let scroll = current.map(|t| t.editor.read(cx).scroll_anchor());
         let changes = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+            if matches!(event, InputEvent::Change) && !this.closing {
                 this.refresh_from_workspace(cx);
             }
+        });
+        // A mode switch or a synced Markdown source makes every offset stale.
+        let view_changes = current.map(|t| {
+            cx.subscribe(&t.editor, |this: &mut Self, _, event: &EditorEvent, cx| {
+                if matches!(event, EditorEvent::ViewChanged) && !this.closing {
+                    this.refresh_keeping_current_from_workspace(cx);
+                }
+            })
         });
         // Up, Down and Enter would otherwise be consumed by the field's own
         // key bindings, which run before any key listener.
@@ -125,20 +152,24 @@ impl Search {
         let mut search = Self {
             workspace,
             input,
-            cache: TextCache::default(),
+            cache,
             results: Results::default(),
+            built_for: String::new(),
+            view_doc: None,
+            anchor: None,
             selected: None,
             current: None,
             origin: Origin {
                 tab: snapshot.selected,
-                view,
+                selection,
+                scroll,
             },
             editor: None,
             labels: HashMap::new(),
             scroll: ScrollHandle::new(),
             downward: true,
             closing: false,
-            _subscriptions: vec![changes, keys],
+            _subscriptions: [changes, keys].into_iter().chain(view_changes).collect(),
         };
         search.refresh(snapshot, true, cx);
         search
@@ -165,9 +196,10 @@ impl Search {
         self.origin.tab
     }
 
-    /// The selection and scroll position to restore on Esc.
-    pub(crate) fn origin_view(&self) -> Option<(Selection, Pixels)> {
-        self.origin.view
+    /// The scroll position to restore on Esc. Search never moves the
+    /// editor's selection, so there is none to restore.
+    pub(crate) fn origin_scroll(&self) -> Option<&ScrollAnchor> {
+        self.origin.scroll.as_ref()
     }
 
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -180,12 +212,6 @@ impl Search {
         self.focus(window, cx);
         self.input
             .update(cx, |input, cx| input.select_all(window, cx));
-    }
-
-    pub(crate) fn set_query(&self, query: &str, window: &mut Window, cx: &mut App) {
-        let query = query.to_owned();
-        self.input
-            .update(cx, |input, cx| input.set_value(query, window, cx));
     }
 
     /// Removes the highlights from the editor that shows them.
@@ -205,37 +231,88 @@ impl Search {
         self.refresh(snapshot, true, cx);
     }
 
-    /// Re-runs the search after a document changed, keeping the current
-    /// match by its position.
+    fn refresh_keeping_current_from_workspace(&mut self, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let snapshot = workspace.read(cx).search_snapshot(cx);
+        self.refresh_keeping_current(snapshot, cx);
+    }
+
+    /// Re-runs the search after a document changed. The current match stays
+    /// the same match, followed through the edit by its anchor; a row the
+    /// user picked that is not the current match stays picked; nothing
+    /// scrolls.
     pub(crate) fn refresh_keeping_current(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        let kept = self
-            .current
-            .and_then(|i| self.results.enter_order.get(i))
-            .map(|r| r.start);
-        // A collaborator's edit must not scroll the document.
-        self.refresh(snapshot, false, cx);
-        if let Some(start) = kept {
-            let order = &self.results.enter_order;
-            if let Some(i) = order
-                .iter()
-                .position(|r| r.start >= start)
-                .or_else(|| order.len().checked_sub(1))
+        let same_doc = |a: &Option<Arc<VeilDoc>>, b: Option<&Arc<VeilDoc>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        let doc = snapshot
+            .tabs
+            .iter()
+            .find(|t| t.id == snapshot.selected)
+            .and_then(|t| t.doc.as_ref());
+        // After a mode switch the old anchor points into another document.
+        let kept = same_doc(&self.view_doc, doc)
+            .then_some(self.anchor.as_ref())
+            .flatten()
+            .zip(doc)
+            .and_then(|(anchor, doc)| doc.resolve_cursor(anchor));
+        let picked = self
+            .selected
+            .filter(|&row| {
+                let index = self.results.enter_index(row);
+                index.is_none() || index != self.current
+            })
+            .and_then(|row| self.results.rows.get(row).cloned());
+        self.refresh_with(snapshot, false, false, cx);
+        if let Some(at) = kept {
+            let highlights = &self.results.highlights;
+            let i = highlights.partition_point(|r| r.end <= at);
+            let range = highlights.get(i).or_else(|| highlights.last()).cloned();
+            if let Some(index) =
+                range.and_then(|r| self.results.enter_order.iter().position(|o| *o == r))
             {
-                self.current = Some(i);
-                self.selected = self.results.row_of(&order[i]).or(self.selected);
+                self.current = Some(index);
+                self.selected = self
+                    .results
+                    .row_of(&self.results.enter_order[index])
+                    .or(self.selected);
                 self.show_current(false, cx);
             }
         }
+        if let Some(row) = picked.and_then(|row| self.results.rows.iter().position(|r| *r == row)) {
+            self.selected = Some(row);
+        }
+        cx.notify();
     }
 
     fn refresh(&mut self, snapshot: Snapshot, reveal: bool, cx: &mut Context<Self>) {
+        self.refresh_with(snapshot, reveal, true, cx);
+    }
+
+    fn refresh_with(
+        &mut self,
+        snapshot: Snapshot,
+        reveal: bool,
+        scroll_list: bool,
+        cx: &mut Context<Self>,
+    ) {
         let query = self.query(cx).to_string();
         let keys: Vec<u64> = snapshot.tabs.iter().map(|t| t.id.0).collect();
-        self.cache.retain(&keys);
+        let cache = self.cache.clone();
+        let mut cache = cache.borrow_mut();
+        cache.retain(&keys);
         for tab in &snapshot.tabs {
-            if let Some(doc) = &tab.doc {
-                self.cache.get(tab.id.0, doc, &tab.title);
+            let Some(doc) = &tab.doc else {
+                continue;
+            };
+            // A very large tab is only read while it is the current one.
+            if tab.id != snapshot.selected && doc.len() > LARGE_TAB_BYTES {
+                continue;
             }
+            cache.get(tab.id.0, doc, &tab.title);
         }
         self.labels = snapshot
             .tabs
@@ -245,9 +322,9 @@ impl Search {
         let current_tab = snapshot.tabs.iter().find(|t| t.id == snapshot.selected);
         let current = current_tab
             .filter(|t| t.doc.is_some())
-            .and_then(|t| Some((t.id.0, self.cache.text(t.id.0)?)));
-        let caret = match (self.origin.tab == snapshot.selected, self.origin.view) {
-            (true, Some((selection, _))) => selection.anchor.min(selection.head),
+            .and_then(|t| Some((t.id.0, cache.text(t.id.0)?)));
+        let caret = match (self.origin.tab == snapshot.selected, self.origin.selection) {
+            (true, Some(selection)) => selection.anchor.min(selection.head),
             _ => 0,
         };
         let input = Input {
@@ -257,7 +334,7 @@ impl Search {
                 .tabs
                 .iter()
                 .filter(|t| t.id != snapshot.selected)
-                .filter_map(|t| Some((t.id.0, t.label.as_str(), self.cache.text(t.id.0)?)))
+                .filter_map(|t| Some((t.id.0, t.label.as_str(), cache.text(t.id.0)?)))
                 .collect(),
             tabs: snapshot
                 .tabs
@@ -269,6 +346,10 @@ impl Search {
             caret,
         };
         self.results = results::build(&input);
+        drop(input);
+        drop(cache);
+        self.built_for = query;
+        self.view_doc = current_tab.and_then(|t| t.doc.clone());
         self.selected = self.results.selected;
         self.current = self.selected.and_then(|row| self.results.enter_index(row));
 
@@ -280,7 +361,7 @@ impl Search {
             self.editor = editor;
         }
         self.show_current(reveal, cx);
-        if let Some(row) = self.selected {
+        if let (true, Some(row)) = (scroll_list, self.selected) {
             self.scroll_to_row(row);
         }
         cx.notify();
@@ -302,6 +383,10 @@ impl Search {
         let index = range
             .as_ref()
             .and_then(|r| highlights.binary_search_by_key(&r.start, |h| h.start).ok());
+        self.anchor = range
+            .as_ref()
+            .zip(self.view_doc.as_ref())
+            .map(|(r, doc)| doc.cursor_at(r.start, true));
         editor.update(cx, |e, cx| {
             e.set_search_highlights(highlights, index, cx);
             if let (true, Some(range)) = (reveal, range) {
@@ -352,7 +437,8 @@ impl Search {
             .iter()
             .filter(|(_, rows)| rows.start <= row)
             .count();
-        self.scroll.scroll_to_item(row + labels);
+        // The selection bar is the list's first child.
+        self.scroll.scroll_to_item(1 + labels + row);
     }
 
     /// Opens a row: runs an action or lands on a result.
@@ -383,8 +469,13 @@ impl Search {
         cx: &mut Context<Self>,
     ) -> bool {
         let m = keystroke.modifiers;
-        if m.alt || m.platform || m.function {
+        if m.alt || m.platform || m.function || self.closing {
             return false;
+        }
+        // The field's value can change without a Change event (set_value);
+        // never act on results built for another query.
+        if *self.query(cx) != *self.built_for {
+            self.refresh_from_workspace(cx);
         }
         match (keystroke.key.as_str(), m.control, m.shift) {
             // Ctrl+K again selects the query, unless a keybind claims it.

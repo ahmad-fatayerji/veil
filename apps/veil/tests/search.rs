@@ -389,7 +389,9 @@ fn tab_row_switches_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn title_row_focuses_title_and_selects_match(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
-    document(&workspace, "body\n", cx);
+    let doc = document(&workspace, "body\n", cx);
+    // `set_value` emits no Change, so the document's title is set directly.
+    doc.set_title("Budget plan");
     workspace.update_in(cx, |w, window, cx| {
         let input = w.selected().unwrap().title_input.clone();
         input.update(cx, |i, cx| i.set_value("Budget plan", window, cx));
@@ -428,6 +430,37 @@ fn remote_edit_while_open_keeps_current_match(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn remote_delete_above_keeps_current_match(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let doc = document(&workspace, "x one\n\nx two\n\nx three\n", cx);
+    find(&workspace, "x", cx);
+    cx.simulate_keystrokes("down");
+    assert_eq!(counter(&workspace, cx), "2 of 3");
+    // A collaborator deletes one character above the current match.
+    let o = doc.text().find("one").unwrap();
+    doc.delete(o..o + 1).unwrap();
+    cx.run_until_parked();
+    assert_eq!(counter(&workspace, cx), "2 of 3");
+}
+
+#[gpui::test]
+fn picked_row_survives_a_remote_edit(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    document(&workspace, "budget elsewhere\n", cx);
+    let doc = document(&workspace, "budget\n", cx);
+    find(&workspace, "budget", cx);
+    // Up from this document's only match wraps to the other tab's match.
+    cx.simulate_keystrokes("up");
+    let picked = selected_row(&workspace, cx);
+    let first = workspace.read_with(cx, |w, cx| w.search().unwrap().read(cx).rows()[0].clone());
+    assert!(picked.is_some());
+    assert_ne!(picked.as_ref(), Some(&first));
+    doc.insert(0, "intro ", veil_doc::Marks::default()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(selected_row(&workspace, cx), picked);
+}
+
+#[gpui::test]
 fn remote_edit_adding_a_match_updates_counter(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     let doc = document(&workspace, "x one\n", cx);
@@ -443,7 +476,7 @@ fn remote_edit_adding_a_match_updates_counter(cx: &mut TestAppContext) {
 #[gpui::test]
 fn rows_show_snippet_with_heading_prefix(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
-    document(&workspace, "# Plan\n\nthe budget is fixed\n", cx);
+    document(&workspace, "intro\n\n# Plan\n\nthe budget is fixed\n", cx);
     find(&workspace, "budget", cx);
     cx.run_until_parked();
     assert!(cx.debug_bounds("search-row-0").is_some());

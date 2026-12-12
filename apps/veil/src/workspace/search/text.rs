@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn collects_headings_with_ranges() {
-        let doc = doc("# Plan\nbody\n## Risks\n");
+        let doc = doc("intro\n# Plan\nbody\n## Risks\n");
         let mut cache = TextCache::default();
         let t = cache.get(1, &doc, "T");
         let names: Vec<_> = t
