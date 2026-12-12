@@ -11114,7 +11114,7 @@ dependencies = [
 
 [[package]]
 name = "veil-desktop"
-version = "2.0.0-beta.1"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "discord-rich-presence",
