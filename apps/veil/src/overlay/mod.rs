@@ -647,6 +647,10 @@ impl OverlayView {
                 }
                 if !this.overlay.read(cx).interactive() {
                     this.hovered = None;
+                    // Its menus close with the header; their close
+                    // callbacks may never run.
+                    this.strip_hovered = false;
+                    this.open_menus = 0;
                 }
                 cx.notify();
             }),
@@ -654,6 +658,7 @@ impl OverlayView {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.hovered = None;
+                    this.open_menus = 0;
                     cx.notify();
                 }
             }),
