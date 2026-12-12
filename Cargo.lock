@@ -11268,6 +11268,7 @@ dependencies = [
  "dirs 7.0.0",
  "embed-resource",
  "semver",
+ "tempfile",
  "windows 0.62.2",
  "windows-registry 0.6.1",
 ]
