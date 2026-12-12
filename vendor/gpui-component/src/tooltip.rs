@@ -342,6 +342,23 @@ pub trait ManagedTooltipExt: StatefulInteractiveElement + crate::ElementExt + Si
         show_delay: Option<Duration>,
         build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
+        self.managed_tooltip_with_hover(
+            preferred_placement,
+            show_delay,
+            |_, _, _| {},
+            build_tooltip,
+        )
+    }
+
+    /// GPUI allows one hover listener per element. Share it with the control
+    /// so its hover state updates even when a press suppresses the tooltip.
+    fn managed_tooltip_with_hover(
+        self,
+        preferred_placement: Option<Placement>,
+        show_delay: Option<Duration>,
+        on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+        build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
         let build_tooltip = Rc::new(build_tooltip);
         let trigger = Rc::new(RefCell::new(TooltipTrigger::default()));
         let trigger_writer = trigger.clone();
@@ -363,6 +380,7 @@ pub trait ManagedTooltipExt: StatefulInteractiveElement + crate::ElementExt + Si
         .on_hover({
             let trigger = trigger.clone();
             move |hovered, window, cx| {
+                on_hover(hovered, window, cx);
                 let trigger = trigger.borrow();
                 let Some(id) = trigger.id.as_ref() else {
                     return;

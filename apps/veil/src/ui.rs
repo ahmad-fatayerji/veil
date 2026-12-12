@@ -172,9 +172,13 @@ impl RenderOnce for IconButton {
                     .blend(theme.fg.opacity(0.06));
                 d.active(move |s| s.bg(press))
             })
-            .on_hover(hover.listener())
-            .when_some(tooltip, |d, text| {
-                d.managed_tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+            .map(|d| match tooltip {
+                Some(text) => {
+                    d.managed_tooltip_with_hover(None, None, hover.listener(), move |window, cx| {
+                        Tooltip::new(text.clone()).build(window, cx)
+                    })
+                }
+                None => d.on_hover(hover.listener()),
             })
             .when_some(on_click.filter(|_| !disabled), |d, handler| {
                 d.on_click(move |event, window, cx| handler(event, window, cx))

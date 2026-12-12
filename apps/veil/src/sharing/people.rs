@@ -141,8 +141,9 @@ pub fn button(
         .p(px(4.))
         .when(stacked, |d| d.pr(px(10.)))
         .rounded_full()
-        .on_hover(hover.listener())
-        .managed_tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .managed_tooltip_with_hover(None, None, hover.listener(), move |window, cx| {
+            Tooltip::new(tip).build(window, cx)
+        })
         .child(
             div()
                 .flex()
