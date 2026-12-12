@@ -4,7 +4,7 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
     Disableable as _,
@@ -275,17 +275,34 @@ pub fn render(
             ),
         );
 
-    let link = cx.listener(|s: &mut SettingsView, _, _, cx| {
-        s.overlay_controls_mut().toggle_link(cx);
-        cx.notify();
-    });
+    let (glyph, action, tint) = if linked {
+        (IconName::Link2, "Unlink opacities", theme.accent)
+    } else {
+        (IconName::Link2Off, "Link opacities", theme.fg_muted)
+    };
+    let link = Button::new("overlay-link")
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(tint.opacity(if linked { 0.8 } else { 0.4 }))
+                .foreground(tint)
+                .hover(tint.opacity(0.24))
+                .active(tint.opacity(0.32)),
+        )
+        .size(px(32.))
+        .rounded(px(8.))
+        .icon(icon(glyph, 18., tint))
+        .accessibility_label(action)
+        .tooltip(action)
+        .on_click(cx.listener(|s: &mut SettingsView, _, _, cx| {
+            s.overlay_controls_mut().toggle_link(cx);
+            cx.notify();
+        }));
     let appearance = group("Appearance", theme).child(
         card(theme)
             .child(
                 div()
                     .flex()
-                    .items_end()
-                    .gap(px(8.))
+                    .items_center()
                     .child(
                         div().flex_1().min_w_0().child(range_row(
                             "Window opacity",
@@ -302,6 +319,12 @@ pub fn render(
                             "overlay-opacity",
                             theme,
                         )),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "overlay-link".into())
+                            .flex_shrink_0()
+                            .child(link),
                     )
                     .child(
                         div().flex_1().min_w_0().child(range_row(
@@ -321,15 +344,6 @@ pub fn render(
                         )),
                     ),
             )
-            .child(row(
-                "Link opacities",
-                Some("Move the window and text sliders together."),
-                div()
-                    .debug_selector(|| "overlay-link".into())
-                    .child(Switch::new("overlay-link").checked(linked).on_click(link)),
-                false,
-                theme,
-            ))
             .child(
                 div()
                     .border_t_1()
