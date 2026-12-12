@@ -821,7 +821,7 @@ impl SettingsView {
                                 )
                                 .child(
                                     Button::new("accent-apply")
-                                        .compact()
+                                        .slim()
                                         .label("Apply")
                                         .off(typed.is_empty(), theme)
                                         .on_click(cx.listener(|s, _, window, cx| {
@@ -1236,7 +1236,7 @@ impl SettingsView {
                 .child(
                     div().child(
                         Button::new("hosting-test")
-                            .compact()
+                            .slim()
                             .label(if self.hosting.testing {
                                 "Testing…"
                             } else {

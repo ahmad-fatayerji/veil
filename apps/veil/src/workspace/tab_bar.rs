@@ -236,10 +236,9 @@ pub(super) fn render(
                 .flex_shrink_0()
                 .ml(px(4.))
                 .child(
-                    Button::new("new-document")
-                        .ghost()
-                        .icon(icon(IconName::Plus, 16., theme.fg_muted))
+                    crate::ui::IconButton::new("new-document", IconName::Plus)
                         .tooltip(format!("New document ({})", keybinds.new_document))
+                        .turn_on_hover(std::f32::consts::FRAC_PI_2)
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.new_document(window, cx);
                         })),

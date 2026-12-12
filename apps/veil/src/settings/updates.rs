@@ -420,8 +420,9 @@ impl SettingsView {
                 );
             } else if ready {
                 actions = actions
-                    .child(callout(
-                        Tone::Success,
+                    .child(Self::hint(
+                        IconName::CircleCheck,
+                        theme.fg_muted,
                         "Downloaded and signature-verified. Veil restarts to finish installing.",
                         theme,
                     ))
@@ -474,7 +475,7 @@ impl SettingsView {
             if let Some(reason) =
                 blocked.filter(|_| matches!(stage, Stage::Available | Stage::ReadyToInstall))
             {
-                actions = actions.child(callout(Tone::Warning, reason, theme));
+                actions = actions.child(Self::hint(IconName::Info, theme.fg_muted, reason, theme));
             }
             column = column.child(motion::rise_in(
                 "update-candidate",
@@ -484,6 +485,24 @@ impl SettingsView {
             ));
         }
         column.into_any_element()
+    }
+
+    /// A quiet line under the actions: a small icon and muted text.
+    fn hint(
+        glyph: IconName,
+        color: Hsla,
+        text: impl Into<SharedString>,
+        theme: &Theme,
+    ) -> gpui::Div {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .text_color(theme.fg_muted)
+            .child(div().pt(px(2.)).child(icon(glyph, 14., color)))
+            .child(div().flex_1().min_w_0().child(text.into()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -499,7 +518,6 @@ impl SettingsView {
     ) -> gpui::Div {
         let service = service.clone();
         card(theme)
-            .border_color(theme.accent.opacity(0.35))
             .p(px(16.))
             .gap(px(14.))
             .child(
@@ -518,21 +536,9 @@ impl SettingsView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .text_size(px(15.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(format!("Veil {}", info.version)),
-                                    )
-                                    .child(
-                                        chip("New", theme)
-                                            .bg(theme.accent_soft)
-                                            .border_color(theme.accent.opacity(0.3))
-                                            .text_color(theme.accent),
-                                    ),
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("Veil {}", info.version)),
                             )
                             .children(
                                 info.pub_date
@@ -613,18 +619,13 @@ impl SettingsView {
         );
         let mut index = 0;
         for section in &parsed.sections {
-            let (glyph, color) = match section.kind {
-                Kind::Features => (IconName::CirclePlus, theme.accent),
-                Kind::Fixes => (IconName::Wrench, theme.success),
-                Kind::Named(_) => (IconName::Info, theme.fg_muted),
-                Kind::Other => (IconName::Info, theme.fg_muted),
-            };
+            let color = theme.fg_muted;
             let rows: Vec<_> = section
                 .items
                 .iter()
                 .map(|item| {
                     index += 1;
-                    item_row(index, item, color.opacity(0.7)).into_any_element()
+                    item_row(index, item, color.opacity(0.5)).into_any_element()
                 })
                 .collect();
             if section.kind == Kind::Other {
@@ -670,7 +671,6 @@ impl SettingsView {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color)
-                                .child(icon(glyph, 14., color))
                                 .child(section.kind.title().to_owned()),
                         )
                         .child(div().flex().flex_col().pl(px(4.)).children(rows)),

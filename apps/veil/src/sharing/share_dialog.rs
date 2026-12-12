@@ -169,7 +169,7 @@ fn hosting_card(
         .child(
             Button::new("change-hosting")
                 .ghost()
-                .compact()
+                .slim()
                 .label("Change")
                 .disabled(busy)
                 .on_click(cx.listener(|w, _, window, cx| w.change_hosting(window, cx))),
@@ -338,7 +338,7 @@ pub fn render(
                             .child(
                                 Button::new("share-reset")
                                     .ghost()
-                                    .compact()
+                                    .slim()
                                     .icon(icon(IconName::RefreshCw, 14., theme.fg_muted))
                                     .label("New link")
                                     .tooltip("Replace the link. The old one stops working.")
@@ -350,7 +350,7 @@ pub fn render(
                             .child(
                                 Button::new("share-stop")
                                     .ghost()
-                                    .compact()
+                                    .slim()
                                     .text_color(theme.danger)
                                     .icon(icon(IconName::Link2Off, 14., theme.danger))
                                     .label("Stop sharing")

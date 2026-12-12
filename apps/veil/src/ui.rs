@@ -33,6 +33,8 @@ pub struct IconButton {
     danger: bool,
     small: bool,
     disabled: bool,
+    /// How far the glyph turns while hovered, in radians.
+    turn: f32,
     children: Vec<AnyElement>,
     on_click: Option<ClickHandler>,
 }
@@ -49,6 +51,12 @@ impl IconButton {
             danger: false,
             small: false,
             disabled: false,
+            // Close buttons twist a quarter turn as the pointer arrives.
+            turn: if glyph == IconName::X {
+                std::f32::consts::FRAC_PI_2
+            } else {
+                0.
+            },
             children: Vec::new(),
             on_click: None,
         }
@@ -86,6 +94,13 @@ impl IconButton {
     /// `.icon-btn-sm`: 24px with a 14px glyph.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// Turns the glyph by `radians` while hovered (the gear turns, for
+    /// example). It eases back when the pointer leaves.
+    pub fn turn_on_hover(mut self, radians: f32) -> Self {
+        self.turn = radians;
         self
     }
 
@@ -136,6 +151,7 @@ impl RenderOnce for IconButton {
         let selector = self.selector;
         let tooltip = self.tooltip;
         let disabled = self.disabled;
+        let turn = self.turn;
         let on_click = self.on_click;
         div()
             .id(self.id.clone())
@@ -164,11 +180,12 @@ impl RenderOnce for IconButton {
             })
             .children(self.children)
             .with_spring(self.id, spring, move |d, t: f32| {
-                d.bg(fill.blend(theme.hover_fill(t))).child(icon(
-                    glyph,
-                    glyph_size,
-                    rest.blend(lifted.opacity(t)),
-                ))
+                let glyph = icon(glyph, glyph_size, rest.blend(lifted.opacity(t)));
+                d.bg(fill.blend(theme.hover_fill(t))).child(if turn == 0. {
+                    glyph
+                } else {
+                    glyph.rotate(Radians(turn * t))
+                })
             })
     }
 }
@@ -364,8 +381,9 @@ pub fn separator(theme: &Theme, height: f32) -> impl IntoElement {
 pub trait ButtonExt: Sized {
     /// `.btn`: 32px tall with 14px sides and a 6px radius.
     fn sized(self) -> Self;
-    /// `.btn-sm`: 28px tall with 10px sides.
-    fn compact(self) -> Self;
+    /// `.btn-sm`: 28px tall with 10px sides. (Not `compact`: Button has an
+    /// inherent method by that name, which would win.)
+    fn slim(self) -> Self;
     /// Disables a filled (primary or secondary) button. It turns a quiet
     /// neutral rather than a muddy tint of its colour.
     fn off(self, disabled: bool, theme: &Theme) -> Self;
@@ -379,7 +397,7 @@ impl ButtonExt for gpui_component::button::Button {
             .font_weight(gpui::FontWeight::MEDIUM)
     }
 
-    fn compact(self) -> Self {
+    fn slim(self) -> Self {
         use gpui_component::Sizable as _;
         self.small()
             .rounded(px(6.))

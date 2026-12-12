@@ -132,6 +132,8 @@ pub fn render(
     let settings = IconButton::new("settings-button", IconName::Settings)
         .selector("settings-button")
         .tooltip("Settings")
+        // The gear turns a little as the pointer arrives.
+        .turn_on_hover(std::f32::consts::FRAC_PI_3)
         .on_click(move |e, window, cx| on_settings(e, window, cx));
     div()
         .flex_shrink_0()

@@ -273,7 +273,7 @@ pub fn requests(
             .child(
                 Button::new(("decline-guest", index))
                     .ghost()
-                    .compact()
+                    .slim()
                     .label("Decline")
                     .disabled(busy)
                     .on_click(cx.listener(move |w, _, window, cx| {
@@ -283,7 +283,7 @@ pub fn requests(
             .child(
                 Button::new(("approve-guest", index))
                     .primary()
-                    .compact()
+                    .slim()
                     .label("Approve")
                     .off(busy, theme)
                     .on_click(cx.listener(move |w, _, window, cx| {
@@ -553,7 +553,7 @@ pub fn panel(
                 )
                 .child(
                     Button::new("people-share")
-                        .compact()
+                        .slim()
                         .icon(icon(IconName::UserPlus, 14., theme.fg))
                         .label("Share…")
                         .off(busy, theme)
@@ -701,7 +701,7 @@ pub fn panel(
                         d.child(
                             div().child(
                                 Button::new("reconnect")
-                                    .compact()
+                                    .slim()
                                     .icon(icon(IconName::RefreshCw, 14., theme.fg))
                                     .label("Reconnect")
                                     .off(busy, theme)

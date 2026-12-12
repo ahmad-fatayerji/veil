@@ -1402,7 +1402,7 @@ impl Workspace {
             let lower = text.to_ascii_lowercase();
             let action = (lower.contains("protocol") || lower.contains("update")).then(|| {
                 gpui_component::button::Button::new("open-updates")
-                    .compact()
+                    .slim()
                     .label("Open updates")
                     .on_click(cx.listener(|w, _, window, cx| {
                         w.error = None;
@@ -1490,7 +1490,7 @@ impl Workspace {
                             ))
                             .child(
                                 gpui_component::button::Button::new("banner-reconnect")
-                                    .compact()
+                                    .slim()
                                     .label("Reconnect")
                                     .off(self.share.busy, theme)
                                     .on_click(cx.listener(move |w, _, window, cx| {
