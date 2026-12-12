@@ -148,6 +148,11 @@ impl RenderOnce for IconButton {
             .justify_center()
             .rounded(px(if self.small { 4. } else { 6. }))
             .when(disabled, |d| d.opacity(0.4))
+            // A press darkens the fill a step past hover.
+            .when(!disabled, |d| {
+                let press = fill.blend(theme.hover_fill(1.)).blend(theme.fg.opacity(0.06));
+                d.active(move |s| s.bg(press))
+            })
             .on_hover(hover.listener())
             .when_some(tooltip, |d, text| {
                 d.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))

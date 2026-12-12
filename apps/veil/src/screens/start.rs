@@ -140,6 +140,11 @@ fn card(
         .border_1()
         .cursor_pointer()
         .on_hover(hover.listener())
+        // A press settles the card into the page.
+        .active({
+            let pressed = theme.surface.blend(theme.accent.opacity(0.1));
+            move |s| s.bg(pressed).shadow_none()
+        })
         .child(tile)
         .child(
             div()
