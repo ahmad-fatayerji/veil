@@ -47,6 +47,10 @@ pub struct UpdateService {
     pub completion: Option<receipt::Completion>,
     pub message: String,
     pub progress: Option<f32>,
+    /// Bytes downloaded and the installer's size, when known.
+    pub bytes: (u64, Option<u64>),
+    /// When the last check finished without an error.
+    pub checked_at: Option<std::time::SystemTime>,
     cancel: Option<watch::Sender<bool>>,
     ready: Option<Installer>,
 }
@@ -111,6 +115,8 @@ impl UpdateService {
                 Stage::Failed
             },
             progress: None,
+            bytes: (0, None),
+            checked_at: None,
             message: channel.as_ref().err().cloned().unwrap_or_default(),
             channel: channel.unwrap_or_default(),
             candidate: None,
@@ -183,6 +189,7 @@ impl UpdateService {
                 Err(e) => s.fail(e, cx),
                 Ok(candidate) => {
                     s.candidate = candidate;
+                    s.checked_at = Some(std::time::SystemTime::now());
                     (s.stage, s.message) = if s.candidate.is_some() {
                         (Stage::Available, "An update is available.".into())
                     } else {
@@ -227,9 +234,10 @@ impl UpdateService {
         self.cancel = Some(send);
         self.stage = Stage::Downloading;
         self.progress = None;
+        self.bytes = (0, None);
         self.message = "Downloading update...".into();
         self.changed(cx);
-        let (progress, mut rx) = watch::channel((String::new(), None));
+        let (progress, mut rx) = watch::channel((String::new(), None, (0, None)));
         let work = crate::runtime().spawn(async move {
             let path = fetch(&info, cancel, |n, total, attempt, retry| {
                 let text = if let Some(at) = retry {
@@ -246,8 +254,9 @@ impl UpdateService {
                     .filter(|s| *s > 0)
                     .map(|size| (n as f32 / size as f32).min(1.));
                 progress.send_if_modified(|old| {
-                    if old.0 != text {
-                        *old = (text, fraction);
+                    // Redraw at most every 64 KiB so the bar moves smoothly.
+                    if old.0 != text || n.saturating_sub(old.2 .0) >= 64 * 1024 {
+                        *old = (text, fraction, (n, total));
                         true
                     } else {
                         false
@@ -259,9 +268,10 @@ impl UpdateService {
         });
         cx.spawn(async move |this, cx| {
             while rx.changed().await.is_ok() {
-                let (text, fraction) = rx.borrow_and_update().clone();
+                let (text, fraction, bytes) = rx.borrow_and_update().clone();
                 let _ = this.update(cx, |s, cx| {
                     s.progress = fraction;
+                    s.bytes = bytes;
                     s.message = text;
                     s.changed(cx);
                 });

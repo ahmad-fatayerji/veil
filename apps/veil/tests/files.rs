@@ -40,13 +40,47 @@ fn opening_a_file_titles_the_tab_from_its_heading_or_name(cx: &mut TestAppContex
     write(&notes, "Body only\n");
     workspace.update_in(cx, |w, window, cx| w.open_path(&notes, window, cx).unwrap());
     workspace.read_with(cx, |w, cx| {
-        assert_eq!(w.tabs().len(), 1, "replaces the blank Home tab");
+        assert_eq!(w.tabs().len(), 2, "keeps the pinned Home tab");
         let tab = w.selected().unwrap();
         assert_eq!(tab.kind, TabKind::Document);
         assert_eq!(tab.label(), "weekly notes");
         assert_eq!(tab.title_input.read(cx).value().as_ref(), "weekly notes");
         assert!(!tab.is_dirty(), "a freshly opened file is saved");
     });
+}
+
+#[gpui::test]
+fn home_reopens_the_latest_file_and_clears_only_shortcuts(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, cx) = open(&dir, cx);
+    let path = dir.path().join("notes.md");
+    let other = dir.path().join("other.md");
+    write(&path, "# Notes");
+    write(&other, "# Other");
+    let latest = workspace.update_in(cx, |w, window, cx| {
+        w.open_path(&path, window, cx).unwrap();
+        w.open_path(&other, window, cx).unwrap();
+        w.open_path(&path, window, cx).unwrap()
+    });
+    let click = |name: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds(name).unwrap();
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click("home-tab", cx);
+    assert!(cx.debug_bounds("recent-file-1").is_some());
+    assert!(cx.debug_bounds("recent-file-2").is_none());
+    click("recent-file-0", cx);
+    workspace.read_with(cx, |w, _| {
+        assert_eq!(w.selected().unwrap().id, latest);
+        assert_eq!(w.tabs().len(), 3);
+    });
+    click("home-tab", cx);
+    click("clear-recent", cx);
+    assert!(cx.debug_bounds("recent-file-0").is_none());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "# Notes");
+    assert!(other.exists());
 }
 
 #[gpui::test]
@@ -64,7 +98,7 @@ fn reopen_selects_existing_tab(cx: &mut TestAppContext) {
     let second = workspace.update_in(cx, |w, window, cx| w.open_path(&again, window, cx).unwrap());
     assert_eq!(first, second);
     workspace.read_with(cx, |w, _| {
-        assert_eq!(w.tabs().len(), 2);
+        assert_eq!(w.tabs().len(), 3);
         assert_eq!(w.selected().unwrap().id, first);
     });
 }
@@ -190,7 +224,7 @@ fn recovery_restores_saved_and_draft_without_session(cx: &mut TestAppContext) {
     cx.run_until_parked();
     workspace.read_with(cx, |w, _| {
         assert!(w.recovery_enabled());
-        let tabs = w.tabs();
+        let tabs = &w.tabs()[1..];
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs[0].label(), "Saved");
         assert!(
@@ -206,7 +240,7 @@ fn recovery_restores_saved_and_draft_without_session(cx: &mut TestAppContext) {
 
     // Edits are written back after a short delay.
     workspace.read_with(cx, |w, _| {
-        w.tabs()[1]
+        w.tabs()[2]
             .doc
             .insert(0, "more ", Default::default())
             .unwrap();

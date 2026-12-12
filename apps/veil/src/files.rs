@@ -10,6 +10,26 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 pub const LIMIT: u64 = 16 * 1024 * 1024;
+pub(crate) const RECENT_LIMIT: usize = 6;
+
+/// File history is separate from draft recovery. Never read a document
+/// (which may live on a disconnected drive) just to render Home.
+pub(crate) fn recent_files(dir: &Path) -> Vec<PathBuf> {
+    let paths = std::fs::read(dir.join("recent-files.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<PathBuf>>(&bytes).ok())
+        .unwrap_or_default();
+    paths
+        .into_iter()
+        .filter(|p| p.is_absolute() && markdown_path(p).is_ok())
+        .take(RECENT_LIMIT)
+        .collect()
+}
+
+pub(crate) fn save_recent(dir: &Path, paths: &[PathBuf]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    crate::prefs::atomic_write(&dir.join("recent-files.json"), &serde_json::to_vec(paths)?)
+}
 
 /// What a file held when Veil last read or wrote it, to detect changes made
 /// by other programs.

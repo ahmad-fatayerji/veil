@@ -84,7 +84,7 @@ fn overlay_follows_selected_tab(cx: &mut TestAppContext) {
     assert_follows(&h, cx);
     new_document(&h, cx);
     assert_follows(&h, cx);
-    let first = h.workspace.read_with(cx, |w, _| w.tabs()[0].id);
+    let first = h.workspace.read_with(cx, |w, _| w.tabs()[1].id);
     h.workspace.update(cx, |w, cx| w.select(first, cx));
     cx.run_until_parked();
     assert_follows(&h, cx);
@@ -319,7 +319,7 @@ fn dismiss_visibility_menu(cx: &mut TestAppContext) {
         cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::none());
         cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("overlay-visibility-menu").is_some());
+        assert!(cx.debug_bounds("overlay-visibility-toggle").is_some());
         if escape {
             cx.simulate_keystrokes("escape");
         } else {
@@ -329,7 +329,7 @@ fn dismiss_visibility_menu(cx: &mut TestAppContext) {
             );
         }
         cx.run_until_parked();
-        assert!(cx.debug_bounds("overlay-visibility-menu").is_none());
+        assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
         assert!(h.overlay.read_with(&cx, |o, _| o.settings().visible));
     }
 }
@@ -342,27 +342,100 @@ fn overlay_formatting_follows_preference_and_selection(cx: &mut TestAppContext) 
     h.overlay.update(&mut main, |o, cx| o.set_visible(true, cx));
     let mut cx = VisualTestContext::from_window(h.overlay_window, &main);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("toolbar-Bold").is_some());
+    // No toolbar row, even with the old default (Toolbar) saved.
+    assert!(cx.debug_bounds("toolbar-Bold").is_none());
     let editor = h
         .view
         .read_with(&cx, |view, _| view.editor().unwrap().clone());
     cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
     cx.simulate_input("select me");
-    h.overlay
-        .update(&mut cx, |o, cx| {
-            o.update(|s| s.formatting = Formatting::Bubble, cx)
-        })
-        .unwrap();
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("toolbar-Bold").is_none());
     cx.simulate_keystrokes("ctrl-a");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("selection-toolbar").is_some());
+    assert!(cx.debug_bounds("selection-toolbar").is_none());
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_some());
+    assert!(cx.update(|window, cx| editor.focus_handle(cx).is_focused(window)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
+    cx.simulate_keystrokes("left ctrl-a");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_some());
     h.overlay
         .update(&mut cx, |o, cx| {
             o.update(|s| s.formatting = Formatting::None, cx)
         })
         .unwrap();
     cx.run_until_parked();
-    assert!(cx.debug_bounds("toolbar-Bold").is_none());
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
+    cx.simulate_keystrokes("left ctrl-a");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overlay-visibility-toggle").is_none());
+}
+
+/// A selected document long enough to scroll, the main editor focused.
+fn long_document(h: &Harness, cx: &mut VisualTestContext) {
+    new_document(h, cx);
+    let doc = h
+        .workspace
+        .read_with(cx, |w, _| w.selected().unwrap().doc.clone());
+    let markdown: String = (0..300).map(|i| format!("line {i}\n\n")).collect();
+    veil_doc::load_markdown(&doc, &markdown, "t.md");
+    h.workspace.update_in(cx, |w, window, cx| {
+        let handle = w.selected().unwrap().editor.focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn overlay_scroll(h: &Harness, cx: &mut VisualTestContext) -> gpui::Pixels {
+    // Paint the overlay so a pending reveal is applied.
+    cx.update_window(h.overlay_window, |_, window, _| window.refresh())
+        .unwrap();
+    cx.run_until_parked();
+    h.view
+        .read_with(cx, |view, cx| view.editor().unwrap().read(cx).scroll_top())
+}
+
+#[gpui::test]
+fn landing_on_a_match_scrolls_the_overlay(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    long_document(&h, cx);
+    assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("line 250");
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+    assert!(overlay_scroll(&h, cx) > gpui::px(0.));
+}
+
+#[gpui::test]
+fn stepping_does_not_scroll_the_overlay(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    long_document(&h, cx);
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("line 2");
+    cx.simulate_keystrokes("down down");
+    cx.run_until_parked();
+    assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
+}
+
+#[gpui::test]
+fn overlay_skips_reveal_in_other_mode(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    long_document(&h, cx);
+    h.view.update(cx, |view, cx| {
+        let editor = view.editor().unwrap().clone();
+        editor.update(cx, |e, cx| {
+            e.set_mode(veil_editor::EditorMode::Markdown, cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("line 250");
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+    assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
 }

@@ -194,6 +194,37 @@ async fn host_and_two_guests_converge() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn host_alone_sees_itself() {
+    let Some(server) = server().await else {
+        return;
+    };
+    let doc = Arc::new(VeilDoc::new());
+    let (handle, mut events) = testing::share(
+        doc,
+        config(&server, "Host"),
+        Arc::new(ServerClient::new()),
+        TestOptions::default(),
+    )
+    .await
+    .unwrap();
+    let seen = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let SessionEvent::Participants(list) = events.recv().await.unwrap() {
+                if list.iter().any(|p| p.name == "Host") {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        seen.is_ok(),
+        "the host's own presence never reached the app"
+    );
+    handle.close(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn guest_reconnect_after_drop() {
     let Some(server) = server().await else {
         return;

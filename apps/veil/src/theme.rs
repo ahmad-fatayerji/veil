@@ -236,6 +236,27 @@ impl Theme {
         theme
     }
 
+    /// Secondary button fills (normal, hover, pressed). In dark mode buttons
+    /// sit on raised cards, so they start a step above the card.
+    pub fn button_fills(&self) -> (Hsla, Hsla, Hsla) {
+        let base = if self.dark {
+            self.surface_raised.blend(self.fg.opacity(0.05))
+        } else {
+            self.surface
+        };
+        (
+            base,
+            base.blend(self.fg.opacity(0.05)),
+            base.blend(self.fg.opacity(0.08)),
+        )
+    }
+
+    /// The overlay colour for a hovered control, `amount` of the way in.
+    pub fn hover_fill(&self, amount: f32) -> Hsla {
+        let hover = if self.dark { self.pressed } else { self.hover };
+        hover.opacity(amount)
+    }
+
     /// Installs the theme as Veil's global and maps it onto gpui-component's
     /// theme so its widgets match.
     pub fn install(self, cx: &mut App) {
@@ -261,7 +282,9 @@ impl Theme {
             k.selection = t.accent_soft;
             k.muted = t.surface_sunken;
             k.muted_foreground = t.fg_muted;
-            k.accent = t.hover;
+            // gpui-component halves this for ghost buttons in dark mode, so
+            // give dark mode the stronger overlay to keep hover visible.
+            k.accent = if t.dark { t.pressed } else { t.hover };
             k.accent_foreground = t.fg;
             k.popover = t.surface_raised;
             k.popover_foreground = t.fg;
@@ -279,13 +302,16 @@ impl Theme {
             k.button_primary_hover = t.accent_hover;
             k.button_primary_active = t.accent_hover;
             k.button_primary_foreground = t.on_accent;
-            k.secondary = t.surface;
-            k.secondary_hover = t.surface_sunken;
-            k.secondary_active = t.surface_sunken;
+            // 1.x `.btn-secondary`: hover lifts toward the text colour rather
+            // than sinking, so a hovered button never turns into a dark hole.
+            let (base, hover, active) = t.button_fills();
+            k.secondary = base;
+            k.secondary_hover = hover;
+            k.secondary_active = active;
             k.secondary_foreground = t.fg;
-            k.button = t.surface;
-            k.button_hover = t.surface_sunken;
-            k.button_active = t.surface_sunken;
+            k.button = base;
+            k.button_hover = hover;
+            k.button_active = active;
             k.button_foreground = t.fg;
             k.danger = t.danger;
             k.danger_hover = t.danger_hover;
@@ -298,6 +324,9 @@ impl Theme {
             k.success = t.success;
             k.warning = t.warning;
             k.link = t.accent;
+            // Sliders fill with the accent, like every other selected control.
+            k.slider_bar = t.accent;
+            k.slider_thumb = t.accent;
             k.link_hover = t.accent_hover;
             k.link_active = t.accent_hover;
             k.list = t.surface;

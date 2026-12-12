@@ -6,9 +6,13 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 
+use std::time::Duration;
+
 use crate::{
+    motion,
     theme::{self, Theme},
-    ui::{icon, IconName},
+    ui::ButtonExt as _,
+    ui::{IconButton, IconName},
     workspace::{Choice, Workspace},
 };
 
@@ -28,7 +32,7 @@ pub fn modal(
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    div()
+    let scrim = div()
         .id("modal")
         .absolute()
         .inset_0()
@@ -44,10 +48,15 @@ pub fn modal(
                 .inset_0()
                 .on_click(cx.listener(move |w, _, window, cx| on_close(w, window, cx))),
         )
-        .child(
+        .child(motion::rise_in(
+            "modal-card-enter",
             div()
                 .id("modal-card")
                 .occlude()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|w, _, window, cx| w.release_field(window, cx)),
+                )
                 .max_h(gpui::relative(0.92))
                 .overflow_y_scroll()
                 .w(px(480.))
@@ -73,15 +82,8 @@ pub fn modal(
                                 .child(title.to_owned()),
                         )
                         .child(
-                            div()
-                                .id("modal-close")
-                                .size(px(32.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .hover(|s| s.bg(theme.hover))
-                                .child(icon(IconName::X, 18., theme.fg_muted))
+                            IconButton::new("modal-close", IconName::X)
+                                .tooltip("Close")
                                 .on_click(
                                     cx.listener(move |w, _, window, cx| on_close(w, window, cx)),
                                 ),
@@ -97,12 +99,15 @@ pub fn modal(
                         .pb(px(24.))
                         .child(body),
                 ),
-        )
+            12.,
+            Duration::ZERO,
+        ));
+    motion::fade_in("modal-enter", scrim)
 }
 
 pub fn render(prompt: &Prompt, theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
     let buttons = prompt.choices.iter().map(|&(choice, label)| {
-        let button = Button::new(label).label(label);
+        let button = Button::new(label).sized().label(label);
         let button = match choice {
             Choice::Discard | Choice::Overwrite => button.danger(),
             Choice::Save => button.primary(),
@@ -113,16 +118,14 @@ pub fn render(prompt: &Prompt, theme: &Theme, cx: &mut Context<Workspace>) -> im
     let body = div()
         .flex()
         .flex_col()
-        .gap(px(16.))
-        .child(div().text_size(px(14.)).child(prompt.message.clone()))
+        .gap(px(20.))
         .child(
             div()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(8.))
-                .children(buttons),
+                .text_size(px(14.))
+                .text_color(theme.fg_muted)
+                .child(prompt.message.clone()),
         )
+        .child(crate::ui::actions().children(buttons))
         .into_any_element();
     modal(
         &prompt.title,

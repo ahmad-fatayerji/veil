@@ -128,12 +128,11 @@ fn rebind_takes_effect_without_restart(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("alt-shift-n");
     cx.run_until_parked();
-    // The blank Home tab is replaced, so look at the kind, then the count.
     assert!(workspace.read_with(cx, |w, _| {
         w.selected().unwrap().kind == veil_app::workspace::TabKind::Document
     }));
     let after_new = count(cx);
-    assert_eq!(after_new, before);
+    assert_eq!(after_new, before + 1);
 
     // The old shortcut no longer opens a tab.
     cx.simulate_keystrokes("ctrl-n");

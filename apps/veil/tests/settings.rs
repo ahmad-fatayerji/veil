@@ -241,6 +241,21 @@ fn recovery_switch_turns_recovery_on(cx: &mut TestAppContext) {
     let (workspace, _, cx) = open(&dir, cx);
     settings(&workspace, Section::General, cx);
     assert!(!workspace.read_with(cx, |w, _| w.recovery_enabled()));
+    // The appearance controls above Documents can push the switch below
+    // the viewport. Bring it into view before dispatching a real click.
+    let content = cx.debug_bounds("settings-content").unwrap();
+    let toggle = cx.debug_bounds("restore-tabs").unwrap();
+    if toggle.bottom() > content.bottom() {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: content.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                gpui::px(0.),
+                content.center().y - toggle.center().y,
+            )),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
     click("restore-tabs", cx);
     assert!(workspace.read_with(cx, |w, _| w.recovery_enabled()));
     assert!(
@@ -336,4 +351,25 @@ fn accent_button_stays_inside_row_and_toggles_palette(cx: &mut TestAppContext) {
     assert_eq!(expanded.left(), closed.left());
     click("accent-disclosure", cx);
     assert!(cx.debug_bounds("accent-grid").is_none());
+}
+
+#[gpui::test]
+fn clicking_away_leaves_the_name_field(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (workspace, _, cx) = open(&dir, cx);
+    let view = settings(&workspace, Section::General, cx);
+    let editing =
+        |cx: &mut VisualTestContext| view.update_in(cx, |s, window, cx| s.editing_name(window, cx));
+
+    click("settings-name", cx);
+    assert!(editing(cx), "clicking the field puts the caret in it");
+
+    // Empty space in the card, beside the Settings heading.
+    let card = cx.debug_bounds("settings-card").unwrap();
+    cx.simulate_click(
+        card.origin + gpui::point(gpui::px(320.), gpui::px(30.)),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(!editing(cx), "clicking elsewhere leaves the field");
 }

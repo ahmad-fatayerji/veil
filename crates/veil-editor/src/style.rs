@@ -12,6 +12,9 @@ pub struct EditorStyle {
     pub muted: Hsla,
     pub accent: Hsla,
     pub selection: Hsla,
+    /// Search matches, and the current one.
+    pub search_match: Hsla,
+    pub search_current: Hsla,
     pub code_background: Hsla,
     pub quote_bar: Hsla,
     /// Font-size multiples for headings 1–3.
@@ -75,6 +78,8 @@ impl EditorStyle {
             muted: rgb(palette.fg_muted).into(),
             accent,
             selection: accent.opacity(SELECTION_ALPHA),
+            search_match: accent.opacity(0.18),
+            search_current: accent.opacity(0.42),
             // document.css:267 `background: var(--surface-sunken)`.
             code_background: rgb(palette.surface_sunken).into(),
             // document.css:261 `border-left: 3px solid var(--border-strong)`.

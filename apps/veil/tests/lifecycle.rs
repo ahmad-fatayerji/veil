@@ -158,3 +158,23 @@ fn shortcut_recovery_reopens_both_windows(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, cx| lifecycle::main_hidden(cx)));
     assert!(h.overlay.read_with(&cx, |o, _| o.settings().visible));
 }
+
+#[gpui::test]
+fn tray_opens_work_tabs_and_respects_settings(cx: &mut TestAppContext) {
+    use veil_app::workspace::TabKind;
+    let (h, _window) = open(cx);
+    for (command, kind) in [
+        (TrayCommand::NewDocument, TabKind::Document),
+        (TrayCommand::Join, TabKind::Join),
+    ] {
+        cx.update(|cx| lifecycle::tray_command(command, cx));
+        h.workspace
+            .read_with(cx, |w, _| assert_eq!(w.selected().unwrap().kind, kind));
+    }
+    cx.update(|cx| lifecycle::tray_command(TrayCommand::Settings, cx));
+    cx.update(|cx| lifecycle::tray_command(TrayCommand::NewDocument, cx));
+    h.workspace.read_with(cx, |w, _| {
+        assert!(w.settings().is_some());
+        assert_eq!(w.tabs().len(), 3);
+    });
+}

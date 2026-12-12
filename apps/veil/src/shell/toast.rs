@@ -1,13 +1,11 @@
 //! Transient notices and errors (`Banner` toasts in workspace.tsx).
 
-use gpui::{
-    div, px, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window,
-};
+use gpui::{div, px, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window};
 
 use crate::{
+    motion,
     theme::Theme,
-    ui::{icon, IconName},
+    ui::{icon, IconButton, IconName},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,37 +22,37 @@ pub fn render(
     action: Option<gpui::AnyElement>,
     on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let (bg, border) = match tone {
-        Tone::Info => (theme.accent_soft, theme.accent.opacity(0.25)),
-        Tone::Danger => (
-            theme.surface.blend(theme.danger.opacity(0.08)),
-            theme.danger.opacity(0.3),
-        ),
+    let (color, glyph) = match tone {
+        Tone::Info => (theme.accent, IconName::Info),
+        Tone::Danger => (theme.danger, IconName::CircleAlert),
     };
-    div()
+    let toast = div()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(10.))
         .py(px(8.))
-        .px(px(12.))
+        .pl(px(12.))
+        .pr(px(6.))
         .rounded(px(8.))
         .border_1()
-        .border_color(border)
-        .bg(bg)
-        .shadow_md()
+        .border_color(color.opacity(0.3))
+        .bg(theme.surface_raised.blend(color.opacity(0.1)))
+        .shadow_lg()
         .text_size(px(13.))
-        .child(div().flex_1().child(text))
+        .child(icon(glyph, 16., color))
+        .child(div().flex_1().min_w_0().child(text.clone()))
         .children(action)
         .child(
-            div()
-                .id(id)
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .hover(|s| s.bg(theme.hover))
-                .child(icon(IconName::X, 14., theme.fg_muted))
+            IconButton::new(id, IconName::X)
+                .small()
+                .tooltip("Dismiss")
                 .on_click(on_dismiss),
-        )
+        );
+    // Each new message rises in from the status bar.
+    motion::rise_in(
+        SharedString::from(format!("{id}-{text}")),
+        toast,
+        12.,
+        std::time::Duration::ZERO,
+    )
 }

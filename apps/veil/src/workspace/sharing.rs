@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures::{future::BoxFuture, StreamExt};
 use gpui::{AppContext as _, Context, Entity, SharedString, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
-use veil_editor::EditorEvent;
+use veil_editor::{Editor, EditorEvent};
 use veil_net::{Activity, JoinMode, LocalPresence, SessionEvent, SessionStatus, ShareConfig};
 
 use super::{Choice, TabId, TabKind, Workspace};
@@ -462,7 +462,18 @@ impl Workspace {
             return;
         };
         match event {
-            SessionEvent::Status(status) => tab.status = Some(status),
+            SessionEvent::Status(status) => {
+                if matches!(
+                    status,
+                    SessionStatus::Disconnected | SessionStatus::Ended { .. }
+                ) {
+                    tab.participants.clear();
+                    tab.editor
+                        .update(cx, |e, cx| e.set_remote_cursors(Vec::new(), cx));
+                    cx.emit(super::WorkspaceEvent::PresenceChanged(id));
+                }
+                tab.status = Some(status);
+            }
             SessionEvent::Participants(list) => {
                 tab.participants = list;
                 let cursors = tab.remote_cursors();
@@ -505,7 +516,10 @@ impl Workspace {
         if let Some(activity) = activity {
             session.activity = activity;
         }
-        let cursor = tab.editor.read(cx).local_cursor();
+        let owner = session.presence_editor.as_ref().and_then(|e| e.upgrade());
+        let editor = owner.as_ref().map(|e| e.read(cx));
+        let cursor = editor.and_then(Editor::local_cursor);
+        let markdown = editor.and_then(Editor::markdown_cursor);
         session.control.set_presence(LocalPresence {
             name: if name.trim().is_empty() {
                 "You".into()
@@ -515,29 +529,67 @@ impl Workspace {
             color: session.color.clone(),
             activity: session.activity,
             cursor,
+            markdown,
         });
     }
 
-    /// Editor events feed presence.
+    /// Only the focused editor in the active window owns presence. Mirrored
+    /// selections and delayed blur events from the other view must not win.
     pub(crate) fn on_editor_event(
         &mut self,
         id: TabId,
+        editor: &Entity<Editor>,
         event: &EditorEvent,
+        active: bool,
         cx: &mut Context<Self>,
     ) {
-        let activity = match event {
-            EditorEvent::Activity(activity) => Some(*activity),
-            EditorEvent::Focused => Some(Activity::Document),
-            EditorEvent::Blurred => Some(Activity::Away),
-            EditorEvent::SelectionChanged => None,
-            EditorEvent::Edited => return,
-        };
         if matches!(event, EditorEvent::SelectionChanged) {
             cx.notify();
         }
-        if self.tab(id).is_some_and(|t| t.session.is_some()) {
-            self.publish_presence(id, activity, cx);
+        let selected = self.selected == id;
+        let Some(session) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == id)
+            .and_then(|t| t.session.as_mut())
+        else {
+            return;
+        };
+        let activity = if !active || !selected || matches!(event, EditorEvent::Blurred) {
+            if session.presence_editor.as_ref() != Some(&editor.downgrade()) {
+                return;
+            }
+            session.presence_editor = None;
+            Activity::Away
+        } else {
+            session.presence_editor = Some(editor.downgrade());
+            match event {
+                EditorEvent::Activity(activity) => *activity,
+                EditorEvent::SelectionChanged | EditorEvent::Edited | EditorEvent::ViewChanged => {
+                    session.activity
+                }
+                _ => Activity::Document,
+            }
+        };
+        if !matches!(
+            event,
+            EditorEvent::SelectionChanged | EditorEvent::Edited | EditorEvent::ViewChanged
+        ) || activity == Activity::Away
+        {
+            session.idle = matches!(activity, Activity::Typing | Activity::Selecting).then(|| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(2))
+                        .await;
+                    let _ = this.update(cx, |w, cx| {
+                        w.publish_presence(id, Some(Activity::Document), cx);
+                        cx.notify();
+                    });
+                })
+            });
         }
+        self.publish_presence(id, Some(activity), cx);
+        cx.notify();
     }
 
     /// Runs a session command while the Share dialog shows busy.
@@ -763,8 +815,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Copy invite link (menu, shortcut, People); the dialog's Copy says "Link copied.".
-    pub fn copy_invite(&mut self, id: TabId, from_dialog: bool, cx: &mut Context<Self>) {
+    /// Copy invite link. The menu and shortcut announce it with a notice; the
+    /// dialog and People copy buttons confirm it themselves (`quiet`).
+    pub fn copy_invite(&mut self, id: TabId, quiet: bool, cx: &mut Context<Self>) {
         let Some(link) = self
             .tab(id)
             .and_then(|t| t.session.as_ref())
@@ -774,14 +827,9 @@ impl Workspace {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
-        self.show_notice(
-            if from_dialog {
-                "Link copied."
-            } else {
-                "Invite link copied."
-            },
-            cx,
-        );
+        if !quiet {
+            self.show_notice("Invite link copied.", cx);
+        }
     }
 
     // People ----------------------------------------------------------------
@@ -807,7 +855,7 @@ impl Workspace {
         if self.share.joining.is_some() {
             return;
         }
-        let Some(tab) = self.tab(id).filter(|t| t.kind != TabKind::Document) else {
+        let Some(tab) = self.tab(id).filter(|t| t.kind == TabKind::Join) else {
             return;
         };
         let link = tab.start.invitation.read(cx).value().trim().to_owned();
@@ -892,6 +940,7 @@ impl Workspace {
             return;
         };
         let new_id = document.id;
+        self.switcher = None;
         self.tabs[index] = document;
         if self.selected == id {
             self.selected = new_id;

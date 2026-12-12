@@ -2,7 +2,8 @@
 //! a payload: `0x01` the sender's version vector, `0x02` Loro updates, `0x03`
 //! encoded presence. The host relays updates and presence between guests (star).
 use crate::awareness::{decode_participant, encode_presence, LocalPresence, Participant};
-use crate::{Link, NetError};
+use crate::{Link, LinkStats, NetError};
+use futures_util::{stream, StreamExt};
 use loro::awareness::EphemeralStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,9 @@ pub trait Transport: Send + Sync + 'static {
     async fn send(&self, frame: Vec<u8>) -> Result<(), NetError>;
     /// Received frames, in order. Called once per attach.
     fn frames(&self) -> mpsc::Receiver<Vec<u8>>;
+    async fn link_stats(&self) -> Option<LinkStats> {
+        None
+    }
 }
 
 #[async_trait::async_trait]
@@ -34,6 +38,10 @@ impl Transport for Link {
 
     fn frames(&self) -> mpsc::Receiver<Vec<u8>> {
         Link::frames(self)
+    }
+
+    async fn link_stats(&self) -> Option<LinkStats> {
+        self.selected_stats().await
     }
 }
 
@@ -378,6 +386,53 @@ impl DocSync {
     pub fn participants(&self) -> watch::Receiver<Vec<Participant>> {
         self.inner.participants.subscribe()
     }
+
+    pub(crate) async fn connection_stats(&self) -> HashMap<u64, LinkStats> {
+        // A host has one presence key per guest link. A guest receives many
+        // keys on its single link, but can measure only the host.
+        let targets = {
+            let links = self.inner.links.lock().unwrap();
+            let people = self.inner.participants.borrow();
+            let mut hosts = people.iter().filter(|p| p.is_host);
+            let host = hosts.next().filter(|_| hosts.next().is_none());
+            links
+                .iter()
+                .filter_map(|(&id, link)| {
+                    let peer = if link.relay {
+                        link.keys.iter().next()?.parse().ok()?
+                    } else {
+                        let peer = host?.peer_id;
+                        if !link.keys.contains(&peer.to_string()) {
+                            return None;
+                        }
+                        peer
+                    };
+                    Some((id, peer, link.transport.clone()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut requests = Vec::new();
+        for (id, peer, transport) in targets {
+            requests.push(async move {
+                let stats = tokio::time::timeout(Duration::from_secs(1), transport.link_stats())
+                    .await
+                    .ok()
+                    .flatten();
+                (id, peer, stats)
+            });
+        }
+        let samples = stream::iter(requests)
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
+        // Discard samples from connections replaced during the read.
+        let links = self.inner.links.lock().unwrap();
+        samples
+            .into_iter()
+            .filter(|(id, _, _)| links.contains_key(id))
+            .filter_map(|(_, peer, stats)| Some((peer, stats?)))
+            .collect()
+    }
 }
 
 impl Drop for DocSync {
@@ -421,6 +476,13 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Transport for Memory {
+        async fn link_stats(&self) -> Option<LinkStats> {
+            Some(LinkStats {
+                path: crate::PathKind::Direct,
+                ping_ms: Some(42),
+            })
+        }
+
         async fn send(&self, frame: Vec<u8>) -> Result<(), NetError> {
             self.to_peer
                 .send(frame)
@@ -467,6 +529,7 @@ mod tests {
             color: "#112233".into(),
             activity: Activity::Document,
             cursor: None,
+            markdown: None,
         }
     }
 
@@ -543,7 +606,10 @@ mod tests {
         host.doc.insert(0, "base", Marks::default()).unwrap();
         connect(&host, &a, 1);
         connect(&host, &b, 2);
-        eventually("initial sync", || b.doc.text() == host.doc.text()).await;
+        eventually("initial sync", || {
+            a.doc.text() == host.doc.text() && b.doc.text() == host.doc.text()
+        })
+        .await;
 
         host.sync.detach(2);
         b.sync.detach(0);
@@ -586,7 +652,20 @@ mod tests {
             .collect();
         assert_eq!(hosts, ["Host"]);
 
+        let stats = host.sync.connection_stats().await;
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[&a.doc.peer_id()].ping_ms, Some(42));
+        assert!(stats.contains_key(&b.doc.peer_id()));
+        let guest = a.sync.connection_stats().await;
+        assert_eq!(guest.len(), 1);
+        assert!(guest.contains_key(&host.doc.peer_id()));
+
         host.sync.detach(2);
+        assert!(!host
+            .sync
+            .connection_stats()
+            .await
+            .contains_key(&b.doc.peer_id()));
         eventually("B's presence is gone", || {
             names(&host) == ["A", "Host"] && names(&a) == ["A", "Host"]
         })
