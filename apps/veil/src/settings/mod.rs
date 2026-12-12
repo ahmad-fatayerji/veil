@@ -1296,7 +1296,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let content = match self.section {
-            Section::Updates => self.updates(&theme, cx),
+            Section::Updates => self.updates(&theme, window, cx),
             Section::General => self.general(&theme, window, cx),
             Section::Sharing => self.sharing(&theme, cx),
             Section::Overlay => crate::overlay::controls::render(self, &theme, window, cx),

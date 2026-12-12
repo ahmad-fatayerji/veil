@@ -1,6 +1,7 @@
 //! Native update feeds and the 1.x signed installer policy.
 mod download;
 mod key;
+pub mod notes;
 pub mod receipt;
 mod service;
 pub use service::{Stage, UpdateService};
