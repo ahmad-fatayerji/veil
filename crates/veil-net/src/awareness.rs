@@ -34,6 +34,33 @@ impl Activity {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkdownCursor {
+    /// SHA-256 of the current canonical Markdown, followed on the wire by
+    /// two little-endian UTF-8 byte offsets into that serialization.
+    pub digest: [u8; 32],
+    pub anchor: u32,
+    pub head: u32,
+}
+
+impl MarkdownCursor {
+    fn encode(&self) -> Vec<u8> {
+        let mut bytes = self.digest.to_vec();
+        bytes.extend(self.anchor.to_le_bytes());
+        bytes.extend(self.head.to_le_bytes());
+        bytes
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let bytes: &[u8; 40] = bytes.try_into().ok()?;
+        Some(Self {
+            digest: bytes[..32].try_into().ok()?,
+            anchor: u32::from_le_bytes(bytes[32..36].try_into().ok()?),
+            head: u32::from_le_bytes(bytes[36..].try_into().ok()?),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Participant {
     pub peer_id: u64,
     pub name: String,
@@ -41,6 +68,7 @@ pub struct Participant {
     pub activity: Activity,
     /// Encoded `veil-doc` cursors (anchor, head).
     pub cursor: Option<(Vec<u8>, Vec<u8>)>,
+    pub markdown: Option<MarkdownCursor>,
     pub is_host: bool,
 }
 
@@ -50,6 +78,7 @@ pub struct LocalPresence {
     pub color: String,
     pub activity: Activity,
     pub cursor: Option<(Vec<u8>, Vec<u8>)>,
+    pub markdown: Option<MarkdownCursor>,
 }
 
 pub fn participant_name(value: Option<&str>) -> String {
@@ -80,7 +109,9 @@ pub(crate) fn encode_presence(presence: &LocalPresence, host: bool) -> LoroValue
     map.insert("color".into(), presence.color.as_str().into());
     map.insert("activity".into(), presence.activity.as_str().into());
     map.insert("host".into(), host.into());
-    if let Some((anchor, head)) = &presence.cursor {
+    if let Some(source) = &presence.markdown {
+        map.insert("markdownV1".into(), source.encode().into());
+    } else if let Some((anchor, head)) = &presence.cursor {
         map.insert("anchor".into(), anchor.clone().into());
         map.insert("head".into(), head.clone().into());
     }
@@ -108,6 +139,10 @@ pub(crate) fn decode_participant(key: &str, value: &LoroValue) -> Option<Partici
         color: participant_color(text("color").as_deref()),
         activity: Activity::parse(text("activity").as_deref()),
         cursor: binary("anchor").zip(binary("head")),
+        markdown: match get("markdownV1") {
+            Some(LoroValue::Binary(bytes)) => MarkdownCursor::decode(bytes),
+            _ => None,
+        },
         is_host: matches!(get("host"), Some(LoroValue::Bool(true))),
     })
 }
@@ -129,12 +164,35 @@ mod tests {
     }
 
     #[test]
+    fn markdown_presence_is_optional_and_separate_from_rich_cursors() {
+        let local = LocalPresence {
+            name: "Ada".into(),
+            color: "#77aabb".into(),
+            activity: Activity::Typing,
+            cursor: None,
+            markdown: Some(MarkdownCursor {
+                digest: [9; 32],
+                anchor: 101,
+                head: 12,
+            }),
+        };
+        let value = encode_presence(&local, false);
+        let remote = decode_participant("42", &value).unwrap();
+        assert_eq!(remote.markdown, local.markdown);
+        assert!(remote.cursor.is_none());
+        assert_eq!(remote.activity, Activity::Typing);
+        assert!(MarkdownCursor::decode(&[0; 39]).is_none());
+        assert!(MarkdownCursor::decode(&[0; 41]).is_none());
+    }
+
+    #[test]
     fn presence_round_trips_and_sanitizes_remote_values() {
         let local = LocalPresence {
             name: "Grace".into(),
             color: "#00ff00".into(),
             activity: Activity::Selecting,
             cursor: Some((vec![1, 2], vec![3])),
+            markdown: None,
         };
         let value = encode_presence(&local, true);
         let participant = decode_participant("42", &value).unwrap();
@@ -146,6 +204,7 @@ mod tests {
                 color: "#00ff00".into(),
                 activity: Activity::Selecting,
                 cursor: Some((vec![1, 2], vec![3])),
+                markdown: None,
                 is_host: true,
             }
         );
@@ -155,6 +214,7 @@ mod tests {
                 color: "url(javascript:)".into(),
                 activity: Activity::Typing,
                 cursor: None,
+                markdown: None,
             },
             false,
         );

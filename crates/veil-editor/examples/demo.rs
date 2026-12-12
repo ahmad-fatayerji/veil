@@ -55,6 +55,7 @@ fn mirror_presence(
             .read(cx)
             .local_cursor()
             .map(|(anchor, head)| RemoteCursor {
+                markdown: None,
                 peer_id,
                 name: name.into(),
                 color,

@@ -23,12 +23,14 @@ pub fn summary(others: &[&Participant]) -> String {
     }
 }
 
-/// Nothing when nobody else is in the document.
+/// Nothing when nobody else is in the document. `on_open_change` hears the
+/// people list open and close.
 pub fn render(
     people: &[Participant],
     local: u64,
     theme: &Theme,
     interactive: bool,
+    on_open_change: impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Option<AnyElement> {
     let others: Vec<&Participant> = people.iter().filter(|p| p.peer_id != local).collect();
     if others.is_empty() {
@@ -52,7 +54,7 @@ pub fn render(
         .items_center()
         .gap(px(6.))
         .px(px(6.))
-        .h(px(26.))
+        .h(px(22.))
         .min_w_0()
         .text_size(px(12.))
         .child(
@@ -83,6 +85,7 @@ pub fn render(
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Popover::new("presence-popover")
+                    .on_open_change(on_open_change)
                     .trigger(
                         Button::new("show-overlay-people")
                             .ghost()
@@ -147,6 +150,7 @@ mod tests {
             color: "#2563eb".into(),
             activity,
             cursor: None,
+            markdown: None,
             is_host: false,
         }
     }

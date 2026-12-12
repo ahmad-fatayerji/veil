@@ -9,6 +9,7 @@ pub mod files;
 pub mod hosting;
 pub mod keybinds;
 pub mod lifecycle;
+pub mod motion;
 pub mod overlay;
 pub mod overlay_file;
 pub mod prefs;

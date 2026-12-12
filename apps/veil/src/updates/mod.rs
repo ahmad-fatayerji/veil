@@ -1,12 +1,42 @@
 //! Native update feeds and the 1.x signed installer policy.
 mod download;
 mod key;
+pub mod notes;
 pub mod receipt;
 mod service;
 pub use service::{Stage, UpdateService};
 
 pub fn attention(cx: &gpui::App) -> bool {
     UpdateService::global(cx).is_some_and(|s| s.read(cx).attention())
+}
+
+/// What the status bar says while an update wants attention: a short label,
+/// and whether it is a problem.
+pub fn status_note(cx: &gpui::App) -> Option<(gpui::SharedString, bool)> {
+    let service = UpdateService::global(cx)?;
+    let s = service.read(cx);
+    if s.completion.as_ref().is_some_and(|c| !c.success) {
+        return Some(("Update didn’t finish".into(), true));
+    }
+    let candidate = s.candidate.as_ref()?;
+    Some(match s.stage {
+        service::Stage::Downloading => (
+            match s.progress {
+                Some(p) => format!("Downloading update · {}%", (p * 100.).round() as u32),
+                None => "Downloading update…".into(),
+            }
+            .into(),
+            false,
+        ),
+        service::Stage::ReadyToInstall | service::Stage::Launching => {
+            ("Restart to update".into(), false)
+        }
+        service::Stage::Failed => ("Update failed".into(), true),
+        _ => (
+            format!("Veil {} is available", candidate.version).into(),
+            false,
+        ),
+    })
 }
 
 use anyhow::{ensure, Context};

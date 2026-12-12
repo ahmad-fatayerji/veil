@@ -3474,8 +3474,6 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2e4f712c3556b092e2865b46ad21f24f991161420ecdba3ca86ad065c3e9406"
 dependencies = [
  "anyhow",
  "core-text",
@@ -11172,6 +11170,7 @@ dependencies = [
  "gpui-pre-platform",
  "gpui-pre-sum-tree",
  "serde_json",
+ "sha2 0.10.9",
  "similar",
  "unicode-segmentation",
  "veil-doc",

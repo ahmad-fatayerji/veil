@@ -15,6 +15,7 @@ fn setup(cx: &mut TestAppContext) -> (Arc<VeilDoc>, VeilDoc) {
 
 fn cursor(remote: &VeilDoc, peer_id: u64, anchor: usize, head: usize) -> RemoteCursor {
     RemoteCursor {
+        markdown: None,
         peer_id,
         name: "Ada".into(),
         color: hsla(0.1, 0.8, 0.5, 1.0),

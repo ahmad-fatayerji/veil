@@ -10,21 +10,20 @@
 
 pub mod controls;
 mod strip;
-mod visibility_menu;
 
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::*, px, AnyWindowHandle, App, Context, Entity, EventEmitter, Global, Hsla,
-    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Subscription, Task, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    div, prelude::*, px, AnimationExt as _, AnyWindowHandle, App, Context, Entity, EventEmitter,
+    Focusable, Global, Hsla, MouseButton, MouseDownEvent, SharedString, Subscription, Task,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
-    Root,
+    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
+    Root, Sizable as _,
 };
-use veil_editor::{Editor, EditorMode, EditorStyle};
+use veil_editor::{Editor, EditorEvent, EditorMode, EditorStyle};
 use veil_platform::{
     capture_support,
     overlay_settings::{self, Bounds, OverlaySettings, DEFAULTS_RESTORED, MIN_SIZE},
@@ -34,6 +33,7 @@ use veil_platform::{
 use crate::{
     app::AppDirs,
     keybinds::Keybinds,
+    motion,
     theme::Theme,
     ui::{icon, kbd, IconName},
     workspace::{Connection, TabId, TabKind, Workspace, WorkspaceEvent},
@@ -106,7 +106,6 @@ pub struct Overlay {
     pub(crate) recovery_available: bool,
     /// The global show/hide shortcut is registered.
     pub(crate) toggle_available: bool,
-    capture_test: bool,
     window: Option<AnyWindowHandle>,
     native: Option<NativeWindow>,
     gesture: Option<Task<()>>,
@@ -147,7 +146,6 @@ impl Overlay {
             error: None,
             recovery_available: false,
             toggle_available: false,
-            capture_test: false,
             window: None,
             native: None,
             gesture: None,
@@ -201,10 +199,6 @@ impl Overlay {
                 .unwrap_or_default()
                 .toggle_overlay
         })
-    }
-
-    pub fn capture_test(&self) -> bool {
-        self.capture_test
     }
 
     /// Shown and accepting the mouse.
@@ -265,34 +259,6 @@ impl Overlay {
         self.settings = next;
         let _ = cx;
         Ok(())
-    }
-
-    /// Reapplies capture exclusion and reads back what Windows reports.
-    pub fn recheck_capture(&mut self, apply: bool, cx: &mut Context<Self>) {
-        if let Some(native) = self.native {
-            self.capture = if apply {
-                apply_capture(native, self.settings.capture_exclusion)
-            } else {
-                let excluded = native.capture_excluded();
-                if excluded == self.settings.capture_exclusion {
-                    CaptureStatus::of(Ok(()), excluded)
-                } else {
-                    CaptureStatus::of(
-                        Err(PlatformError::new(
-                            "CAPTURE_MISMATCH",
-                            "Windows did not confirm the requested capture setting. Reapply it and test your capture mode.",
-                        )),
-                        self.settings.capture_exclusion,
-                    )
-                }
-            };
-        }
-        cx.notify();
-    }
-
-    pub fn set_capture_test(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.capture_test = on;
-        cx.notify();
     }
 
     pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {
@@ -379,18 +345,56 @@ impl Overlay {
             .map(Bounds::from)
             .collect();
         let base = areas.first().copied().unwrap_or_default();
-        let bounds = overlay_settings::visible_bounds(
+        self.apply_bounds_in(
             Bounds {
                 x: base.x + default.x,
                 y: base.y + default.y,
                 ..default.bounds()
             },
             &areas,
+            cx,
         );
-        let _ = self.update(|s| s.set_bounds(bounds), cx);
+    }
+
+    fn minimum_size(&self) -> (u32, u32) {
+        let scale = self.native.map_or(1., |native| native.scale());
+        (
+            (MIN_SIZE.0 as f32 * scale).ceil() as u32,
+            (MIN_SIZE.1 as f32 * scale).ceil() as u32,
+        )
+    }
+
+    fn resize(&mut self, width: Option<u32>, height: Option<u32>, cx: &mut Context<Self>) {
+        let mut bounds = self.settings.bounds();
+        let minimum = self.minimum_size();
+        if let Some(width) = width {
+            bounds.width = width.max(minimum.0).min(4096);
+        }
+        if let Some(height) = height {
+            bounds.height = height.max(minimum.1).min(4096);
+        }
+        let areas: Vec<_> = veil_platform::work_areas()
+            .into_iter()
+            .map(Bounds::from)
+            .collect();
+        self.apply_bounds_in(bounds, &areas, cx);
+    }
+
+    fn apply_bounds_in(&mut self, bounds: Bounds, areas: &[Bounds], cx: &mut Context<Self>) {
+        let bounds = overlay_settings::visible_bounds(bounds, areas);
+        let previous = self.settings.bounds();
         if let Some(native) = self.native {
-            let _ = native.set_bounds(bounds.into());
+            if let Err(error) = native.set_bounds(bounds.into()) {
+                self.error = Some(error.message.into());
+                cx.notify();
+                return;
+            }
             self.sync_window(cx);
+        }
+        if self.update(|s| s.set_bounds(bounds), cx).is_err() {
+            if let Some(native) = self.native {
+                let _ = native.set_bounds(previous.into());
+            }
         }
     }
 
@@ -509,11 +513,8 @@ impl Overlay {
         if self.gesture.is_some() || !self.interactive() {
             return;
         }
-        let scale = native.scale();
-        let minimum = (
-            (MIN_SIZE.0 as f32 * scale).ceil() as i32,
-            (MIN_SIZE.1 as f32 * scale).ceil() as i32,
-        );
+        let (width, height) = self.minimum_size();
+        let minimum = (width as i32, height as i32);
         let run = cx
             .background_executor()
             .spawn(async move { native.run_gesture(edge, minimum) });
@@ -584,6 +585,8 @@ pub fn editor_style(settings: &OverlaySettings, theme: &Theme) -> EditorStyle {
     style.line_height = overlay.line_height;
     style.text_opacity = overlay.text_opacity;
     style.padding = overlay.padding;
+    // The top strip supplies the space above the text.
+    style.padding.top = px(4.);
     style
 }
 
@@ -608,17 +611,32 @@ impl Handle {
     }
 }
 
+/// Leave a resize band's worth of space above and below the header buttons.
+const HEADER_BUTTON_SIZE: f32 = 20.;
+const STRIP_HEIGHT: f32 = HEADER_BUTTON_SIZE + 2. * EDGE;
+/// The edge and corner resize zones (`resize_handles`): the header's
+/// controls stay clear of them so a press never resizes by surprise.
+const EDGE: f32 = 6.;
+const CORNER: f32 = 12.;
+
 /// The overlay window's root view.
 pub struct OverlayView {
     overlay: Entity<Overlay>,
     workspace: WeakEntity<Workspace>,
     bound: Option<(TabId, Entity<Editor>)>,
     editor_observer: Option<Subscription>,
+    selection_menu: Option<(Entity<PopupMenu>, Subscription)>,
+    /// Keeps the overlay's caret and the main editor's in step.
+    selection_links: Vec<Subscription>,
     /// The overlay keeps its own Rich/Markdown choice across documents.
     mode: EditorMode,
     hovered: Option<Handle>,
-    menu: Option<Point<Pixels>>,
-    menu_focus: gpui::FocusHandle,
+    /// The pointer is on the top strip.
+    strip_hovered: bool,
+    /// The pointer is over the overlay.
+    surface_hovered: bool,
+    /// Header menus and popovers now open.
+    open_menus: u8,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -635,7 +653,15 @@ impl OverlayView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let overlay_window = window.window_handle();
         let subscriptions = vec![
+            // Bound actions such as Ctrl+A are consumed before key-down
+            // listeners run. Observe them after the editor handles them.
+            cx.observe_keystrokes(move |this, event, window, cx| {
+                if window.window_handle() == overlay_window {
+                    this.selection_key(event, window, cx);
+                }
+            }),
             cx.subscribe_in(
                 &workspace,
                 window,
@@ -649,6 +675,15 @@ impl OverlayView {
                         }
                     }
                     WorkspaceEvent::QuitResolved => {}
+                    WorkspaceEvent::RevealMatch { tab, range, mode } => {
+                        if this.tab() == Some(*tab) {
+                            if let Some(editor) = this.editor().cloned() {
+                                if editor.read(cx).mode() == *mode {
+                                    editor.update(cx, |e, cx| e.reveal(range.clone(), cx));
+                                }
+                            }
+                        }
+                    }
                 },
             ),
             cx.observe_in(&overlay, window, |this, _, window, cx| {
@@ -661,17 +696,26 @@ impl OverlayView {
                 }) {
                     this.restyle(window, cx);
                 }
+                if !this.selection_menu_enabled(cx) {
+                    this.selection_menu = None;
+                }
                 if !this.overlay.read(cx).interactive() {
+                    this.presence(&EditorEvent::Blurred, window, cx);
                     this.hovered = None;
-                    this.menu = None;
+                    // Its menus close with the header; their close
+                    // callbacks may never run.
+                    this.strip_hovered = false;
+                    this.open_menus = 0;
                 }
                 cx.notify();
             }),
             cx.observe_global_in::<Theme>(window, |this, window, cx| this.restyle(window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
+                this.presence(&EditorEvent::Focused, window, cx);
                 if !window.is_window_active() {
-                    this.menu = None;
+                    this.selection_menu = None;
                     this.hovered = None;
+                    this.open_menus = 0;
                     cx.notify();
                 }
             }),
@@ -681,10 +725,13 @@ impl OverlayView {
             workspace: workspace.downgrade(),
             bound: None,
             editor_observer: None,
+            selection_menu: None,
+            selection_links: Vec::new(),
             mode: EditorMode::Rich,
             hovered: None,
-            menu: None,
-            menu_focus: cx.focus_handle(),
+            strip_hovered: false,
+            surface_hovered: false,
+            open_menus: 0,
             _subscriptions: subscriptions,
         };
         view.sync(window, cx);
@@ -726,13 +773,57 @@ impl OverlayView {
                     editor.set_mode(mode, cx);
                     editor
                 });
-                self.editor_observer = Some(cx.observe(&editor, |_, _, cx| cx.notify()));
+                self.selection_menu = None;
+                self.editor_observer = Some(cx.observe(&editor, |this, editor, cx| {
+                    if this.selection_menu.is_some() && editor.read(cx).selection().is_caret() {
+                        this.selection_menu = None;
+                    }
+                    cx.notify();
+                }));
+                let main = workspace
+                    .read(cx)
+                    .tabs()
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.editor.clone());
+                self.selection_links = main
+                    .map(|main| {
+                        mirror_selection(&main, &editor.downgrade(), cx);
+                        vec![
+                            link_selection(&main, &editor, cx),
+                            link_selection(&editor, &main, cx),
+                        ]
+                    })
+                    .unwrap_or_default();
+                self.selection_links.push(cx.subscribe_in(
+                    &editor,
+                    window,
+                    |this, _, event: &EditorEvent, window, cx| {
+                        this.presence(event, window, cx);
+                    },
+                ));
                 self.bound = Some((id, editor));
                 self.sync_cursors(cx);
             }
-            None => self.bound = None,
+            None => {
+                self.bound = None;
+                self.selection_menu = None;
+                self.selection_links.clear();
+            }
         }
         cx.notify();
+    }
+
+    fn presence(&self, event: &EditorEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some((id, editor)) = &self.bound else {
+            return;
+        };
+        let active = self.overlay.read(cx).interactive()
+            && window.is_window_active()
+            && editor.focus_handle(cx).is_focused(window);
+        let _ = self.workspace.update(cx, |w, cx| {
+            w.on_editor_event(*id, editor, event, active, cx)
+        });
     }
 
     fn sync_cursors(&mut self, cx: &mut Context<Self>) {
@@ -760,6 +851,7 @@ impl OverlayView {
     }
 
     fn toggle_mode(&mut self, cx: &mut Context<Self>) {
+        self.selection_menu = None;
         self.mode = match self.mode {
             EditorMode::Rich => EditorMode::Markdown,
             EditorMode::Markdown => EditorMode::Rich,
@@ -772,7 +864,6 @@ impl OverlayView {
     }
 
     fn grab(&mut self, handle: Handle, cx: &mut Context<Self>) {
-        self.menu = None;
         let edge = match handle {
             Handle::Move => None,
             Handle::Resize(edge) => Some(edge),
@@ -789,17 +880,88 @@ impl OverlayView {
         cx.notify();
     }
 
-    fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Whether the header shows: the pointer is over the overlay, or one of
+    /// the header's menus is open (it must outlive the pointer leaving).
+    fn header_visible(&self, cx: &App) -> bool {
+        self.overlay.read(cx).interactive()
+            && (self.surface_hovered || self.strip_hovered || self.open_menus > 0)
+    }
+
+    fn menu_open_changed(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.open_menus = self.open_menus.saturating_add(1);
+        } else {
+            self.open_menus = self.open_menus.saturating_sub(1);
+        }
+        cx.notify();
+    }
+
+    fn strip_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.strip_hovered = hovered;
+        self.hover(Handle::Move, hovered, cx);
+    }
+
+    /// The thin strip above the text that holds the header while the pointer
+    /// is over the overlay. The header lives inside the strip, so it never
+    /// covers text; pressing an empty part of it moves the overlay.
+    fn top_strip(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let interactive = self.overlay.read(cx).interactive();
+        let visible = self.header_visible(cx);
+        div()
+            .id("overlay-strip")
+            .debug_selector(|| "overlay-strip".into())
+            .relative()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(STRIP_HEIGHT))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.strip_hover(*hovered, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.grab(Handle::Move, cx)),
+            )
+            .when(interactive, |d| {
+                d.child(self.header(visible, theme, window, cx))
+                    // While the header is hidden its buttons must not take a
+                    // press: this cover takes hover and drag instead.
+                    .when(!visible, |d| {
+                        d.child(
+                            div()
+                                .id("overlay-strip-cover")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                    this.strip_hover(*hovered, cx)
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                        this.grab(Handle::Move, cx)
+                                    }),
+                                ),
+                        )
+                    })
+            })
+    }
+
+    fn header(
+        &self,
+        visible: bool,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let overlay = self.overlay.read(cx);
-        let settings = overlay.settings().clone();
-        let interactive = overlay.interactive();
-        let excluded = settings.capture_exclusion;
-        let recovery = overlay.recovery_available();
         let toggle_available = overlay.toggle_available();
-        let capture_test = overlay.capture_test();
         let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
         let workspace = self.workspace.upgrade();
         let tab = self.tab();
+        let narrow = window.viewport_size().width < px(300.);
         let info = workspace.as_ref().and_then(|w| {
             let w = w.read(cx);
             let tab = w.tabs().iter().find(|t| Some(t.id) == tab)?;
@@ -819,38 +981,42 @@ impl OverlayView {
             Some(_) => "Untitled".into(),
             None => "Veil".into(),
         };
-        let hint = if excluded && interactive {
-            self.hovered.map(Handle::hint)
-        } else {
-            None
+        let view = cx.entity().downgrade();
+        let on_open = move |open: &bool, _: &mut Window, cx: &mut App| {
+            let open = *open;
+            let _ = view.update(cx, |this, cx| this.menu_open_changed(open, cx));
         };
 
-        let mut left = div().flex().items_center().gap(px(8.)).min_w_0().when_some(
-            info.as_ref(),
-            |d, (_, connection, ..)| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .size(px(7.))
-                        .rounded_full()
-                        .bg(dot_color(*connection, theme)),
-                )
-            },
-        );
+        let mut left = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .children(info.as_ref().map(|(_, connection, ..)| {
+                div()
+                    .flex_shrink_0()
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(dot_color(*connection, theme))
+            }));
         left = match &info {
-            Some((_, _, _, tabs)) if tabs.len() > 1 && interactive => {
+            Some((_, _, _, tabs)) if tabs.len() > 1 => {
                 let workspace = self.workspace.clone();
                 let tabs = tabs.clone();
                 let theme = theme.clone();
                 left.child(
                     div()
+                        .flex()
                         .min_w_0()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             Button::new("overlay-switcher")
                                 .ghost()
+                                .xsmall()
+                                .max_w_full()
                                 .label(title.clone())
-                                .icon(icon(IconName::ChevronDown, 14., theme.fg_muted))
+                                .icon(icon(IconName::ChevronDown, 12., theme.fg_muted))
                                 .tooltip(format!("Switch document, current: {title}"))
                                 .dropdown_menu(move |mut menu, _, _| {
                                     for (id, name, dirty) in tabs.iter().cloned() {
@@ -877,7 +1043,8 @@ impl OverlayView {
                                         menu = menu.item(item);
                                     }
                                     menu
-                                }),
+                                })
+                                .on_open_change(on_open.clone()),
                         ),
                 )
             }
@@ -889,149 +1056,189 @@ impl OverlayView {
                     .child(title.clone()),
             ),
         };
-        if settings.click_through {
-            left = left.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .text_size(px(12.))
-                    .text_color(theme.fg_muted)
-                    .when(recovery, |d| {
-                        d.child(kbd(keybinds.recover_controls.clone(), theme))
-                            .child("to edit")
-                    })
-                    .when(!recovery, |d| {
-                        d.child("Click-through · restore from the tray")
-                    }),
-            );
-        }
 
-        let overlay_entity = self.overlay.clone();
-        let right = div()
-            .flex()
+        let people = info.as_ref().and_then(|(_, connection, people, _)| {
+            (*connection != Connection::Local && !narrow)
+                .then(|| {
+                    strip::render(
+                        people,
+                        tab_local_peer(&workspace, tab, cx),
+                        theme,
+                        true,
+                        on_open.clone(),
+                    )
+                })
+                .flatten()
+        });
+        let markdown = self.mode == EditorMode::Markdown;
+        let has_doc = info.is_some();
+        let more_view = cx.entity().downgrade();
+        let hide_overlay = self.overlay.clone();
+        let more = div()
             .flex_shrink_0()
-            .items_center()
-            .gap(px(2.))
-            .children(hint.map(|(label, glyph)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(theme.border_strong)
-                    .text_size(px(12.))
-                    .text_color(theme.fg_muted)
-                    .child(icon(glyph, 12., theme.fg_muted))
-                    .child(label)
-            }))
-            .children(info.as_ref().and_then(|(_, connection, people, _)| {
-                (*connection != Connection::Local && !capture_test)
-                    .then(|| {
-                        strip::render(
-                            people,
-                            tab_local_peer(&workspace, tab, cx),
-                            theme,
-                            interactive,
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                header_button("overlay-more", IconName::Ellipsis, "More", theme)
+                    .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+                        let view = more_view.clone();
+                        let hide = hide_overlay.clone();
+                        let menu = if has_doc {
+                            menu.item(
+                                PopupMenuItem::new(if markdown {
+                                    "Show rich text"
+                                } else {
+                                    "Show Markdown"
+                                })
+                                .icon(gpui_component::Icon::new(IconName::FileCode))
+                                .on_click(move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| this.toggle_mode(cx));
+                                }),
+                            )
+                            .separator()
+                        } else {
+                            menu
+                        };
+                        menu.item(
+                            PopupMenuItem::new("Hide overlay")
+                                .icon(gpui_component::Icon::new(IconName::EyeOff))
+                                .on_click(move |_, _, cx| {
+                                    hide.update(cx, |o, cx| o.set_visible(false, cx));
+                                }),
                         )
                     })
-                    .flatten()
-            }))
-            .when(info.is_some() && !capture_test && interactive, |d| {
-                let markdown = self.mode == EditorMode::Markdown;
-                d.child(
-                    icon_button(
-                        "overlay-markdown",
-                        IconName::FileCode,
-                        if markdown {
-                            "Show rich text"
-                        } else {
-                            "Show Markdown"
-                        },
-                        markdown,
-                        theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_mode(cx))),
-                )
-            })
-            .when(!settings.click_through, |d| {
-                let tooltip = if toggle_available {
-                    format!("Hide overlay ({} to show again)", keybinds.toggle_overlay)
-                } else {
-                    "Hide overlay (use the tray to show again)".to_owned()
-                };
-                d.child(
-                    icon_button("overlay-close", IconName::X, tooltip, false, theme).on_click(
-                        move |_, _, cx| {
-                            overlay_entity.update(cx, |o, cx| o.set_visible(false, cx));
-                        },
-                    ),
-                )
+                    .on_open_change(on_open.clone()),
+            );
+        let close_tooltip = if toggle_available {
+            format!("Hide overlay ({} to show again)", keybinds.toggle_overlay)
+        } else {
+            "Hide overlay (use the tray to show again)".to_owned()
+        };
+        let close_overlay = self.overlay.clone();
+        let close = header_button("overlay-close", IconName::X, close_tooltip, theme)
+            .flex_shrink_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                close_overlay.update(cx, |o, cx| o.set_visible(false, cx));
             });
 
         div()
-            .id("overlay-header")
-            .debug_selector(|| "overlay-header".into())
-            .flex_shrink_0()
-            .h(px(34.))
-            .pl(px(12.))
-            .pr(px(4.))
+            .absolute()
+            .inset_0()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(8.))
+            .gap(px(4.))
+            // Below the top resize band and inside the corner zones.
+            .pt(px(EDGE))
+            .pb(px(EDGE - 1.)) // The bottom divider occupies the last pixel.
+            .pl(px(CORNER))
+            .pr(px(CORNER))
+            .bg(theme.surface_raised)
+            // The card clips to a rectangle, so round the header's own top
+            // corners to stay inside the card's.
+            .rounded_t(px(12.))
             .border_b_1()
-            .border_color(theme.border)
-            .text_size(px(13.))
+            .border_color(theme.fg.opacity(0.08))
+            .text_size(px(12.))
             .text_color(theme.fg)
-            .on_hover(
-                cx.listener(|this, hovered: &bool, _, cx| this.hover(Handle::Move, *hovered, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.grab(Handle::Move, cx)),
-            )
+            .when(visible, |d| d.debug_selector(|| "overlay-header".into()))
             .child(left)
-            .child(right)
+            .children(people)
+            .child(more)
+            .child(close)
+            .with_spring(
+                "overlay-header-fade",
+                motion::toward(visible),
+                |d, shown: f32| d.opacity(shown).top(px(-4. * (1. - shown))),
+            )
+    }
+
+    fn selection_menu_enabled(&self, cx: &App) -> bool {
+        let o = self.overlay.read(cx);
+        o.interactive()
+            && o.settings().formatting != veil_platform::overlay_settings::Formatting::None
+    }
+
+    /// Build the same menu as a right click, but leave keyboard focus on the
+    /// editor so typing or a shortcut can still replace or format the range.
+    fn show_selection_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor() else { return };
+        if !self.selection_menu_enabled(cx)
+            || editor.read(cx).selection().is_caret()
+            || !editor.focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+        let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+            crate::document::context_menu::build(menu, Some(editor), window, cx)
+        });
+        let dismiss = cx.subscribe(&menu, |this, _, _: &gpui::DismissEvent, cx| {
+            this.selection_menu = None;
+            cx.notify();
+        });
+        self.selection_menu = Some((menu, dismiss));
+        cx.notify();
+    }
+
+    fn selection_key(
+        &mut self,
+        event: &gpui::KeystrokeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        if self.selection_menu.take().is_some() {
+            cx.notify();
+        }
+        if (key.modifiers.control && key.key == "a")
+            || (key.modifiers.shift
+                && matches!(
+                    key.key.as_str(),
+                    "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+                ))
+        {
+            self.show_selection_menu(window, cx);
+        }
     }
 
     fn body(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let overlay = self.overlay.read(cx);
         let recover = cx
             .try_global::<Keybinds>()
             .map(|k| k.recover_controls.clone())
             .unwrap_or_else(|| Keybinds::default().recover_controls);
-        let content = if overlay.capture_test() {
-            capture_card().into_any_element()
-        } else if let Some((_, editor)) = &self.bound {
-            use crate::document::toolbar;
-            use veil_platform::overlay_settings::Formatting;
-            let controls = if overlay.interactive() {
-                overlay.settings().formatting
-            } else {
-                Formatting::None
-            };
+        let content = if let Some((_, editor)) = &self.bound {
             div()
                 .size_full()
-                .flex()
-                .flex_col()
-                .when(controls == Formatting::Toolbar, |d| {
-                    d.child(toolbar::toolbar(editor, theme, window, cx, true))
-                })
-                .child(
-                    div().flex_1().min_h_0().child(
-                        editor
-                            .clone()
-                            .cached(gpui::StyleRefinement::default().size_full()),
-                    ),
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.show_selection_menu(window, cx);
+                    }),
                 )
-                .when(controls == Formatting::Bubble, |d| {
-                    d.children(toolbar::bubble(editor, theme, window, cx))
+                .child(
+                    editor
+                        .clone()
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                )
+                .when_some(self.selection_menu.as_ref(), |d, (menu, _)| {
+                    let e = editor.read(cx);
+                    let head = e.window_point_for_offset(e.selection().head);
+                    let below = head.y < window.viewport_size().height / 2.;
+                    let y = if below {
+                        head.y + e.style().font_size * 1.6
+                    } else {
+                        head.y - px(6.)
+                    };
+                    d.child(gpui::deferred(
+                        gpui::anchored()
+                            .position(gpui::point(head.x, y))
+                            .anchor(if below {
+                                gpui::Anchor::TopLeft
+                            } else {
+                                gpui::Anchor::BottomLeft
+                            })
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu.clone()),
+                    ))
                 })
                 .into_any_element()
         } else {
@@ -1087,62 +1294,70 @@ fn dot_color(connection: Connection, theme: &Theme) -> Hsla {
     }
 }
 
-fn icon_button(
+fn header_button(
     id: &'static str,
     glyph: IconName,
     tooltip: impl Into<SharedString>,
-    pressed: bool,
     theme: &Theme,
 ) -> Button {
     Button::new(id)
         .ghost()
-        .icon(icon(
-            glyph,
-            16.,
-            if pressed {
-                theme.accent
-            } else {
-                theme.fg_muted
-            },
-        ))
+        .xsmall()
+        .size(px(HEADER_BUTTON_SIZE))
+        .rounded(px(6.))
+        .icon(icon(glyph, 14., theme.fg_muted))
         .tooltip(tooltip.into())
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// The capture test card (`.capture-test-card`): deliberately loud, fixed
-/// colors so it is unmistakable in a recording.
-fn capture_card() -> impl IntoElement {
-    div()
-        .m(px(12.))
-        .p(px(24.))
-        .border(px(6.))
-        .border_color(gpui::rgb(0x174faf))
-        .bg(gpui::rgb(0xfff36c))
-        .text_color(gpui::rgb(0x151515))
-        .text_size(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(22.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child("VEIL CAPTURE TEST"),
-        )
-        .child("This card is visible on your desktop.")
-        .child("Check the recording or remote viewer for this card.")
-        .child(
-            div()
-                .text_size(px(13.))
-                .child("Local test card · no document changes"),
-        )
+/// Keeps the pointer the default arrow over the whole window: a pointer that
+/// changes shape over empty-looking screen would give a capture-excluded
+/// overlay away. A window-level cursor beats every element's own (buttons,
+/// menus, resize edges).
+fn arrow_cursor() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |_, _, window, _| window.set_window_cursor_style(gpui::CursorStyle::Arrow),
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Copies `from`'s caret and selection to `to` whenever `from`'s changes.
+fn link_selection(
+    from: &Entity<Editor>,
+    to: &Entity<Editor>,
+    cx: &mut Context<OverlayView>,
+) -> Subscription {
+    let to = to.downgrade();
+    cx.subscribe(from, move |_, from, event: &EditorEvent, cx| {
+        if matches!(event, EditorEvent::SelectionChanged) {
+            mirror_selection(&from, &to, cx);
+        }
+    })
+}
+
+/// Both windows show one document, so they show one caret; the copy jumps
+/// rather than glides, so only the window you type in animates. Only in rich
+/// text on both sides: each Markdown view has offsets of its own. Selecting
+/// an equal selection emits nothing, so the two links never loop.
+fn mirror_selection(from: &Entity<Editor>, to: &gpui::WeakEntity<Editor>, cx: &mut App) {
+    let (selection, mode) = {
+        let from = from.read(cx);
+        (from.selection(), from.mode())
+    };
+    if mode != EditorMode::Rich {
+        return;
+    }
+    let _ = to.update(cx, |to, cx| {
+        if to.mode() == EditorMode::Rich && to.selection() != selection {
+            to.select_snapped(selection, cx);
+        }
+    });
 }
 
 /// The edge and corner grab areas.
-fn resize_handles(cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
+fn resize_handles(excluded: bool, cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
     use Edge::*;
-    const EDGE: f32 = 6.;
-    const CORNER: f32 = 12.;
     [
         North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest,
     ]
@@ -1177,7 +1392,7 @@ fn resize_handles(cx: &mut Context<OverlayView>) -> Vec<gpui::AnyElement> {
             NorthEast | SouthWest => gpui::CursorStyle::ResizeUpRightDownLeft,
         };
         placed
-            .cursor(cursor)
+            .when(!excluded, |d| d.cursor(cursor))
             .on_hover(
                 cx.listener(move |this, hovered: &bool, _, cx| this.hover(handle, *hovered, cx)),
             )
@@ -1199,15 +1414,53 @@ impl Render for OverlayView {
         let overlay = self.overlay.read(cx);
         let opacity = overlay.settings().opacity as f32;
         let click_through = overlay.settings().click_through;
+        let excluded = overlay.settings().capture_exclusion;
         let interactive = overlay.interactive();
+        let recovery = overlay.recovery_available();
         let error = overlay
             .error()
             .cloned()
             .or_else(|| overlay.warning().cloned());
-        let menu = self
-            .menu
-            .filter(|_| interactive)
-            .map(|at| visibility_menu::render(at, &self.overlay, &theme, &self.menu_focus, cx));
+        let menu_overlay = self.overlay.clone();
+        let menu_editor = self.editor().cloned();
+        let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
+        // The Move / Resize hints stand in for the cursor shapes that
+        // exclusion turns off.
+        let hint = self
+            .hovered
+            .filter(|_| excluded && interactive)
+            .map(Handle::hint);
+        let hovered = self.surface_hovered && interactive;
+        let edge_theme = theme.clone();
+        // The edge is drawn at full strength whatever the background
+        // opacity, so you can always see where the clickable card ends.
+        let edge = div()
+            .absolute()
+            .inset_0()
+            .rounded(px(12.))
+            .border_1()
+            .when(click_through, |d| d.border_dashed())
+            .with_spring(
+                "overlay-edge",
+                motion::toward(hovered),
+                move |d, amount: f32| d.border_color(edge_theme.fg.opacity(0.18 + 0.16 * amount)),
+            );
+        let chip = |theme: &Theme| {
+            div()
+                .absolute()
+                .bottom(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(8.))
+                .py(px(2.))
+                .rounded_full()
+                .bg(theme.surface_raised.opacity(0.92))
+                .border_1()
+                .border_color(theme.fg.opacity(0.12))
+                .text_size(px(11.))
+                .text_color(theme.fg_muted)
+        };
         div()
             .id("overlay-surface")
             .debug_selector(|| "overlay-surface".into())
@@ -1220,21 +1473,12 @@ impl Render for OverlayView {
             // The backdrop fades on its own so the document never inherits
             // the window opacity (`.overlay-surface::before`).
             .bg(theme.surface.opacity(opacity))
-            .border_1()
-            .border_color(theme.border_strong.opacity(opacity))
             .text_color(theme.fg)
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    if this.overlay.read(cx).interactive() {
-                        window.focus(&this.menu_focus, cx);
-                        this.menu = Some(event.position);
-                        this.overlay.update(cx, |o, cx| o.dismiss_error(cx));
-                        cx.notify();
-                    }
-                }),
-            )
-            .child(self.header(&theme, cx))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.surface_hovered = *hovered;
+                cx.notify();
+            }))
+            .child(self.top_strip(&theme, window, cx))
             .child(self.body(&theme, window, cx))
             .children(error.map(|message| {
                 div()
@@ -1244,14 +1488,34 @@ impl Render for OverlayView {
                     .text_color(theme.danger)
                     .child(message)
             }))
-            .when(!click_through, |d| d.children(resize_handles(cx)))
-            .children(menu)
-    }
-}
-
-impl OverlayView {
-    pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
-        cx.notify();
+            .children(hint.map(|(label, glyph)| {
+                chip(&theme)
+                    .left(px(8.))
+                    .child(icon(glyph, 12., theme.fg_muted))
+                    .child(label)
+            }))
+            .when(click_through, |d| {
+                d.child(
+                    chip(&theme)
+                        .debug_selector(|| "overlay-unlock-chip".into())
+                        .right(px(8.))
+                        .when(recovery, |d| {
+                            d.child(kbd(keybinds.recover_controls.clone(), &theme))
+                                .child("to edit")
+                        })
+                        .when(!recovery, |d| d.child("Restore from the tray")),
+                )
+            })
+            .child(edge)
+            .when(!click_through, |d| d.children(resize_handles(excluded, cx)))
+            .when(excluded, |d| d.child(arrow_cursor()))
+            // Drawn inside this window, so it shares its capture exclusion.
+            .context_menu(move |menu, window, cx| {
+                if !menu_overlay.read(cx).interactive() {
+                    return menu;
+                }
+                menu_overlay.update(cx, |o, cx| o.dismiss_error(cx));
+                crate::document::context_menu::build(menu, menu_editor.as_ref(), window, cx)
+            })
     }
 }

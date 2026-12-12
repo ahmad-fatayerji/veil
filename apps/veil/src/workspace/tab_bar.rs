@@ -4,10 +4,12 @@ use gpui::{
     div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
+    Sizable as _,
 };
 
 use super::{Connection, Tab, TabKind, Workspace};
@@ -16,6 +18,25 @@ use crate::{
     theme::Theme,
     ui::{icon, kbd, IconName},
 };
+
+/// Reserve the same outline on every tab so selection never shifts the label.
+fn tab_frame(active: bool, theme: &Theme) -> gpui::Div {
+    div()
+        .h(px(32.))
+        .rounded_t(px(8.))
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(theme.accent.opacity(if active { 0.85 } else { 0. }))
+        .when(active, |d| d.bg(theme.bg))
+        .when(!active, |d| {
+            d.hover(|s| {
+                s.bg(theme.hover)
+                    .text_color(theme.fg)
+                    .border_color(theme.accent.opacity(0.28))
+            })
+        })
+}
 
 /// `connectionStates`: the label and tone of a tab's connection.
 pub(crate) fn connection(workspace: &Workspace, tab: &Tab) -> Option<(&'static str, Tone)> {
@@ -38,7 +59,7 @@ pub(crate) enum Tone {
 
 fn tab_icon(workspace: &Workspace, tab: &Tab, theme: &Theme) -> Option<gpui::AnyElement> {
     if tab.kind != TabKind::Document {
-        return Some(icon(IconName::House, 14., theme.fg_muted).into_any_element());
+        return Some(icon(IconName::Link2, 14., theme.fg_muted).into_any_element());
     }
     let (_, tone) = connection(workspace, tab)?;
     if tone == Tone::Neutral {
@@ -66,9 +87,10 @@ pub(super) fn render(
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let only_home = workspace.tabs.len() == 1 && workspace.tabs[0].kind != TabKind::Document;
+    let home = workspace.tabs[0].id;
+    let active_home = workspace.selected == home;
     let keybinds = cx.try_global::<Keybinds>().cloned().unwrap_or_default();
-    let tabs = workspace.tabs.iter().enumerate().map(|(index, tab)| {
+    let tabs = workspace.tabs[1..].iter().enumerate().map(|(index, tab)| {
         let id = tab.id;
         let active = id == workspace.selected;
         let dirty = tab.display_dirty();
@@ -86,17 +108,24 @@ pub(super) fn render(
         let group: SharedString = format!("tab-{}", id.0).into();
         let tooltip_label = label.clone();
         let tooltip_theme = theme.clone();
-        let close_slot = (!only_home).then(|| {
+        let close_slot = {
             div()
                 .id(("tab-close", id.0))
                 .debug_selector(move || format!("tab-close-{index}"))
                 .relative()
                 .flex_shrink_0()
-                .size(px(22.))
-                .mr(px(4.))
-                .rounded(px(4.))
-                .text_color(theme.fg_muted)
-                .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                .size(px(20.))
+                .mr(px(6.))
+                .rounded_full()
+                .cursor_pointer()
+                .hover({
+                    let fill = theme.hover_fill(1.).blend(theme.fg.opacity(0.04));
+                    move |s| s.bg(fill)
+                })
+                .active({
+                    let fill = theme.hover_fill(1.).blend(theme.fg.opacity(0.1));
+                    move |s| s.bg(fill)
+                })
                 .child(
                     // ● for unsaved changes, replaced by × on hover.
                     div()
@@ -106,7 +135,7 @@ pub(super) fn render(
                         .items_center()
                         .justify_center()
                         .when(dirty, |d| {
-                            d.child(div().size(px(8.)).rounded_full().bg(theme.fg_muted))
+                            d.child(div().size(px(7.)).rounded_full().bg(theme.fg_muted))
                         })
                         .group_hover(group.clone(), |s| s.opacity(0.)),
                 )
@@ -119,14 +148,14 @@ pub(super) fn render(
                         .justify_center()
                         .opacity(if active && !dirty { 1. } else { 0. })
                         .group_hover(group.clone(), |s| s.opacity(1.))
-                        .child(icon(IconName::X, 14., theme.fg_muted)),
+                        .child(icon(IconName::X, 12., theme.fg_muted)),
                 )
                 .on_click(cx.listener(move |w, _, window, cx| {
                     cx.stop_propagation();
                     w.request_close(id, window, cx)
                 }))
-        });
-        div()
+        };
+        tab_frame(active, theme)
             .id(("tab", id.0))
             .debug_selector(move || format!("tab-{index}"))
             .group(group.clone())
@@ -137,14 +166,8 @@ pub(super) fn render(
             .w(px(200.))
             .flex_shrink(1.)
             .min_w(px(96.))
-            .h(px(32.))
-            .rounded_tl(px(8.))
-            .rounded_tr(px(8.))
             .text_color(if active { theme.fg } else { theme.fg_muted })
-            .when(active, |d| d.flex_shrink_0().bg(theme.bg))
-            .when(!active, |d| {
-                d.hover(|s| s.bg(theme.hover).text_color(theme.fg))
-            })
+            .when(active, |d| d.flex_shrink_0())
             .child(
                 div()
                     .flex()
@@ -160,8 +183,8 @@ pub(super) fn render(
                     .children(tab_icon(workspace, tab, theme))
                     .child(div().flex_1().min_w_0().truncate().child(label)),
             )
-            .children(close_slot)
-            .tooltip(move |window, cx| {
+            .child(close_slot)
+            .managed_tooltip(move |window, cx| {
                 let theme = tooltip_theme.clone();
                 let label = tooltip_label.clone();
                 let details = details.clone();
@@ -192,9 +215,7 @@ pub(super) fn render(
             .on_mouse_up(
                 MouseButton::Middle,
                 cx.listener(move |w, _, window, cx| {
-                    if !only_home {
-                        w.request_close(id, window, cx);
-                    }
+                    w.request_close(id, window, cx);
                 }),
             )
     });
@@ -207,6 +228,32 @@ pub(super) fn render(
         .items_end()
         .min_w_0()
         .flex_shrink(1.)
+        .child(
+            tab_frame(active_home, theme)
+                .id("home-tab")
+                .debug_selector(|| "home-tab".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(40.))
+                .mr(px(2.))
+                .when(!active_home, |d| d.cursor_pointer())
+                .child(icon(
+                    IconName::House,
+                    16.,
+                    if active_home {
+                        theme.accent
+                    } else {
+                        theme.fg_muted
+                    },
+                ))
+                .managed_tooltip(|window, cx| Tooltip::new("Home").build(window, cx))
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.select(home, cx);
+                    w.focus_selected(window, cx);
+                })),
+        )
         .child(
             div()
                 .flex()
@@ -234,12 +281,13 @@ pub(super) fn render(
                 .items_center()
                 .h(px(32.))
                 .flex_shrink_0()
-                .ml(px(4.))
+                .gap(px(2.))
+                .ml(px(6.))
                 .child(
-                    Button::new("new-document")
-                        .ghost()
-                        .icon(icon(IconName::Plus, 16., theme.fg))
+                    crate::ui::IconButton::new("new-document", IconName::Plus)
+                        .small()
                         .tooltip(format!("New document ({})", keybinds.new_document))
+                        .turn_on_hover(std::f32::consts::FRAC_PI_2)
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.new_document(window, cx);
                         })),
@@ -247,7 +295,7 @@ pub(super) fn render(
                 .child(
                     Button::new("open-or-join")
                         .ghost()
-                        .compact()
+                        .small()
                         .icon(icon(IconName::ChevronDown, 14., theme.fg_muted))
                         .tooltip("Open or join")
                         .dropdown_menu(move |menu, _, _| {

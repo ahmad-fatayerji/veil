@@ -194,6 +194,11 @@ impl Editor {
     }
 
     pub(crate) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_everything(cx);
+    }
+
+    /// Selects the whole document, as Ctrl+A does.
+    pub fn select_everything(&mut self, cx: &mut Context<Self>) {
         self.goal_x = None;
         let end = self.doc_end();
         self.select(
@@ -216,6 +221,25 @@ impl Editor {
         let origin = self.last_bounds.map_or(Point::default(), |b| b.origin);
         self.last_layout.caret_bounds(offset).origin + origin
             - point(px(0.), self.layout_state.scroll_top())
+    }
+
+    /// A right click: the caret moves there unless the click is inside the
+    /// selection, so the context menu acts on what was clicked.
+    pub(crate) fn context_click(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let layout = self.fresh_layout(window);
+        let at = layout.offset_for_point(self.doc_point(position));
+        let range = self.selection().range();
+        let inside = !range.is_empty() && (range.start..=range.end).contains(&at);
+        if !inside {
+            self.goal_x = None;
+            self.move_head(at, false, cx);
+        }
     }
 
     pub(crate) fn mouse_down(

@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    ops::Range,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures::{channel::mpsc, StreamExt};
 use gpui::{
@@ -27,6 +31,7 @@ pub enum EditorMode {
 /// A collaborator's selection, as encoded veil-doc cursors.
 #[derive(Clone, Debug)]
 pub struct RemoteCursor {
+    pub markdown: Option<veil_net::MarkdownCursor>,
     pub peer_id: u64,
     pub name: String,
     pub color: Hsla,
@@ -40,6 +45,21 @@ pub enum EditorEvent {
     Activity(veil_net::Activity),
     Focused,
     Blurred,
+    /// The text on screen changed without a local edit: a mode switch
+    /// swapped the view document, or a collaborator's change reached the
+    /// Markdown source. Offsets into [`Editor::view_doc`] taken before are
+    /// stale.
+    ViewChanged,
+}
+
+/// A scroll position kept as a place in the document, so it survives line
+/// heights being measured again and edits above it.
+#[derive(Clone)]
+pub struct ScrollAnchor {
+    doc: Arc<VeilDoc>,
+    cursor: Vec<u8>,
+    line: usize,
+    offset: f32,
 }
 
 pub struct Editor {
@@ -64,6 +84,23 @@ pub struct Editor {
     pub(crate) goal_x: Option<Pixels>,
     /// Scroll the caret into view at the next paint.
     pub(crate) autoscroll: bool,
+    /// Search matches in the shown document, in order, and the current one.
+    pub(crate) search: Vec<Range<usize>>,
+    pub(crate) search_current: Option<usize>,
+    /// Centre this offset's line at the next paint, unless it is visible.
+    pub(crate) pending_reveal: Option<usize>,
+    /// The caret's glide, from its first paint while focused.
+    pub(crate) caret_glide: Option<crate::caret::Glide>,
+    /// Collaborators' carets' glides, by peer.
+    pub(crate) remote_glides: std::collections::HashMap<u64, crate::caret::Glide>,
+    /// The last key or caret move: the smooth caret stays lit after it.
+    pub(crate) last_activity: Instant,
+    /// Repaints when the hold after `last_activity` ends, to start the pulse.
+    _pulse_wake: Option<Task<()>>,
+    /// The current match's highlight moving to a new match.
+    pub(crate) search_glide: Option<Glide>,
+    /// The current match's first rect at the last paint (document space).
+    pub(crate) last_current_rect: Option<Bounds<Pixels>>,
     pub(crate) drag: Drag,
     /// Marks for the next typed text, toggled on a caret; valid only while
     /// the caret stays at that offset.
@@ -79,6 +116,14 @@ pub struct Editor {
     _doc_task: Task<()>,
     _blink: Task<()>,
     _focus: [Subscription; 2],
+}
+
+/// The current search match changed: its highlight glides from where the
+/// old one was painted, or fades in when that place is off screen.
+#[derive(Clone, Copy)]
+pub(crate) struct Glide {
+    pub from: Option<Bounds<Pixels>>,
+    pub started: Instant,
 }
 
 struct StoredSelection {
@@ -168,6 +213,7 @@ impl Editor {
             cx.on_focus(&focus_handle, window, |editor, _, cx| {
                 editor.focused = true;
                 editor.caret_visible = true;
+                editor.last_activity = Instant::now();
                 cx.emit(EditorEvent::Focused);
                 cx.notify();
             }),
@@ -196,6 +242,15 @@ impl Editor {
             },
             goal_x: None,
             autoscroll: false,
+            search: Vec::new(),
+            search_current: None,
+            pending_reveal: None,
+            search_glide: None,
+            last_current_rect: None,
+            caret_glide: None,
+            remote_glides: Default::default(),
+            last_activity: Instant::now(),
+            _pulse_wake: None,
             drag: Drag::None,
             pending_marks: None,
             marked: None,
@@ -222,6 +277,98 @@ impl Editor {
         &self.rich
     }
 
+    /// The document on screen: the source view in Markdown mode, else the
+    /// real document. Search offsets are offsets into this one.
+    pub fn view_doc(&self) -> &Arc<VeilDoc> {
+        &self.doc
+    }
+
+    /// Highlights search matches (byte ranges into [`Self::view_doc`], in
+    /// order); `current` indexes the one drawn stronger. The ranges are for
+    /// the document as it is now: the caller sets them again after edits.
+    /// An empty list clears them.
+    pub fn set_search_highlights(
+        &mut self,
+        ranges: Vec<Range<usize>>,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if ranges == self.search && current == self.search_current {
+            return;
+        }
+        let old = self.search_current.map(|i| self.search[i].clone());
+        self.search_current = current.filter(|&i| i < ranges.len());
+        let new = self.search_current.map(|i| ranges[i].clone());
+        self.search = ranges;
+        if new.is_none() {
+            self.search_glide = None;
+            self.last_current_rect = None;
+        } else if new != old {
+            self.search_glide = Some(Glide {
+                from: old.and(self.last_current_rect),
+                started: Instant::now(),
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn search_highlights(&self) -> (&[Range<usize>], Option<usize>) {
+        (&self.search, self.search_current)
+    }
+
+    /// Scrolls `range` into view at the next paint, its line centred, unless
+    /// it is already fully visible. The caret does not move.
+    pub fn reveal(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.pending_reveal = Some(range.start.min(self.doc.len()));
+        cx.notify();
+    }
+
+    /// The scroll position as a place in the document.
+    pub fn scroll_anchor(&self) -> ScrollAnchor {
+        let (line, offset) = self.layout_state.anchor();
+        let cursor = self
+            .doc
+            .blocks(line..line + 1)
+            .first()
+            .map(|block| self.doc.cursor_at(block.start, true))
+            .unwrap_or_default();
+        ScrollAnchor {
+            doc: self.doc.clone(),
+            cursor,
+            line,
+            offset,
+        }
+    }
+
+    /// Scrolls back to `anchor`. Does nothing when the view document was
+    /// swapped since it was taken (a mode switch).
+    pub fn restore_scroll(&mut self, anchor: &ScrollAnchor, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(&anchor.doc, &self.doc) {
+            return;
+        }
+        let line = self
+            .doc
+            .resolve_cursor(&anchor.cursor)
+            .map_or(anchor.line, |at| self.doc.line_of(at));
+        self.pending_reveal = None;
+        self.layout_state.set_anchor(line, anchor.offset);
+        cx.notify();
+    }
+
+    /// The scroll position, for restoring it later.
+    pub fn scroll_top(&self) -> Pixels {
+        self.layout_state.scroll_top()
+    }
+
+    pub fn set_scroll_top(&mut self, top: Pixels, cx: &mut Context<Self>) {
+        let viewport = self
+            .last_bounds
+            .map_or(Pixels::ZERO, |bounds| bounds.size.height);
+        self.pending_reveal = None;
+        self.layout_state.scroll_to(top, viewport);
+        cx.notify();
+    }
+
     /// The style layout uses: the source style in Markdown mode.
     pub(crate) fn view_style(&self) -> EditorStyle {
         let mut style = self.style.clone();
@@ -245,12 +392,19 @@ impl Editor {
         self.marked = None;
         self.pending_marks = None;
         self.goal_x = None;
+        // Offsets of the old document mean nothing in the new one.
+        self.caret_glide = None;
+        self.remote_glides.clear();
+        self.search.clear();
+        self.search_current = None;
+        self.pending_reveal = None;
         self.selection = StoredSelection {
             anchor: Vec::new(),
             head: Vec::new(),
             fallback: Selection::default(),
         };
         self.select(Selection::default(), cx);
+        cx.emit(EditorEvent::ViewChanged);
     }
 
     pub fn mode(&self) -> EditorMode {
@@ -319,6 +473,11 @@ impl Editor {
         };
         self.caret_visible = true;
         self.blink_hold = true;
+        self.last_activity = Instant::now();
+        self._pulse_wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::caret::HOLD).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }));
         if changed {
             cx.emit(EditorEvent::SelectionChanged);
             if !selection.is_caret() {
@@ -326,6 +485,14 @@ impl Editor {
             }
         }
         cx.notify();
+    }
+
+    /// Like [`Self::select`], but the caret jumps instead of gliding: for a
+    /// view whose caret follows another view of the same document, so it
+    /// does not animate (and redraw its window) for keys typed elsewhere.
+    pub fn select_snapped(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.select(selection, cx);
+        self.caret_glide = None;
     }
 
     fn blink(&mut self, cx: &mut Context<Self>) {

@@ -246,6 +246,20 @@ impl Editor {
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        self.cut_selection(cx);
+    }
+
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(cx);
+    }
+
+    /// Copies the selection, as Ctrl+C does (for the context menu).
+    pub fn copy_to_clipboard(&mut self, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+
+    /// Cuts the selection, as Ctrl+X does.
+    pub fn cut_selection(&mut self, cx: &mut Context<Self>) {
         if self.copy_selection(cx) {
             let range = self.selection().range();
             let _ = self.doc.delete(range.clone());
@@ -254,7 +268,8 @@ impl Editor {
         }
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    /// Pastes the clipboard at the selection, as Ctrl+V does.
+    pub fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };

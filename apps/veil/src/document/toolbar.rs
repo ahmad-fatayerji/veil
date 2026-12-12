@@ -4,6 +4,7 @@ use gpui::{
     div, prelude::FluentBuilder, px, App, Entity, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
@@ -16,14 +17,14 @@ use crate::{
     ui::{icon, kbd, separator, IconName},
 };
 
-struct ToolCommand {
-    label: &'static str,
-    shortcut: Option<&'static str>,
-    icon: IconName,
-    command: fn() -> Command,
+pub(crate) struct ToolCommand {
+    pub(crate) label: &'static str,
+    pub(crate) shortcut: Option<&'static str>,
+    pub(crate) icon: IconName,
+    pub(crate) command: fn() -> Command,
 }
 
-const INLINE: [ToolCommand; 4] = [
+pub(crate) const INLINE: [ToolCommand; 4] = [
     ToolCommand {
         label: "Bold",
         shortcut: Some("Ctrl+B"),
@@ -50,7 +51,7 @@ const INLINE: [ToolCommand; 4] = [
     },
 ];
 
-const BLOCK: [ToolCommand; 6] = [
+pub(crate) const BLOCK: [ToolCommand; 6] = [
     ToolCommand {
         label: "Bulleted list",
         shortcut: Some("Ctrl+Shift+8"),
@@ -93,7 +94,7 @@ const BLOCK: [ToolCommand; 6] = [
     },
 ];
 
-const TEXT_STYLES: [(u8, &str, &str); 4] = [
+pub(crate) const TEXT_STYLES: [(u8, &str, &str); 4] = [
     (0, "Text", "Ctrl+Alt+0"),
     (1, "Heading 1", "Ctrl+Alt+1"),
     (2, "Heading 2", "Ctrl+Alt+2"),
@@ -113,7 +114,7 @@ impl ToolbarState {
         self.pressed.contains(&label)
     }
 
-    fn level(&self) -> u8 {
+    pub(crate) fn level(&self) -> u8 {
         TEXT_STYLES
             .iter()
             .find(|(_, label, _)| *label == self.style)
@@ -165,7 +166,7 @@ impl ToolbarState {
     }
 }
 
-fn run(editor: &Entity<Editor>, command: Command, window: &mut Window, cx: &mut App) {
+pub(crate) fn run(editor: &Entity<Editor>, command: Command, window: &mut Window, cx: &mut App) {
     editor.update(cx, |e, cx| e.run(command, window, cx));
     let handle = gpui::Focusable::focus_handle(editor.read(cx), cx);
     window.focus(&handle, cx);
@@ -176,7 +177,6 @@ fn tool_button(
     pressed: bool,
     editor: &Entity<Editor>,
     theme: &Theme,
-    small: bool,
 ) -> impl IntoElement {
     let editor = editor.clone();
     let (bg, fg) = if pressed {
@@ -193,7 +193,7 @@ fn tool_button(
         .id(tool.label)
         .debug_selector(|| format!("toolbar-{}", tool.label))
         .flex_shrink_0()
-        .size(px(if small { 26. } else { 32. }))
+        .size(px(32.))
         .flex()
         .items_center()
         .justify_center()
@@ -201,7 +201,7 @@ fn tool_button(
         .bg(bg)
         .when(!pressed, |d| d.hover(move |s| s.bg(hover)))
         .child(icon(tool.icon, 16., fg))
-        .tooltip(move |window, cx| {
+        .managed_tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
         })
         // Keep the document selection while using the toolbar.
@@ -221,19 +221,9 @@ pub fn render(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    toolbar(editor, theme, window, cx, false)
-}
-
-pub(crate) fn toolbar(
-    editor: &Entity<Editor>,
-    theme: &Theme,
-    window: &Window,
-    cx: &App,
-    overlay: bool,
-) -> impl IntoElement {
     let width = f32::from(window.viewport_size().width);
-    let compact = width <= if overlay { 420. } else { COMPACT_WIDTH };
-    let narrow = if overlay { width < 330. } else { width < 560. };
+    let compact = width <= COMPACT_WIDTH;
+    let narrow = width < 560.;
     let state = ToolbarState::of(editor.read(cx));
     let level = state.level();
     let mode = editor.read(cx).mode();
@@ -242,13 +232,7 @@ pub(crate) fn toolbar(
     let menu_theme = theme.clone();
     let style_button = Button::new("text-style")
         .ghost()
-        .w(px(if narrow {
-            84.
-        } else if overlay {
-            102.
-        } else {
-            128.
-        }))
+        .w(px(if narrow { 84. } else { 128. }))
         .justify_between()
         .text_size(px(13.))
         .label(if narrow && level != 0 {
@@ -341,12 +325,12 @@ pub(crate) fn toolbar(
         );
     div()
         .flex_shrink_0()
-        .min_h(px(if overlay { 34. } else { 44. }))
-        .py(px(if overlay { 2. } else { 6. }))
-        .px(px(if overlay { 6. } else { 12. }))
+        .min_h(px(44.))
+        .py(px(6.))
+        .px(px(12.))
         .border_b_1()
         .border_color(theme.border)
-        .when(!overlay, |d| d.bg(theme.surface))
+        .bg(theme.surface)
         .child(
             div()
                 .flex()
@@ -355,84 +339,19 @@ pub(crate) fn toolbar(
                 .justify_center()
                 .child(style_button)
                 .when(!narrow, |d| d.child(separator(theme, 20.)))
-                .children(INLINE.iter().map(|tool| {
-                    tool_button(tool, state.is_pressed(tool.label), editor, theme, overlay)
-                }))
+                .children(
+                    INLINE
+                        .iter()
+                        .map(|tool| tool_button(tool, state.is_pressed(tool.label), editor, theme)),
+                )
                 .when(!compact, |d| {
-                    d.child(separator(theme, 20.))
-                        .children(BLOCK.iter().map(|tool| {
-                            tool_button(tool, state.is_pressed(tool.label), editor, theme, overlay)
-                        }))
+                    d.child(separator(theme, 20.)).children(
+                        BLOCK.iter().map(|tool| {
+                            tool_button(tool, state.is_pressed(tool.label), editor, theme)
+                        }),
+                    )
                 })
                 .when(compact, |d| d.child(div().ml_auto().child(more)))
-                .when(!overlay, |d| d.child(mode_switch)),
+                .child(mode_switch),
         )
-}
-
-/// Selection actions float above the text and stay inside the overlay.
-pub(crate) fn bubble(
-    editor: &Entity<Editor>,
-    theme: &Theme,
-    window: &Window,
-    cx: &App,
-) -> Option<gpui::AnyElement> {
-    let e = editor.read(cx);
-    let selection = e.selection();
-    if selection.is_caret() || e.mode() == EditorMode::Markdown {
-        return None;
-    }
-    let start = e.window_point_for_offset(selection.range().start);
-    let end = e.window_point_for_offset(selection.range().end);
-    if end.y < px(32.) || start.y > window.viewport_size().height {
-        return None;
-    }
-    let below = start.y < px(76.);
-    let x = if start.y == end.y {
-        (start.x + end.x) / 2.
-    } else {
-        start.x
-    };
-    let y = if below {
-        end.y + e.style().font_size * 1.6
-    } else {
-        start.y - px(6.)
-    };
-    let state = ToolbarState::of(e);
-    let buttons = div()
-        .id("selection-toolbar")
-        .debug_selector(|| "selection-toolbar".into())
-        .occlude()
-        .flex()
-        .items_center()
-        .p(px(4.))
-        .rounded(px(7.))
-        .shadow_md()
-        .bg(theme.surface_raised)
-        .border_1()
-        .border_color(theme.border)
-        .children(
-            INLINE
-                .iter()
-                .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
-        )
-        .child(separator(theme, 18.))
-        .children(
-            BLOCK[..4]
-                .iter()
-                .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
-        );
-    Some(
-        gpui::deferred(
-            gpui::anchored()
-                .position(gpui::point(x - px(116.), y))
-                .anchor(if below {
-                    gpui::Anchor::TopLeft
-                } else {
-                    gpui::Anchor::BottomLeft
-                })
-                .snap_to_window()
-                .child(buttons),
-        )
-        .into_any_element(),
-    )
 }

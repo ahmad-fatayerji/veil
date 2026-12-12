@@ -52,6 +52,12 @@ pub fn color_for(doc: &VeilDoc) -> String {
 
 /// What the workspace needs from a live session; [`NetSession`] is the real one.
 pub trait SessionControl: Send + Sync + 'static {
+    fn connection_stats(
+        &self,
+    ) -> BoxFuture<'static, std::collections::HashMap<u64, veil_net::LinkStats>> {
+        async { Default::default() }.boxed()
+    }
+
     /// Ends the session (a host's guests are disconnected).
     fn close(&self) -> BoxFuture<'static, ()>;
     /// Replaces the sharing link, or turns sharing back on.
@@ -99,6 +105,8 @@ pub struct Session {
     /// This participant's colour and activity, for presence.
     pub color: String,
     pub activity: veil_net::Activity,
+    pub(crate) presence_editor: Option<gpui::WeakEntity<veil_editor::Editor>>,
+    pub(crate) idle: Option<gpui::Task<()>>,
     pub(crate) events: Option<gpui::Task<()>>,
 }
 
@@ -115,6 +123,8 @@ impl Session {
             warning: None,
             color: COLORS[0].to_owned(),
             activity: veil_net::Activity::Document,
+            presence_editor: None,
+            idle: None,
             events: None,
         }
     }
@@ -189,6 +199,13 @@ impl NetSession {
 }
 
 impl SessionControl for NetSession {
+    fn connection_stats(
+        &self,
+    ) -> BoxFuture<'static, std::collections::HashMap<u64, veil_net::LinkStats>> {
+        let stats = self.run(|h| async move { Ok(h.connection_stats().await) });
+        async move { stats.await.unwrap_or_default() }.boxed()
+    }
+
     fn close(&self) -> BoxFuture<'static, ()> {
         let handle = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
         async move {

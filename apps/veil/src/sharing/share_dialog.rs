@@ -8,15 +8,17 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::Input,
-    Disableable, Sizable,
+    Disableable,
 };
 use veil_net::JoinMode;
 
 use super::Capacity;
 use crate::{
     dialogs::confirm::modal,
+    motion,
     theme::Theme,
-    ui::{icon, IconName},
+    ui::ButtonExt as _,
+    ui::{actions, callout, icon, IconName, Tone},
     workspace::{Tab, Workspace},
 };
 
@@ -45,15 +47,12 @@ fn field(
         }))
 }
 
-fn actions() -> gpui::Div {
-    div().flex().flex_wrap().justify_end().gap(px(8.))
-}
-
 fn join_mode_control(
     tab: &Tab,
     mode: JoinMode,
     busy: bool,
     theme: &Theme,
+    window: &mut gpui::Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let id = tab.id;
@@ -65,49 +64,106 @@ fn join_mode_control(
             "join-mode-approval",
         ),
     ];
+    let selected = options.iter().position(|(m, _, _)| *m == mode).unwrap_or(0);
+    let segments =
+        options
+            .into_iter()
+            .map(|(choice, label, selector)| {
+                div()
+                    .id(selector)
+                    .debug_selector(move || selector.into())
+                    .flex_1()
+                    .child(label)
+                    .when(!busy, |d| {
+                        d.on_click(cx.listener(move |w, _, window, cx| {
+                            w.set_join_mode(id, choice, window, cx)
+                        }))
+                    })
+            })
+            .collect();
+    crate::ui::segmented("join-mode", selected, segments, theme, window, cx)
+}
+
+/// The host's server as a card: what it is, and a way to change it.
+fn hosting_card(
+    summary: SharedString,
+    public: bool,
+    busy: bool,
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let (glyph, detail) = if public {
+        (IconName::Globe, "Free and ready to use. Nothing to set up.")
+    } else {
+        (IconName::Server, "Your own server.")
+    };
     div()
         .flex()
-        .p(px(2.))
-        .gap(px(2.))
-        .rounded(px(6.))
-        .bg(theme.surface_sunken)
-        .children(options.into_iter().map(|(choice, label, selector)| {
-            let selected = choice == mode;
+        .items_center()
+        .gap(px(12.))
+        .p(px(12.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface)
+        .child(
             div()
-                .id(selector)
-                .debug_selector(move || selector.into())
-                .flex_1()
-                .h(px(28.))
-                .px(px(12.))
+                .size(px(36.))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.))
-                .text_size(px(13.))
-                .when(selected, |d| {
-                    d.bg(theme.surface_raised)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .shadow_sm()
-                })
-                .when(!selected, |d| {
-                    d.text_color(theme.fg_muted)
-                        .hover(|s| s.text_color(theme.fg))
-                })
-                .child(label)
-                .when(!busy, |d| {
-                    d.on_click(
-                        cx.listener(move |w, _, window, cx| {
-                            w.set_join_mode(id, choice, window, cx)
-                        }),
-                    )
-                })
-        }))
+                .rounded(px(8.))
+                .bg(theme.accent_soft)
+                .child(icon(glyph, 18., theme.accent)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.fg_muted)
+                        .child("Hosted on"),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(summary),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.fg_muted)
+                        .child(detail),
+                ),
+        )
+        .child(
+            Button::new("change-hosting")
+                .ghost()
+                .slim()
+                .label("Change")
+                .disabled(busy)
+                .on_click(cx.listener(|w, _, window, cx| w.change_hosting(window, cx))),
+        )
+}
+
+/// Whether the invite was just copied: Copy reads "Copied" for a moment.
+fn copied_state(window: &mut gpui::Window, cx: &mut gpui::App) -> gpui::Entity<bool> {
+    window.use_keyed_state("share-copied", cx, |_, _| false)
 }
 
 pub fn render(
     tab: &Tab,
     workspace: &Workspace,
     theme: &Theme,
+    window: &mut gpui::Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let id = tab.id;
@@ -115,14 +171,15 @@ pub fn render(
     let busy = workspace.share_busy() || setup.is_some_and(|s| s.read(cx).busy());
     let missing_server = setup.is_some_and(|s| s.read(cx).target_server(cx).is_empty());
     let session = tab.session.as_ref();
+    let paused = session.is_some_and(|s| s.link.is_none());
     let body = match session {
         None => {
             let name_empty = workspace.share.name.read(cx).value().trim().is_empty();
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
-                .child(div().text_size(px(14.)).child(
+                .gap(px(20.))
+                .child(div().text_size(px(14.)).text_color(theme.fg_muted).child(
                     "Invite people you trust. Everyone who joins can read and edit this document.",
                 ))
                 .child(field(
@@ -133,37 +190,18 @@ pub fn render(
                 ).debug_selector(|| "share-setup-name".into()))
                 .children(setup.map(|view| field("Where to host",
                     Some("You can change this anytime in Settings."), view.clone(), theme)))
-                .when(setup.is_none(), |d| d.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(4.))
-                        .text_size(px(13.))
-                        .child("Hosted on")
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(workspace.share.hosting_summary.clone()),
-                        )
-                        .child(
-                            div()
-                                .id("change-hosting")
-                                .ml(px(4.))
-                                .text_color(theme.accent)
-                                .hover(|s| s.underline())
-                                .child("Change")
-                                .when(!busy, |d| {
-                                    d.on_click(cx.listener(|w, _, window, cx| {
-                                        w.change_hosting(window, cx)
-                                    }))
-                                }),
-                        ),
-                ))
+                .when(setup.is_none(), |d| d.child(hosting_card(
+                    workspace.share.hosting_summary.clone(),
+                    workspace.share.saved_public,
+                    busy,
+                    theme,
+                    cx,
+                )))
                 .child(
                     actions()
                         .child(
                             Button::new("share-cancel")
+                                .sized()
                                 .label("Cancel")
                                 .on_click(cx.listener(|w, _, window, cx| {
                                     w.close_share_dialog(window, cx)
@@ -171,10 +209,11 @@ pub fn render(
                         )
                         .child(
                             Button::new("share-start")
+                                .sized()
                                 .primary()
-                                .label("Create invite link")
+                                .label(if busy { "Creating link…" } else { "Create invite link" })
                                 .loading(busy)
-                                .disabled(name_empty || missing_server || busy)
+                                .off(name_empty || missing_server || busy, theme)
                                 .on_click(cx.listener(|w, _, window, cx| {
                                     w.submit_share_name(window, cx)
                                 })),
@@ -184,10 +223,13 @@ pub fn render(
         Some(session) => match session.link.clone() {
             Some(_) => {
                 let mode = session.join_mode;
+                let copied = copied_state(window, cx);
+                let done = *copied.read(cx);
+                let workspace_handle = cx.entity().downgrade();
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(px(20.))
                     .child(field(
                         "Invite link",
                         Some("Works until sharing stops or this host session ends. Guests need Veil installed."),
@@ -204,14 +246,35 @@ pub fn render(
                             )
                             .child(
                                 Button::new("share-copy")
-                                    .primary()
-                                    .icon(icon(IconName::Copy, 16., theme.on_accent))
-                                    .label("Copy")
+                                    .sized()
+                                    .when(!done, |b| b.primary())
+                                    .icon(icon(
+                                        if done { IconName::Check } else { IconName::Copy },
+                                        16.,
+                                        if done { theme.success } else { theme.on_accent },
+                                    ))
+                                    .label(if done { "Copied" } else { "Copy" })
+                                    .min_w(px(96.))
                                     .tooltip("Copy link")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |w, _, _, cx| {
-                                        w.copy_invite(id, true, cx)
-                                    })),
+                                    .off(busy, theme)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = workspace_handle
+                                            .update(cx, |w, cx| w.copy_invite(id, true, cx));
+                                        copied.update(cx, |copied, cx| {
+                                            *copied = true;
+                                            cx.notify();
+                                            cx.spawn(async move |this, cx| {
+                                                cx.background_executor()
+                                                    .timer(std::time::Duration::from_millis(1500))
+                                                    .await;
+                                                let _ = this.update(cx, |copied, cx| {
+                                                    *copied = false;
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .detach();
+                                        });
+                                    }),
                             ),
                         theme,
                     ))
@@ -226,7 +289,7 @@ pub fn render(
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child("Who can join"),
                             )
-                            .child(join_mode_control(tab, mode, busy, theme, cx))
+                            .child(join_mode_control(tab, mode, busy, theme, window, cx))
                             .child(
                                 div()
                                     .text_color(theme.fg_muted)
@@ -244,13 +307,19 @@ pub fn render(
                     .child(
                         div()
                             .flex()
+                            .items_center()
                             .justify_between()
+                            .gap(px(10.))
+                            .pt(px(16.))
+                            .border_t_1()
+                            .border_color(theme.border)
                             .child(
                                 Button::new("share-reset")
                                     .ghost()
-                                    .small()
-                                    .icon(icon(IconName::RefreshCw, 14., theme.fg))
-                                    .label("Reset link")
+                                    .slim()
+                                    .icon(icon(IconName::RefreshCw, 14., theme.fg_muted))
+                                    .label("New link")
+                                    .tooltip("Replace the link. The old one stops working.")
                                     .disabled(busy)
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.reset_link(id, window, cx)
@@ -259,8 +328,9 @@ pub fn render(
                             .child(
                                 Button::new("share-stop")
                                     .ghost()
-                                    .small()
+                                    .slim()
                                     .text_color(theme.danger)
+                                    .icon(icon(IconName::Link2Off, 14., theme.danger))
                                     .label("Stop sharing")
                                     .disabled(busy)
                                     .on_click(cx.listener(move |w, _, window, cx| {
@@ -272,33 +342,58 @@ pub fn render(
             None => div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
+                .gap(px(20.))
                 .child(
                     div()
-                        .py(px(8.))
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(theme.accent.opacity(0.25))
-                        .bg(theme.accent_soft)
-                        .text_size(px(13.))
+                        .flex()
+                        .items_start()
+                        .gap(px(14.))
                         .child(
-                            "Sharing is off. New people can’t join; current collaborators stay connected.",
+                            div()
+                                .size(px(40.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(theme.surface_sunken)
+                                .border_1()
+                                .border_color(theme.border)
+                                .child(icon(IconName::CirclePause, 20., theme.fg_muted)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Sharing is paused"),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_size(px(13.))
+                                        .line_height(px(20.))
+                                        .text_color(theme.fg_muted)
+                                        .child(
+                                            "New people can’t join. Everyone already here stays connected and keeps editing.",
+                                        ),
+                                ),
                         ),
                 )
                 .child(
-                    actions()
-                        .child(
-                            Button::new("share-close")
-                                .label("Close")
-                                .on_click(cx.listener(|w, _, window, cx| {
-                                    w.close_share_dialog(window, cx)
-                                })),
-                        )
-                        .child(
+                    // The × and a click outside close the dialog.
+                    actions().child(
                             Button::new("share-enable")
+                                .sized()
                                 .primary()
-                                .label("Turn sharing back on")
+                                .icon(icon(IconName::Link2, 16., theme.on_accent))
+                                .label("Share again")
                                 .loading(busy)
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.turn_sharing_on(id, window, cx)
@@ -307,17 +402,24 @@ pub fn render(
                 ),
         },
     };
+    // The paused state already says what stopping did; don't repeat it.
+    let notice = workspace.notice().filter(|_| !paused);
     let body = body
-        .children(
-            workspace
-                .notice()
-                .map(|message| div().text_size(px(13.)).child(message.to_owned())),
-        )
+        .children(notice.map(|message| {
+            motion::rise_in(
+                SharedString::from(format!("share-notice-{message}")),
+                callout(Tone::Neutral, message.to_owned(), theme),
+                4.,
+                std::time::Duration::ZERO,
+            )
+        }))
         .children(workspace.share_error().map(|error| {
-            div()
-                .text_color(theme.danger)
-                .text_size(px(13.))
-                .child(SharedString::from(error.to_owned()))
+            motion::rise_in(
+                SharedString::from(format!("share-error-{error}")),
+                callout(Tone::Danger, SharedString::from(error.to_owned()), theme),
+                4.,
+                std::time::Duration::ZERO,
+            )
         }))
         .into_any_element();
     modal(
@@ -345,6 +447,7 @@ pub fn joining(theme: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
         .child(
             actions().child(
                 Button::new("cancel-join")
+                    .sized()
                     .label("Cancel join")
                     .on_click(cx.listener(|w, _, _, cx| w.cancel_join(cx))),
             ),
@@ -383,19 +486,26 @@ pub fn capacity(
         .child(div().text_size(px(14.)).child(message))
         .child(
             actions()
-                .child(Button::new("capacity-cancel").label("Cancel").on_click(
-                    cx.listener(|w, _, window, cx| w.resolve_capacity(false, false, window, cx)),
-                ))
+                .child(
+                    Button::new("capacity-cancel")
+                        .sized()
+                        .label("Cancel")
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.resolve_capacity(false, false, window, cx)
+                        })),
+                )
                 .child(
                     Button::new("capacity-retry")
+                        .sized()
                         .label("Try again")
-                        .disabled(busy)
+                        .off(busy, theme)
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.resolve_capacity(true, false, window, cx)
                         })),
                 )
                 .child(
                     Button::new("capacity-own")
+                        .sized()
                         .primary()
                         .label("Configure your own server")
                         .on_click(cx.listener(|w, _, window, cx| {
