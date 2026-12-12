@@ -38,6 +38,7 @@ jobs:
       javascript: ${{ steps.select.outputs.javascript }}
       release: ${{ steps.select.outputs.release }}
       rust: ${{ steps.select.outputs.rust }}
+      document: ${{ steps.select.outputs.document }}
       desktop: ${{ steps.select.outputs.desktop }}
       integration: ${{ steps.select.outputs.integration }}
       networking: ${{ steps.select.outputs.networking }}
@@ -134,11 +135,11 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec prettier --check .
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm exec vitest run
-      - run: pnpm test:release
+      - if: needs.plan.outputs.release != 'true'
+        run: pnpm test:release
       - run: pnpm build
   rust:
     needs: plan
@@ -177,9 +178,7 @@ jobs:
         run: node scripts/native-build-diagnostics.mjs
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked --timings -- -D warnings
-      - run: cargo test --workspace --locked --timings
-      - name: Check document editing performance
-        run: cargo test -p veil-doc --release --locked --test perf -- --ignored --nocapture --test-threads=1
+      - run: cargo test --workspace --exclude veil-doc --locked --timings
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -187,6 +186,31 @@ jobs:
           path: |
             target/cargo-timings/
             target/build-diagnostics/
+          retention-days: 7
+  document:
+    needs: plan
+    if: needs.plan.outputs.document == 'true'
+    name: Windows document tests and performance
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-document-release-v1
+          save-if: ${{ github.event_name != 'pull_request' }}
+          workspaces: . -> target
+      # Keep the entire document suite, including all 256 convergence cases.
+      - run: cargo test -p veil-doc --release --locked --timings
+      - name: Check document editing performance
+        run: cargo test -p veil-doc --release --locked --test perf -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: document-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/cargo-timings/
           retention-days: 7
   desktop:
     needs: plan
@@ -326,7 +350,19 @@ jobs:
   gate:
     name: ${{ inputs.candidate && 'Candidate validation' || 'CI gate' }}
     if: always()
-    needs: [plan, policy, formatting, javascript, release, rust, desktop, integration, networking]
+    needs:
+      [
+        plan,
+        policy,
+        formatting,
+        javascript,
+        release,
+        rust,
+        document,
+        desktop,
+        integration,
+        networking,
+      ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

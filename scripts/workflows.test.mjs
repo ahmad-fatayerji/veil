@@ -59,6 +59,22 @@ test('the aggregate gate rejects unexpected skips and accepts only explicit omis
   assert.ok(ci.on.schedule.length);
   assert.match(ci.jobs.networking.env.VEIL_NETWORK_MODE, /extended/);
 });
+test('all document tests run in parallel with the rest of the Rust workspace', () => {
+  const { rust, document, javascript } = workflow('ci').jobs;
+  assert.ok(
+    rust.steps.some(
+      (s) => s.run === 'cargo test --workspace --exclude veil-doc --locked --timings',
+    ),
+  );
+  assert.ok(
+    document.steps.some((s) => s.run === 'cargo test -p veil-doc --release --locked --timings'),
+  );
+  assert.ok(document.steps.some((s) => s.run?.includes('--test perf -- --ignored')));
+  assert.equal(
+    javascript.steps.find((s) => s.run === 'pnpm test:release').if,
+    "needs.plan.outputs.release != 'true'",
+  );
+});
 test('signing waits for exact-source validation and stable release excludes feature merges', () => {
   for (const name of ['beta', 'release']) {
     const value = workflow(name);
