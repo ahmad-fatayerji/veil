@@ -2,6 +2,7 @@
 //! (`DocumentWorkspace` in apps/desktop/src/workspace.tsx).
 
 mod document_menu;
+mod search;
 mod sharing;
 mod tab_bar;
 
