@@ -10,8 +10,13 @@ use gpui_component::{
     Disableable,
 };
 
+use std::time::Duration;
+
+use gpui::{prelude::FluentBuilder as _, AnimationExt as _};
+
 use crate::{
     keybinds::Keybinds,
+    motion::{self, Hover},
     theme::{self, Theme},
     ui::{icon, kbd, IconName},
     workspace::{Tab, Workspace},
@@ -39,19 +44,27 @@ impl StartState {
     }
 }
 
-/// The decorative oversized mark, clipped by the launcher.
+/// The decorative oversized mark: inset from every edge and tinted with the
+/// accent, so it reads as part of the theme rather than a cut-off shape.
 fn watermark(theme: &Theme) -> impl IntoElement {
-    let fill = theme.brand_watermark;
-    canvas(
+    let fill = theme.accent.opacity(if theme.dark { 0.07 } else { 0.09 });
+    let mark = canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, _| {
-            // viewBox="38 44 180 168", full height, left at 50% - 50px.
-            let scale = f32::from(bounds.size.height) / 168.;
-            let left = bounds.origin.x + bounds.size.width / 2. - px(50.);
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            // viewBox="38 44 180 168", anchored 50px left of centre as in
+            // 1.x, scaled to fit inside the padding on every side.
+            let pad = (height * 0.08).clamp(32., 64.);
+            let anchor = width / 2. - 50.;
+            let scale = ((height - 2. * pad) / 168.).min((width - anchor - pad) / 180.);
+            if scale <= 0. {
+                return;
+            }
+            let top = (height - 168. * scale) / 2.;
             let at = |x: f32, y: f32| {
                 point(
-                    left + px(scale * (x - 38.)),
-                    bounds.origin.y + px(scale * (y - 44.)),
+                    bounds.origin.x + px(anchor + scale * (x - 38.)),
+                    bounds.origin.y + px(top + scale * (y - 44.)),
                 )
             };
             let mut path = PathBuilder::fill();
@@ -78,80 +91,55 @@ fn watermark(theme: &Theme) -> impl IntoElement {
             }
         },
     )
-    .absolute()
-    .inset_0()
-}
-
-struct CardHover {
-    start: std::time::Instant,
-    from: f32,
-    target: f32,
-}
-
-impl CardHover {
-    fn amount(&self) -> f32 {
-        let t = (self.start.elapsed().as_secs_f32() / 0.12).min(1.);
-        self.target + (self.from - self.target) * (1. - t).powi(3)
-    }
-}
-
-fn card_surface(
-    id: &'static str,
-    theme: &Theme,
-    window: &mut Window,
-    cx: &mut Context<Workspace>,
-) -> gpui::Stateful<gpui::Div> {
-    let hover = window.use_keyed_state(id, cx, |_, _| CardHover {
-        start: std::time::Instant::now(),
-        from: 0.,
-        target: 0.,
-    });
-    let state = hover.read(cx);
-    let amount = state.amount();
-    if amount != state.target {
-        window.request_animation_frame();
-    }
-    div()
-        .id(id)
-        .debug_selector(move || format!("start-{id}"))
-        .border_1()
-        .border_color(theme.border.blend(theme.border_strong.opacity(amount)))
-        .bg(theme.surface.blend(theme.accent.opacity(0.04 * amount)))
-        .on_hover(move |inside, _, cx| {
-            hover.update(cx, |state, cx| {
-                state.from = state.amount();
-                state.target = if *inside { 1. } else { 0. };
-                state.start = std::time::Instant::now();
-                cx.notify();
-            });
-        })
+    .size_full();
+    motion::fade_in("watermark", div().absolute().inset_0().child(mark))
 }
 
 fn card(
-    surface: gpui::Stateful<gpui::Div>,
+    id: &'static str,
     title: &'static str,
     description: &'static str,
     shortcut: String,
     glyph: IconName,
     theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
 ) -> gpui::Stateful<gpui::Div> {
-    surface
+    let hover = Hover::of(id, window, cx);
+    let hovered = hover.hovered(cx);
+    let t = theme.clone();
+    let tile = div()
+        .size(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .with_spring(
+            SharedString::from(format!("{id}-tile")),
+            motion::toward(hovered),
+            move |d, amount: f32| {
+                d.bg(t.accent_soft.blend(t.accent.opacity(amount)))
+                    .child(icon(
+                        glyph,
+                        20.,
+                        t.accent.blend(t.on_accent.opacity(amount)),
+                    ))
+            },
+        );
+    let t = theme.clone();
+    let surface = div()
+        .id(id)
+        .debug_selector(move || format!("start-{id}"))
         .flex()
         .flex_col()
         .gap(px(12.))
         .min_h(px(160.))
         .p(px(16.))
         .rounded(px(8.))
-        .child(
-            div()
-                .size(px(40.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(theme.accent_soft)
-                .child(icon(glyph, 20., theme.accent)),
-        )
+        .border_1()
+        .cursor_pointer()
+        .on_hover(hover.listener())
+        .child(tile)
         .child(
             div()
                 .flex_1()
@@ -171,7 +159,50 @@ fn card(
                         .child(description),
                 ),
         )
-        .child(div().flex().justify_end().child(kbd(shortcut, theme)))
+        .child(div().flex().justify_end().child(kbd(shortcut, theme)));
+    div()
+        .id(SharedString::from(format!("{id}-slot")))
+        .size_full()
+        .child(surface.with_spring(
+            SharedString::from(format!("{id}-surface")),
+            motion::toward(hovered),
+            move |d, amount: f32| {
+                d.border_color(t.border.blend(t.accent.opacity(0.45 * amount)))
+                    .bg(t.surface.blend(t.accent.opacity(0.05 * amount)))
+                    .when(amount > 0.01, |d| d.shadow_md())
+            },
+        ))
+}
+
+/// A start card rising into place, one after another.
+fn entered(card: gpui::Stateful<gpui::Div>, index: u64) -> impl IntoElement {
+    motion::rise_in(
+        ("start-card", index as usize),
+        card,
+        10.,
+        Duration::from_millis(40 * (index + 1)),
+    )
+}
+
+/// The app mark on its tile (the About card's tile).
+pub fn brand_tile(size: f32, theme: &Theme) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(size * 0.225))
+        .bg(theme.brand_tile)
+        .border_1()
+        .border_color(theme.brand_tile_border)
+        .shadow_sm()
+        .child(
+            gpui_component::Icon::default()
+                .path("veil.svg")
+                .size(px(size - 2.))
+                .text_color(theme.brand_glyph),
+        )
 }
 
 fn field(
@@ -217,58 +248,74 @@ pub fn render(
                 2
             })
             .gap(px(16.))
-            .child(
+            .child(entered(
                 card(
-                    card_surface("new", theme, window, cx),
+                    "new",
                     "New document",
                     "Start writing now and share when ready",
                     keybinds.new_document.clone(),
                     IconName::FilePlusCorner,
                     theme,
+                    window,
+                    cx,
                 )
                 .on_click(cx.listener(move |w, _, window, cx| w.start_document(id, window, cx))),
-            )
-            .child(
+                0,
+            ))
+            .child(entered(
                 card(
-                    card_surface("open", theme, window, cx),
+                    "open",
                     "Open document",
                     "Open a Markdown file from your computer",
                     keybinds.open_document.clone(),
                     IconName::FolderOpen,
                     theme,
+                    window,
+                    cx,
                 )
                 .on_click(cx.listener(|w, _, window, cx| w.open(window, cx))),
-            )
-            .child(
+                1,
+            ))
+            .child(entered(
                 card(
-                    card_surface("join", theme, window, cx),
+                    "join",
                     "Join with a link",
                     "Paste an invitation from the host",
                     keybinds.join_document.clone(),
                     IconName::Link2,
                     theme,
+                    window,
+                    cx,
                 )
                 .on_click(cx.listener(move |w, _, _, cx| w.set_join_open(id, true, cx))),
-            )
+                2,
+            ))
             .into_any_element()
     } else {
         let can_join = !tab.start.name.read(cx).value().trim().is_empty()
             && !tab.start.invitation.read(cx).value().trim().is_empty();
-        div()
+        let form = div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .child(
-                div()
-                    .id("join-back")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_color(theme.fg_muted)
-                    .text_size(px(13.))
-                    .child(icon(IconName::ArrowLeft, 16., theme.fg_muted))
-                    .child("Back")
-                    .on_click(cx.listener(move |w, _, _, cx| w.set_join_open(id, false, cx))),
+                div().flex().child(
+                    div()
+                        .id("join-back")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(28.))
+                        .px(px(8.))
+                        .ml(px(-8.))
+                        .rounded(px(6.))
+                        .text_color(theme.fg_muted)
+                        .text_size(px(13.))
+                        .hover(|s| s.bg(theme.hover_fill(1.)).text_color(theme.fg))
+                        .child(icon(IconName::ArrowLeft, 16., theme.fg_muted))
+                        .child("Back")
+                        .on_click(cx.listener(move |w, _, _, cx| w.set_join_open(id, false, cx))),
+                ),
             )
             .child(field(
                 "Invite link",
@@ -306,8 +353,8 @@ pub fn render(
                             .disabled(!can_join || busy)
                             .on_click(cx.listener(move |w, _, window, cx| w.join(id, window, cx))),
                     ),
-            )
-            .into_any_element()
+            );
+        motion::rise_in("join-form", form, 8., Duration::ZERO).into_any_element()
     };
     div()
         .relative()
@@ -327,27 +374,37 @@ pub fn render(
                 .flex_none()
                 .my_auto()
                 .max_w(px(640.))
-                .child(
+                .child(motion::rise_in(
+                    "start-header",
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .mb(px(24.))
+                        .items_center()
+                        .gap(px(16.))
+                        .mb(px(28.))
+                        .child(brand_tile(48., theme))
                         .child(
                             div()
-                                .font_family(theme::FONT_DISPLAY)
-                                .text_size(px(28.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .line_height(gpui::relative(1.2))
-                                .child("Veil"),
-                        )
-                        .child(
-                            div()
-                                .text_color(theme.fg_muted)
-                                .text_size(px(16.))
-                                .child("Shared notes with a private overlay."),
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .font_family(theme::FONT_DISPLAY)
+                                        .text_size(px(28.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .line_height(gpui::relative(1.2))
+                                        .child("Veil"),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(theme.fg_muted)
+                                        .text_size(px(15.))
+                                        .child("Shared notes with a private overlay."),
+                                ),
                         ),
-                )
+                    6.,
+                    Duration::ZERO,
+                ))
                 .child(content),
         )
 }

@@ -5,8 +5,8 @@ mod keybinds;
 mod updates;
 
 use gpui::{
-    div, prelude::FluentBuilder, px, AnyElement, App, AppContext, Context, Entity, FontWeight,
-    Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    div, prelude::FluentBuilder, px, AnimationExt as _, AnyElement, App, AppContext, Context,
+    Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
 };
 use gpui_component::{
@@ -19,6 +19,7 @@ use gpui_component::{
 use crate::{
     app::{self, Prefs},
     hosting::Hosting,
+    motion,
     prefs::{normalize_accent, ThemeChoice},
     theme::{self, Theme},
     ui::{icon, IconName},
@@ -657,25 +658,56 @@ impl SettingsView {
         }
         if accent != "windows" || palette.is_none() {
             let shown = theme::hex(&accent).unwrap_or_else(|| theme::hex(VEIL_BLUE).unwrap());
-            let (label, chevron) = if self.colors_open {
-                ("Hide colors", IconName::ChevronUp)
+            let name: SharedString = if accent.starts_with('#') {
+                accent.to_uppercase().into()
             } else {
-                ("Choose color", IconName::ChevronDown)
+                "Veil blue".into()
             };
-            let toggle = Button::new("accent-disclosure")
-                .w(px(150.))
-                .child(swatch(shown, 16., theme))
-                .child(label)
-                .child(icon(chevron, 16., theme.fg_muted))
+            let open = self.colors_open;
+            // A select-like trigger: same size open or closed.
+            let hover = motion::Hover::of("accent-trigger", window, cx);
+            let t = theme.clone();
+            let chevron = icon(IconName::ChevronDown, 14., theme.fg_muted).with_spring(
+                "accent-chevron",
+                motion::toward(open),
+                |i, v: f32| i.rotate(gpui::Radians(v * std::f32::consts::PI)),
+            );
+            let toggle = div()
+                .id("accent-trigger")
+                .w(px(156.))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .border_1()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .on_hover(hover.listener())
+                .child(swatch(shown, 16., theme).rounded_full())
+                .child(div().flex_1().truncate().child(name))
+                .child(chevron)
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.colors_open = !s.colors_open;
                     cx.notify();
-                }));
+                }))
+                .with_spring(
+                    "accent-trigger",
+                    motion::toward(hover.hovered(cx) || open),
+                    move |d, v: f32| {
+                        let (base, lifted, _) = t.button_fills();
+                        d.bg(base.blend(lifted.opacity(v))).border_color(
+                            t.border_strong
+                                .blend(t.accent.opacity(if open { 0.7 } else { 0. })),
+                        )
+                    },
+                );
             let mut body = div()
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .pb(px(if self.colors_open { 12. } else { 0. }))
+                .pb(px(if self.colors_open { 16. } else { 0. }))
                 .child(
                     row(
                         "Accent color",
@@ -692,27 +724,50 @@ impl SettingsView {
             if self.colors_open {
                 let options = std::iter::once(("veil", VEIL_BLUE))
                     .chain(WINDOWS_COLORS.iter().map(|c| (*c, *c)));
+                let ring = theme.accent;
                 let grid = div()
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .w(px(9. * 28. + 8. * 6.))
+                    .w(px(12. * 30. + 11. * 6.))
                     .children(options.enumerate().map(|(index, (value, color))| {
                         let checked = value == accent;
+                        let fill = theme::hex(color).unwrap_or(theme.accent);
                         let label = if value == "veil" {
                             "Veil blue (default)".to_owned()
                         } else {
                             value.to_uppercase()
                         };
+                        // A 2px ring with a 2px gap marks the choice.
+                        let hover_ring = theme.fg.opacity(0.35);
                         div()
                             .id(("accent", index))
-                            .size(px(28.))
-                            .rounded(px(4.))
-                            .bg(theme::hex(color).unwrap_or(theme.accent))
-                            .border_1()
-                            .border_color(theme.fg.opacity(0.14))
-                            .when(checked, |d| d.border_2().border_color(theme.fg))
-                            .hover(|s| s.border_2().border_color(theme.fg.opacity(0.45)))
+                            .size(px(30.))
+                            .p(px(2.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(if checked { ring } else { ring.opacity(0.) })
+                            .when(!checked, |d| d.hover(move |s| s.border_color(hover_ring)))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(fill)
+                                    .border_1()
+                                    .border_color(theme.fg.opacity(0.12))
+                                    .when(checked, |d| {
+                                        let mark = if fill.l > 0.6 {
+                                            gpui::black()
+                                        } else {
+                                            gpui::white()
+                                        };
+                                        d.child(icon(IconName::Check, 12., mark))
+                                    }),
+                            )
                             .tooltip(move |window, cx| {
                                 gpui_component::tooltip::Tooltip::new(label.clone())
                                     .build(window, cx)
@@ -721,32 +776,68 @@ impl SettingsView {
                                 let _ = s.set_accent(value, window, cx);
                             }))
                     }));
-                body = body
-                    .child(
-                        div()
-                            .px(px(16.))
-                            .debug_selector(|| "accent-grid".into())
-                            .child(grid),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(16.))
-                            .flex_wrap()
-                            .child(muted("Custom color", theme))
-                            .child(
-                                div()
-                                    .w(px(120.))
-                                    .child(Input::new(&self.custom_accent).small()),
-                            )
-                            .children(self.accent_error.map(|e| {
-                                div().text_size(px(13.)).text_color(theme.danger).child(e)
-                            })),
-                    );
+                let typed = self.custom_accent.read(cx).value().trim().to_owned();
+                let preview = crate::prefs::normalize_accent(&typed)
+                    .filter(|v| v.starts_with('#'))
+                    .and_then(|v| theme::hex(&v));
+                body = body.child(motion::rise_in(
+                    "accent-palette",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .mx(px(16.))
+                        .p(px(14.))
+                        .rounded(px(8.))
+                        .bg(theme.surface_sunken)
+                        .child(div().debug_selector(|| "accent-grid".into()).child(grid))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child("Custom"),
+                                )
+                                .child(
+                                    swatch(preview.unwrap_or(theme.surface), 20., theme)
+                                        .rounded_full(),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(120.))
+                                        .child(Input::new(&self.custom_accent).small()),
+                                )
+                                .child(
+                                    Button::new("accent-apply")
+                                        .small()
+                                        .label("Apply")
+                                        .disabled(typed.is_empty())
+                                        .on_click(cx.listener(|s, _, window, cx| {
+                                            let value =
+                                                s.custom_accent.read(cx).value().trim().to_owned();
+                                            let _ = s.set_accent(&value, window, cx);
+                                        })),
+                                )
+                                .children(self.accent_error.map(|e| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .text_size(px(13.))
+                                        .text_color(theme.danger)
+                                        .child(icon(IconName::CircleAlert, 14., theme.danger))
+                                        .child(e)
+                                })),
+                        ),
+                    -6.,
+                    std::time::Duration::ZERO,
+                ));
             }
-            let _ = window;
             rows.push(body.into_any_element());
         }
         rows
