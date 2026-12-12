@@ -342,29 +342,24 @@ fn overlay_formatting_follows_preference_and_selection(cx: &mut TestAppContext) 
     h.overlay.update(&mut main, |o, cx| o.set_visible(true, cx));
     let mut cx = VisualTestContext::from_window(h.overlay_window, &main);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("toolbar-Bold").is_some());
+    // No toolbar row, even with the old default (Toolbar) saved.
+    assert!(cx.debug_bounds("toolbar-Bold").is_none());
     let editor = h
         .view
         .read_with(&cx, |view, _| view.editor().unwrap().clone());
     cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
     cx.simulate_input("select me");
-    h.overlay
-        .update(&mut cx, |o, cx| {
-            o.update(|s| s.formatting = Formatting::Bubble, cx)
-        })
-        .unwrap();
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("toolbar-Bold").is_none());
     cx.simulate_keystrokes("ctrl-a");
     cx.run_until_parked();
     assert!(cx.debug_bounds("selection-toolbar").is_some());
+    assert!(cx.debug_bounds("selection-more").is_some());
     h.overlay
         .update(&mut cx, |o, cx| {
             o.update(|s| s.formatting = Formatting::None, cx)
         })
         .unwrap();
     cx.run_until_parked();
-    assert!(cx.debug_bounds("toolbar-Bold").is_none());
+    assert!(cx.debug_bounds("selection-toolbar").is_none());
 }
 
 /// A selected document long enough to scroll, the main editor focused.

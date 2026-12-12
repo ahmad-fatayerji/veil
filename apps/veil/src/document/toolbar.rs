@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
+    Sizable as _,
 };
 use veil_doc::{BlockKind, Mark};
 use veil_editor::{Command, Editor, EditorMode};
@@ -221,19 +222,9 @@ pub fn render(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    toolbar(editor, theme, window, cx, false)
-}
-
-pub(crate) fn toolbar(
-    editor: &Entity<Editor>,
-    theme: &Theme,
-    window: &Window,
-    cx: &App,
-    overlay: bool,
-) -> impl IntoElement {
     let width = f32::from(window.viewport_size().width);
-    let compact = width <= if overlay { 420. } else { COMPACT_WIDTH };
-    let narrow = if overlay { width < 330. } else { width < 560. };
+    let compact = width <= COMPACT_WIDTH;
+    let narrow = width < 560.;
     let state = ToolbarState::of(editor.read(cx));
     let level = state.level();
     let mode = editor.read(cx).mode();
@@ -242,13 +233,7 @@ pub(crate) fn toolbar(
     let menu_theme = theme.clone();
     let style_button = Button::new("text-style")
         .ghost()
-        .w(px(if narrow {
-            84.
-        } else if overlay {
-            102.
-        } else {
-            128.
-        }))
+        .w(px(if narrow { 84. } else { 128. }))
         .justify_between()
         .text_size(px(13.))
         .label(if narrow && level != 0 {
@@ -341,12 +326,12 @@ pub(crate) fn toolbar(
         );
     div()
         .flex_shrink_0()
-        .min_h(px(if overlay { 34. } else { 44. }))
-        .py(px(if overlay { 2. } else { 6. }))
-        .px(px(if overlay { 6. } else { 12. }))
+        .min_h(px(44.))
+        .py(px(6.))
+        .px(px(12.))
         .border_b_1()
         .border_color(theme.border)
-        .when(!overlay, |d| d.bg(theme.surface))
+        .bg(theme.surface)
         .child(
             div()
                 .flex()
@@ -356,18 +341,21 @@ pub(crate) fn toolbar(
                 .child(style_button)
                 .when(!narrow, |d| d.child(separator(theme, 20.)))
                 .children(INLINE.iter().map(|tool| {
-                    tool_button(tool, state.is_pressed(tool.label), editor, theme, overlay)
+                    tool_button(tool, state.is_pressed(tool.label), editor, theme, false)
                 }))
                 .when(!compact, |d| {
                     d.child(separator(theme, 20.))
                         .children(BLOCK.iter().map(|tool| {
-                            tool_button(tool, state.is_pressed(tool.label), editor, theme, overlay)
+                            tool_button(tool, state.is_pressed(tool.label), editor, theme, false)
                         }))
                 })
                 .when(compact, |d| d.child(div().ml_auto().child(more)))
-                .when(!overlay, |d| d.child(mode_switch)),
+                .child(mode_switch),
         )
 }
+
+/// The bubble's width, for centring it on the selection.
+const BUBBLE_WIDTH: f32 = 148.;
 
 /// Selection actions float above the text and stay inside the overlay.
 pub(crate) fn bubble(
@@ -398,14 +386,75 @@ pub(crate) fn bubble(
         start.y - px(6.)
     };
     let state = ToolbarState::of(e);
+    let level = state.level();
+    let pressed = state.pressed.clone();
+    let more_editor = editor.clone();
+    let menu_theme = theme.clone();
+    // Headings and the block commands, so the bubble stays small enough
+    // for the smallest overlay.
+    let more = div()
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(
+            Button::new("selection-more")
+                .ghost()
+                .xsmall()
+                .icon(icon(IconName::Ellipsis, 14., theme.fg_muted))
+                .tooltip("More formatting")
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (value, label, shortcut) in TEXT_STYLES {
+                        let editor = more_editor.clone();
+                        let current = value == level;
+                        let theme = menu_theme.clone();
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(16.))
+                                    .child(label)
+                                    .when(!current, |d| d.child(kbd(shortcut, &theme)))
+                            })
+                            .checked(current)
+                            .on_click(move |_, window, cx| {
+                                let kind = if value == 0 {
+                                    BlockKind::Paragraph
+                                } else {
+                                    BlockKind::Heading(value)
+                                };
+                                run(&editor, Command::SetBlock(kind), window, cx)
+                            }),
+                        );
+                    }
+                    menu = menu.separator();
+                    for tool in &BLOCK {
+                        let editor = more_editor.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(tool.label)
+                                .icon(gpui_component::Icon::new(tool.icon))
+                                .checked(pressed.contains(&tool.label))
+                                .on_click(move |_, window, cx| {
+                                    run(&editor, (tool.command)(), window, cx)
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        )
+        .debug_selector(|| "selection-more".into());
     let buttons = div()
         .id("selection-toolbar")
         .debug_selector(|| "selection-toolbar".into())
         .occlude()
         .flex()
         .items_center()
-        .p(px(4.))
-        .rounded(px(7.))
+        .gap(px(1.))
+        .p(px(3.))
+        .rounded(px(8.))
         .shadow_md()
         .bg(theme.surface_raised)
         .border_1()
@@ -415,16 +464,17 @@ pub(crate) fn bubble(
                 .iter()
                 .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
         )
-        .child(separator(theme, 18.))
-        .children(
-            BLOCK[..4]
-                .iter()
-                .map(|t| tool_button(t, state.is_pressed(t.label), editor, theme, true)),
-        );
+        .child(separator(theme, 16.))
+        .child(more);
+    // About as wide as the four marks, the separator and ⋯.
+    let half = px(BUBBLE_WIDTH / 2.);
+    let x = (x - half)
+        .max(px(4.))
+        .min(window.viewport_size().width - half * 2. - px(4.));
     Some(
         gpui::deferred(
             gpui::anchored()
-                .position(gpui::point(x - px(116.), y))
+                .position(gpui::point(x, y))
                 .anchor(if below {
                     gpui::Anchor::TopLeft
                 } else {

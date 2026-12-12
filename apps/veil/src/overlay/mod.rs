@@ -1071,9 +1071,6 @@ impl OverlayView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .when(controls == Formatting::Toolbar, |d| {
-                    d.child(toolbar::toolbar(editor, theme, window, cx, true))
-                })
                 .child(
                     div().flex_1().min_h_0().child(
                         editor
@@ -1081,7 +1078,9 @@ impl OverlayView {
                             .cached(gpui::StyleRefinement::default().size_full()),
                     ),
                 )
-                .when(controls == Formatting::Bubble, |d| {
+                // The overlay has no toolbar row: a saved Toolbar choice
+                // means the selection bubble.
+                .when(controls != Formatting::None, |d| {
                     d.children(toolbar::bubble(editor, theme, window, cx))
                 })
                 .into_any_element()
