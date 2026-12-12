@@ -366,3 +366,71 @@ fn overlay_formatting_follows_preference_and_selection(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(cx.debug_bounds("toolbar-Bold").is_none());
 }
+
+/// A selected document long enough to scroll, the main editor focused.
+fn long_document(h: &Harness, cx: &mut VisualTestContext) {
+    new_document(h, cx);
+    let doc = h
+        .workspace
+        .read_with(cx, |w, _| w.selected().unwrap().doc.clone());
+    let markdown: String = (0..300).map(|i| format!("line {i}\n\n")).collect();
+    veil_doc::load_markdown(&doc, &markdown, "t.md");
+    h.workspace.update_in(cx, |w, window, cx| {
+        let handle = w.selected().unwrap().editor.focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn overlay_scroll(h: &Harness, cx: &mut VisualTestContext) -> gpui::Pixels {
+    // Paint the overlay so a pending reveal is applied.
+    cx.update_window(h.overlay_window, |_, window, _| window.refresh())
+        .unwrap();
+    cx.run_until_parked();
+    h.view
+        .read_with(cx, |view, cx| view.editor().unwrap().read(cx).scroll_top())
+}
+
+#[gpui::test]
+fn landing_on_a_match_scrolls_the_overlay(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    long_document(&h, cx);
+    assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("line 250");
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+    assert!(overlay_scroll(&h, cx) > gpui::px(0.));
+}
+
+#[gpui::test]
+fn stepping_does_not_scroll_the_overlay(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    long_document(&h, cx);
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("line 2");
+    cx.simulate_keystrokes("enter enter");
+    cx.run_until_parked();
+    assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
+}
+
+#[gpui::test]
+fn overlay_skips_reveal_in_other_mode(cx: &mut TestAppContext) {
+    let (h, mut cx) = open(cx);
+    let cx = &mut cx;
+    long_document(&h, cx);
+    h.view.update(cx, |view, cx| {
+        let editor = view.editor().unwrap().clone();
+        editor.update(cx, |e, cx| {
+            e.set_mode(veil_editor::EditorMode::Markdown, cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("line 250");
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+    assert_eq!(overlay_scroll(&h, cx), gpui::px(0.));
+}
