@@ -152,6 +152,11 @@ impl NativeWindow {
         imp::set_visible(self.0, on)
     }
 
+    /// Keep a protected overlay composed while removing it from view and input.
+    pub fn set_overlay_cloaked(&self, on: bool) -> Result<(), PlatformError> {
+        imp::set_overlay_cloaked(self.0, on)
+    }
+
     pub fn is_visible(&self) -> bool {
         imp::is_visible(self.0)
     }
@@ -401,6 +406,26 @@ mod imp {
         }
     }
 
+    pub fn set_overlay_cloaked(raw: isize, on: bool) -> Result<(), PlatformError> {
+        use windows::Win32::{
+            Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK},
+            UI::Input::KeyboardAndMouse::EnableWindow,
+        };
+        let value = i32::from(on);
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd(raw),
+                DWMWA_CLOAK,
+                (&raw const value).cast(),
+                std::mem::size_of_val(&value) as u32,
+            )
+            .map_err(PlatformError::native)?;
+            // Cloaking alone leaves WS_VISIBLE set and can retain keyboard focus.
+            let _ = EnableWindow(hwnd(raw), !on);
+        }
+        Ok(())
+    }
+
     pub fn set_visible(raw: isize, on: bool) -> Result<(), PlatformError> {
         use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
         unsafe {
@@ -597,6 +622,10 @@ mod imp {
     pub fn bounds(_: isize) -> Result<Rect, PlatformError> {
         unsupported()
     }
+    pub fn set_overlay_cloaked(_: isize, _: bool) -> Result<(), PlatformError> {
+        unsupported()
+    }
+
     pub fn set_visible(_: isize, _: bool) -> Result<(), PlatformError> {
         unsupported()
     }
