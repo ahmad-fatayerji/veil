@@ -1,0 +1,51 @@
+[package]
+name = "veil"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+name = "veil_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "veil"
+path = "src/main.rs"
+
+[dependencies]
+discord-rich-presence = "1.1.0"
+reqwest = { version = "0.13", default-features = false, features = ["stream", "json", "rustls-no-provider"] }
+base64 = "0.22"
+minisign-verify = "0.2.5"
+semver = "1"
+httpdate = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+time = { version = "0.3", features = ["parsing"] }
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+gpui-component = "=0.13.0"
+gpui-kit-assets = "=0.13.0"
+veil-doc = { path = "../../crates/veil-doc" }
+veil-net = { path = "../../crates/veil-net" }
+veil-editor = { path = "../../crates/veil-editor" }
+veil-platform = { path = "../../crates/veil-platform" }
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+rfd = "0.16"
+futures = "0.3"
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+veil-net = { path = "../../crates/veil-net", features = ["testing"] }
+veil-protocol = { path = "../../crates/veil-protocol" }
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
