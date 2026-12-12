@@ -1,0 +1,58 @@
+[package]
+name = "veil-setup"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Veil's setup and uninstaller for Windows"
+
+[[bin]]
+name = "veil-setup"
+path = "src/main.rs"
+
+[lib]
+name = "veil_setup"
+path = "src/lib.rs"
+
+[features]
+# Embeds veil-desktop.exe and the uninstaller (see build.rs). Without it,
+# the binary is the uninstaller.
+payload = ["dep:zstd"]
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+gpui-component = "=0.13.0"
+gpui-kit-assets = "=0.13.0"
+veil-theme = { path = "../../crates/veil-theme" }
+futures = "0.3"
+semver = "1"
+tempfile = "3"
+zstd = { version = "0.13", optional = true }
+dirs = "7"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_Security_Credentials",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+semver = "1"
+zstd = { version = "0.13", optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+
+[dev-dependencies]
+veil-net = { path = "../../crates/veil-net" }
