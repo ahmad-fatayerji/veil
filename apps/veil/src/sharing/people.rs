@@ -20,14 +20,14 @@ use crate::{
     motion::{self, Hover},
     theme::{self, Theme},
     ui::ButtonExt as _,
-    ui::{callout, dot, icon, Disclosure, IconButton, IconName, Tone},
+    ui::{callout, chip, dot, icon, Disclosure, IconButton, IconName, Tone},
     workspace::{Connection, Tab, Workspace},
 };
 
 /// `activityLabels`.
 pub fn activity_label(activity: Activity) -> &'static str {
     match activity {
-        Activity::Typing => "Typing…",
+        Activity::Typing => "Typingâ€¦",
         Activity::Selecting => "Selecting text",
         Activity::Document => "In document",
         Activity::Away => "Away from document",
@@ -269,7 +269,7 @@ pub fn requests(
                         div()
                             .text_size(px(12.))
                             .text_color(theme.fg_muted)
-                            .child("Names are chosen by guests and aren’t verified."),
+                            .child("Names are chosen by guests and arenâ€™t verified."),
                     ),
             )
             .child(
@@ -331,46 +331,313 @@ fn presence(person: &Participant, theme: &Theme) -> gpui::AnyElement {
     }
 }
 
-fn status(connection: Connection, hosted: bool) -> (&'static str, Tone) {
-    match connection {
-        Connection::Local => ("Sharing is paused", Tone::Neutral),
-        Connection::Sharing => ("Waiting for people to join", Tone::Accent),
-        Connection::Connected if hosted => ("People are connected", Tone::Success),
-        Connection::Connected => ("Connected to the host", Tone::Success),
-        Connection::Connecting => ("Connecting…", Tone::Warning),
-        Connection::Disconnected => ("Disconnected", Tone::Danger),
-    }
+fn participant_row(person: &Participant, you: bool, host: bool, theme: &Theme) -> gpui::Div {
+    let away = !you && person.activity == Activity::Away;
+    let name = person.name.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .py(px(9.))
+        .child(avatar(person, false, theme).when(away, |d| d.opacity(0.55)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .id(("person", person.peer_id))
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(14.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(name.clone())
+                                .managed_tooltip(move |window, cx| {
+                                    Tooltip::new(name.clone()).build(window, cx)
+                                }),
+                        )
+                        .when(you && person.name != "You", |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .text_color(theme.fg_muted)
+                                    .child("(you)"),
+                            )
+                        }),
+                )
+                .when(!you, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(theme.fg_muted)
+                            .child(presence(person, theme))
+                            .child(activity_label(person.activity)),
+                    )
+                }),
+        )
+        .when(host, |d| d.child(chip("Host", theme)))
 }
 
-fn detail(label: &'static str, value: impl IntoElement, theme: &Theme) -> impl IntoElement {
+/// The invite action stays available while a long participant list scrolls.
+fn invite_controls(
+    tab: &Tab,
+    busy: bool,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Option<gpui::Div> {
+    let session = tab.session.as_ref().filter(|s| s.hosted)?;
+    let id = tab.id;
+    let paused = session.link.is_none();
+    let options = Button::new("people-options")
+        .off(busy, theme)
+        .on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx)));
+    let controls = div().flex().flex_col().gap(px(9.));
+    if paused {
+        return Some(
+            controls
+                .child(
+                    options
+                        .primary()
+                        .sized()
+                        .w_full()
+                        .icon(icon(IconName::Link2, 16., theme.on_accent))
+                        .label("Share again"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.fg_muted)
+                        .child("Invites are paused."),
+                ),
+        );
+    }
+    let copied = window.use_keyed_state(("people-copied", tab.doc.peer_id()), cx, |_, _| false);
+    let done = *copied.read(cx);
+    let copy = Button::new("people-copy")
+        .primary()
+        .sized()
+        .flex_1()
+        .icon(icon(
+            if done {
+                IconName::Check
+            } else {
+                IconName::Link2
+            },
+            16.,
+            theme.on_accent,
+        ))
+        .label(if done {
+            "Link copied"
+        } else {
+            "Copy invite link"
+        })
+        .off(busy, theme)
+        .on_click(cx.listener(move |w, _, _, cx| {
+            w.copy_invite(id, true, cx);
+            copied.update(cx, |copied, cx| {
+                if *copied {
+                    return;
+                }
+                *copied = true;
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1500))
+                        .await;
+                    let _ = this.update(cx, |copied, cx| {
+                        *copied = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        }));
+    let (glyph, access) = match session.join_mode {
+        JoinMode::Auto => (IconName::Globe, "Anyone with the link can join"),
+        JoinMode::Approval => (IconName::ShieldCheck, "You approve each request"),
+    };
+    Some(
+        controls
+            .child(
+                div().flex().items_center().gap(px(8.)).child(copy).child(
+                    options
+                        .size(px(32.))
+                        .rounded(px(6.))
+                        .icon(icon(IconName::Settings, 16., theme.fg))
+                        .accessibility_label("Sharing options")
+                        .tooltip("Sharing options"),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .text_size(px(12.))
+                    .text_color(theme.fg_muted)
+                    .child(icon(glyph, 14., theme.fg_muted))
+                    .child(access),
+            )
+            .when(!session.pending.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.accent)
+                        .child(format!("{} waiting for approval", session.pending.len())),
+                )
+            }),
+    )
+}
+
+fn detail(label: &'static str, value: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
     div()
         .flex()
         .items_center()
         .justify_between()
         .gap(px(12.))
-        .child(div().text_color(theme.fg_muted).child(label))
-        .child(value)
+        .child(div().flex_none().text_color(theme.fg_muted).child(label))
+        .child(div().min_w_0().truncate().child(value.into()))
 }
 
-/// Whether the invite was just copied: the Copy glyph shows a check for a
-/// moment.
-fn copied_state(window: &mut Window, cx: &mut gpui::App) -> gpui::Entity<bool> {
-    window.use_keyed_state("people-copied", cx, |_, _| false)
-}
-
-/// `PeoplePanel`: the session, the invite, everyone in the document and the
-/// connection.
-/// A small label above a panel section.
-fn section_label(text: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
-    div()
+/// Connection information and less frequent actions live below the roster.
+fn session_footer(
+    tab: &Tab,
+    workspace: &Workspace,
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> gpui::Div {
+    let id = tab.id;
+    let session = tab.session.as_ref();
+    let hosted = session.is_some_and(|s| s.hosted);
+    let active_link = session.is_some_and(|s| s.hosted && s.link.is_some());
+    let online = session.is_some_and(|s| s.service_online);
+    let connection = workspace.connection(id);
+    let (label, color) = match connection {
+        Connection::Local => ("Paused", theme.fg_muted),
+        Connection::Sharing if !online => ("Service offline", theme.warning),
+        Connection::Sharing => ("Sharing", theme.accent),
+        Connection::Connected => ("Connected", theme.success),
+        Connection::Connecting => ("Connecting", theme.warning),
+        Connection::Disconnected => ("Disconnected", theme.danger),
+    };
+    let open = workspace.share.details_open;
+    let busy = workspace.share_busy();
+    let reconnect = hosted || connection != Connection::Connected;
+    let urgent = connection == Connection::Disconnected || (active_link && !online);
+    let status = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
         .text_size(px(12.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.fg_muted)
-        .child(text.into())
+        .child(dot(color, 6.))
+        .child(label);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .border_t_1()
+        .border_color(theme.border)
+        .px(px(16.))
+        .py(px(12.))
+        .bg(theme.bg)
+        .child(
+            Disclosure::new("connection-details", "Session details", open)
+                .trailing(status)
+                .on_toggle(cx.listener(move |w, _, _, cx| {
+                    w.share.details_open = !open;
+                    cx.notify();
+                })),
+        )
+        .when(open, |d| {
+            let facts = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .child(detail(
+                    "Your role",
+                    if hosted { "Host" } else { "Guest" },
+                    theme,
+                ))
+                .when(hosted && !workspace.share.hosting_summary.is_empty(), |d| {
+                    d.child(detail(
+                        "Server",
+                        workspace.share.hosting_summary.clone(),
+                        theme,
+                    ))
+                })
+                .child(detail(
+                    "Sharing service",
+                    if online { "Available" } else { "Unavailable" },
+                    theme,
+                ))
+                .child(detail("Route", "Direct, relay if needed", theme));
+            d.child(motion::rise_in(
+                "connection-body",
+                facts,
+                -4.,
+                Duration::ZERO,
+            ))
+        })
+        .when(
+            urgent && active_link && connection == Connection::Connected,
+            |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.warning)
+                        .child("Sharing service unavailable"),
+                )
+            },
+        )
+        .when(urgent || (open && reconnect), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("reconnect")
+                            .slim()
+                            .icon(icon(IconName::RefreshCw, 14., theme.fg))
+                            .label("Reconnect")
+                            .off(busy, theme)
+                            .on_click(
+                                cx.listener(move |w, _, window, cx| w.reconnect(id, window, cx)),
+                            ),
+                    )
+                    .when(open && active_link, |d| {
+                        d.child(
+                            Button::new("people-stop")
+                                .ghost()
+                                .slim()
+                                .text_color(theme.danger)
+                                .label("Stop sharing")
+                                .tooltip("Stop new joins and keep current collaborators connected")
+                                .disabled(busy)
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.stop_sharing(id, window, cx)
+                                })),
+                        )
+                    }),
+            )
+        })
 }
 
-/// `PeoplePanel`: where the session stands, how people get in, who is here
-/// and the connection.
 pub fn panel(
     tab: &Tab,
     workspace: &Workspace,
@@ -378,436 +645,73 @@ pub fn panel(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let id = tab.id;
-    let busy = workspace.share_busy();
     let local = tab.doc.peer_id();
-    let session = tab.session.as_ref();
-    let hosted = session.is_some_and(|s| s.hosted);
-    let link = session.and_then(|s| s.link.clone());
-    let waiting = session.filter(|s| s.hosted).map_or(0, |s| s.pending.len());
-    let details_open = workspace.share.details_open;
-    let connection = workspace.connection(id);
-    let (status_label, tone) = status(connection, hosted);
+    let hosted = tab.session.as_ref().is_some_and(|s| s.hosted);
     let people = people(tab, cx);
-    let others = people.iter().filter(|p| p.peer_id != local).count();
-
-    // ── The session: role, live status, and the facts that matter. ──────
-    let color = tone.color(theme);
-    let marker = dot(color, 6.);
-    let marker = if tone == Tone::Warning {
-        marker
-            .with_animation(
-                "status-pulse",
-                Animation::new(Duration::from_millis(1200))
-                    .repeat()
-                    .with_easing(gpui::pulsating_between(0.35, 1.)),
-                |d, t| d.opacity(t),
-            )
-            .into_any_element()
-    } else {
-        marker.into_any_element()
-    };
-    let fact = |label: &'static str, value: SharedString, theme: &Theme| {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.))
-            .text_size(px(12.))
-            .child(div().flex_none().text_color(theme.fg_muted).child(label))
-            .child(div().min_w_0().truncate().child(value))
-    };
-    let host_name = people
-        .iter()
-        .find(|p| p.is_host)
-        .map(|p| SharedString::from(p.name.clone()));
-    let mut facts = div().flex().flex_col().gap(px(8.));
-    if hosted {
-        facts = facts.child(fact(
-            "Server",
-            workspace.share.hosting_summary.clone(),
-            theme,
-        ));
-        if let Some(session) = session.filter(|s| s.link.is_some()) {
-            facts = facts.child(fact(
-                "Who can join",
-                match session.join_mode {
-                    JoinMode::Auto => "Anyone with the link",
-                    JoinMode::Approval => "People you approve",
-                }
-                .into(),
-                theme,
-            ));
-        }
-        if waiting > 0 {
-            facts = facts.child(fact("Waiting to join", format!("{waiting}").into(), theme));
-        }
-    } else if let Some(name) = host_name {
-        facts = facts.child(fact("Host", name, theme));
-    }
-    let actions = hosted.then(|| {
-        let paused = link.is_none();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .pt(px(12.))
-            .border_t_1()
-            .border_color(theme.border)
-            .child(
-                Button::new("people-options")
-                    .slim()
-                    .when(paused, |b| b.primary())
-                    .icon(icon(
-                        if paused {
-                            IconName::Link2
-                        } else {
-                            IconName::Settings
-                        },
-                        14.,
-                        if paused { theme.on_accent } else { theme.fg },
-                    ))
-                    .label(if paused { "Share again" } else { "Options" })
-                    .off(busy, theme)
-                    .on_click(cx.listener(move |w, _, window, cx| w.request_share(id, window, cx))),
-            )
-            .when(!paused, |d| {
-                d.child(
-                    Button::new("people-stop")
-                        .ghost()
-                        .slim()
-                        .text_color(theme.danger)
-                        .icon(icon(IconName::Link2Off, 14., theme.danger))
-                        .label("Stop sharing")
-                        .disabled(busy)
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.stop_sharing(id, window, cx)),
-                        ),
-                )
-            })
-    });
-    let summary = div()
+    let heading = div()
         .flex()
-        .flex_col()
-        .gap(px(12.))
-        .p(px(12.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface)
+        .items_center()
+        .gap(px(8.))
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .size(px(36.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(theme.surface.blend(color.opacity(0.14)))
-                        .child(icon(
-                            if hosted {
-                                IconName::Radio
-                            } else {
-                                IconName::Users
-                            },
-                            18.,
-                            if tone == Tone::Neutral {
-                                theme.fg_muted
-                            } else {
-                                color
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(if hosted {
-                                    "You’re hosting"
-                                } else {
-                                    "You joined as a guest"
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_size(px(12.))
-                                .text_color(theme.fg_muted)
-                                .child(marker)
-                                .child(div().min_w_0().truncate().child(status_label)),
-                        ),
-                ),
+                .text_size(px(16.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("People"),
         )
-        .child(facts)
-        .children(actions);
-
-    // ── The invite. ───────────────────────────────────────────────────────
-    let invite = hosted.then_some(()).and(link.clone()).map(|link| {
-        let copied = copied_state(window, cx);
-        let done = *copied.read(cx);
-        let handle = cx.entity().downgrade();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(section_label("Invite link", theme))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .h(px(36.))
-                    .pl(px(10.))
-                    .pr(px(4.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface_sunken)
-                    .text_size(px(12.))
-                    .child(icon(IconName::Link2, 14., theme.fg_muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(theme::FONT_MONO)
-                            .text_color(theme.fg_muted)
-                            .child(SharedString::from(link)),
-                    )
-                    .child(
-                        IconButton::new(
-                            "people-copy",
-                            if done {
-                                IconName::Check
-                            } else {
-                                IconName::Copy
-                            },
-                        )
-                        .small()
-                        .when(done, |b| b.color(theme.success))
-                        .tooltip(if done { "Copied" } else { "Copy invite link" })
-                        .disabled(busy)
-                        .on_click(move |_, _, cx| {
-                            let _ = handle.update(cx, |w, cx| w.copy_invite(id, true, cx));
-                            copied.update(cx, |copied, cx| {
-                                *copied = true;
-                                cx.notify();
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor()
-                                        .timer(Duration::from_millis(1500))
-                                        .await;
-                                    let _ = this.update(cx, |copied, cx| {
-                                        *copied = false;
-                                        cx.notify();
-                                    });
-                                })
-                                .detach();
-                            });
-                        }),
-                    ),
-            )
-    });
-
-    // ── Everyone here. ────────────────────────────────────────────────────
+        .child(chip(people.len().to_string(), theme).rounded_full())
+        .child(div().flex_1())
+        .child(
+            IconButton::new("people-close", IconName::X)
+                .small()
+                .tooltip("Hide people")
+                .on_click(cx.listener(|w, _, _, cx| w.toggle_people(false, cx))),
+        );
+    let header = div()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .p(px(16.))
+        .flex_shrink_0()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(heading)
+        .children(invite_controls(
+            tab,
+            workspace.share_busy(),
+            theme,
+            window,
+            cx,
+        ));
     let rows = people.iter().enumerate().map(|(index, person)| {
         let you = person.peer_id == local;
-        // Presence reports can lag on your own entry; your role is certain.
         let host = if you { hosted } else { person.is_host };
-        let away = !you && person.activity == Activity::Away;
-        let line: gpui::AnyElement = if you {
-            div()
-                .child(if host { "Host" } else { "Guest" })
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(presence(person, theme))
-                .child(if host {
-                    SharedString::from(format!("Host · {}", activity_label(person.activity)))
-                } else {
-                    SharedString::from(activity_label(person.activity))
-                })
-                .into_any_element()
-        };
-        let row = div()
-            .id(("person", person.peer_id))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .py(px(6.))
-            .px(px(8.))
-            .mx(px(-8.))
-            .rounded(px(6.))
-            .hover(|s| s.bg(theme.hover_fill(1.)))
-            .child(avatar(person, false, theme).when(away, |d| d.opacity(0.55)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(6.))
-                            .text_size(px(14.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(SharedString::from(person.name.clone())),
-                            )
-                            .when(you, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(12.))
-                                        .font_weight(gpui::FontWeight::NORMAL)
-                                        .text_color(theme.fg_muted)
-                                        .child("You"),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.fg_muted)
-                            .text_size(px(12.))
-                            .child(line),
-                    ),
-            );
         motion::rise_in(
             ("person-enter", person.peer_id),
-            row,
+            participant_row(person, you, host, theme),
             6.,
             Duration::from_millis(30 * index.min(6) as u64),
         )
     });
-    // Alone in a shared document: say what happens next.
-    let empty = (others == 0).then(|| {
-        div()
-            .flex()
-            .items_start()
-            .gap(px(10.))
-            .mt(px(4.))
-            .p(px(12.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(12.))
-            .text_color(theme.fg_muted)
-            .child(
-                div()
-                    .pt(px(1.))
-                    .child(icon(IconName::UserPlus, 14., theme.fg_muted)),
-            )
-            .child(div().flex_1().child(if hosted {
-                "No one else is here yet. People appear as they open your invite link."
-            } else {
-                "No one else is here yet."
-            }))
-    });
-    let everyone = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(section_label(format!("In this document · {}", people.len()), theme).mb(px(4.)))
-        .children(rows)
-        .children(empty);
-
-    // ── The connection, folded away. ──────────────────────────────────────
-    let service_online = session.is_some_and(|s| s.service_online);
-    let reconnectable = hosted || connection != Connection::Connected;
-    let details = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .text_size(px(13.))
-        .child(
-            Disclosure::new("connection-details", "Connection", details_open).on_toggle(
-                cx.listener(move |w, _, _, cx| {
-                    w.share.details_open = !details_open;
-                    cx.notify();
-                }),
-            ),
+    let roster = div()
+        .id("people-roster")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(16.))
+        .py(px(8.))
+        .when(
+            workspace.connection(tab.id) == Connection::Disconnected && !hosted,
+            |d| {
+                d.child(callout(
+                    Tone::Danger,
+                    div()
+                        .whitespace_normal()
+                        .child("Disconnected from the host. Your copy stays open."),
+                    theme,
+                ))
+            },
         )
-        .when(details_open, |d| {
-            d.child(motion::rise_in(
-                "connection-body",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .p(px(12.))
-                    .rounded(px(8.))
-                    .bg(theme.surface_sunken)
-                    .child(detail(
-                        "Sharing service",
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(dot(
-                                if service_online {
-                                    theme.success
-                                } else {
-                                    theme.danger
-                                },
-                                6.,
-                            ))
-                            .child(if service_online {
-                                "Available"
-                            } else {
-                                "Unavailable"
-                            }),
-                        theme,
-                    ))
-                    .child(detail("Route", div().child("Direct, relay if needed"), theme))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.fg_muted)
-                            .child(
-                                "Direct connections are tried first. A relay is used automatically when a direct path isn’t possible.",
-                            ),
-                    )
-                    .when(reconnectable, |d| {
-                        d.child(
-                            div().child(
-                                Button::new("reconnect")
-                                    .slim()
-                                    .icon(icon(IconName::RefreshCw, 14., theme.fg))
-                                    .label("Reconnect")
-                                    .off(busy, theme)
-                                    .on_click(cx.listener(move |w, _, window, cx| {
-                                        w.reconnect(id, window, cx)
-                                    })),
-                            ),
-                        )
-                    }),
-                -4.,
-                Duration::ZERO,
-            ))
-        });
-
+        .children(rows);
     let body = div()
         .id("people-panel")
         .debug_selector(|| "people-panel".into())
@@ -816,40 +720,11 @@ pub fn panel(
         .h_full()
         .flex()
         .flex_col()
-        .gap(px(20.))
-        .p(px(16.))
         .border_l_1()
         .border_color(theme.border)
         .bg(theme.bg)
-        .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("People"),
-                )
-                .child(
-                    IconButton::new("people-close", IconName::X)
-                        .small()
-                        .tooltip("Hide people")
-                        .on_click(cx.listener(|w, _, _, cx| w.toggle_people(false, cx))),
-                ),
-        )
-        .child(summary)
-        .children(invite)
-        .child(everyone)
-        .when(connection == Connection::Disconnected && !hosted, |d| {
-            d.child(callout(
-                Tone::Danger,
-                "You’re disconnected from the host. Your copy stays open.",
-                theme,
-            ))
-        })
-        .child(details);
+        .child(header)
+        .child(roster)
+        .child(session_footer(tab, workspace, theme, cx).flex_shrink_0());
     motion::slide_in_x("people-panel-enter", body, 24.)
 }
