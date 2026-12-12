@@ -89,6 +89,9 @@ try {
   # A passive update with no recorded install path must not perform a fresh install.
   Invoke-Setup $Installer '/P /UPDATE /R /ARGS' 2
   Assert-Equal (Test-Path -LiteralPath $exe) $false 'No fallback install'
+  Write-PreviewValue $location '' $directory
+  Invoke-Setup $Installer '/P /UPDATE /R /ARGS' 2
+  Assert-Equal (Test-Path -LiteralPath $exe) $false 'Stale registry entry'
   Invoke-Setup $Installer '/S'
   Assert-Identity
   Assert-Equal (Read-PreviewValue $run 'Veil') $null 'Startup off on fresh install'
@@ -114,6 +117,12 @@ try {
     Invoke-Setup $Installer '/P /UPDATE /R /ARGS' 32
     Assert-Equal (Read-PreviewValue $arp 'DisplayVersion') '1.0.1' 'Locked app version'
     Assert-Equal (Get-Content -LiteralPath $exe) 'old test payload' 'Locked app intact'
+  } finally { $locked.Dispose() }
+  $locked = [IO.File]::Open($uninstall, 'Open', 'Read', 'Read')
+  try {
+    Invoke-Setup $Installer '/P /UPDATE /R /ARGS' 32
+    Assert-Equal (Get-Content -LiteralPath $exe) 'old test payload' 'Locked uninstaller preserves app'
+    Assert-Equal (Read-PreviewValue $arp 'DisplayVersion') '1.0.1' 'Locked uninstaller preserves version'
   } finally { $locked.Dispose() }
   Invoke-Setup $Installer '/P /UPDATE /R /ARGS'
   Assert-Identity

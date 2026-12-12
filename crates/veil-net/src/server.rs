@@ -104,12 +104,23 @@ fn path_allowed(path: &str, method: &str) -> bool {
 }
 
 /// The operator-issued host credential, kept in the OS credential store under
-/// the same entry the 1.x desktop app uses.
+/// the same entry the 1.x desktop app uses, except in isolated debug profiles.
 pub struct Credentials;
 
 impl Credentials {
     fn entry(server: &str) -> Result<keyring::Entry, NetError> {
-        keyring::Entry::new(KEYRING_SERVICE, &origin(server)?)
+        let service = KEYRING_SERVICE.to_owned();
+        #[cfg(debug_assertions)]
+        let service = match std::env::var_os("VEIL_TEST_SETTINGS_DIR") {
+            Some(dir) => {
+                use std::hash::{Hash, Hasher};
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                dir.hash(&mut hash);
+                format!("{service}.preview.{:x}", hash.finish())
+            }
+            None => service,
+        };
+        keyring::Entry::new(&service, &origin(server)?)
             .map_err(|_| "Credential store is unavailable.".into())
     }
 

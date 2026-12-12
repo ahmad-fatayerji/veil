@@ -764,7 +764,14 @@ impl SettingsView {
         }
     }
 
+    fn isolated_preview() -> bool {
+        cfg!(debug_assertions) && std::env::var_os("VEIL_TEST_SETTINGS_DIR").is_some()
+    }
+
     fn set_startup(&mut self, checked: bool, cx: &mut Context<Self>) {
+        if Self::isolated_preview() {
+            return;
+        }
         self.startup_error = veil_platform::startup::configure(checked)
             .err()
             .map(|e| format!("Could not change Windows startup registration: {e}"));
@@ -834,6 +841,7 @@ impl SettingsView {
         let close = crate::overlay::Overlay::global(cx)
             .map(|overlay| overlay.read(cx).settings().close_behavior)
             .unwrap_or_default();
+        let preview = Self::isolated_preview();
         let startup_error = self
             .startup
             .as_ref()
@@ -893,10 +901,14 @@ impl SettingsView {
                         card(theme)
                             .child(row(
                                 "Start Veil with Windows",
-                                Some("Launch quietly in the system tray when you sign in."),
+                                Some(if preview {
+                                    "Windows startup is unavailable in this isolated preview."
+                                } else {
+                                    "Launch quietly in the system tray when you sign in."
+                                }),
                                 Switch::new("windows-startup")
-                                    .checked(matches!(self.startup, Ok(true)))
-                                    .disabled(!cfg!(windows) || self.startup.is_err() || (!tray && !matches!(self.startup, Ok(true))))
+                                    .checked(!preview && matches!(self.startup, Ok(true)))
+                                    .disabled(preview || !cfg!(windows) || self.startup.is_err() || (!tray && !matches!(self.startup, Ok(true))))
                                     .on_click(cx.listener(|s, checked: &bool, _, cx| {
                                         s.set_startup(*checked, cx);
                                     })),

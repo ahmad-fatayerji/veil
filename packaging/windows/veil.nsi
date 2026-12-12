@@ -5,13 +5,18 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "MUI2.nsh"
 
 !define EXE "veil-desktop.exe"
 !define ICON "..\..\crates\veil-platform\icons\dark.ico"
-Name "Veil"
+!ifdef PREVIEW_ID
+  Name "Veil Preview"
+!else
+  Name "Veil"
+!endif
 OutFile "${OUTPUT}"
-Icon "${ICON}"
-UninstallIcon "${ICON}"
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
 !ifndef PREVIEW_ID
   SetCompressor /SOLID lzma
 !endif
@@ -51,13 +56,29 @@ VIAddVersionKey "LegalCopyright" "Veil contributors"
 !define COMMAND '"$INSTDIR\${EXE}" "%1"'
 !define ICONVALUE '"$INSTDIR\${EXE}",0'
 InstallDirRegKey HKCU "${LOCATION}" ""
-!ifndef PREVIEW_ID
-  Page directory
+!ifdef PREVIEW_ID
+  !define MUI_WELCOMEPAGE_TITLE "Install Veil Preview"
+  !define MUI_WELCOMEPAGE_TEXT "This development build uses a temporary folder and its own settings. Setup leaves your installed Veil app, Start menu and file associations unchanged.$\r$\n$\r$\nTo remove this preview, run uninstall.exe in the preview folder."
+  !define MUI_FINISHPAGE_TEXT "Veil Preview is installed in$\r$\n$INSTDIR$\r$\n$\r$\nQuit other copies of Veil before testing global shortcuts."
+  !define MUI_FINISHPAGE_RUN
+  !define MUI_FINISHPAGE_RUN_TEXT "Open the preview folder"
+  !define MUI_FINISHPAGE_RUN_FUNCTION OpenPreviewFolder
+  !insertmacro MUI_PAGE_WELCOME
+!else
+  !insertmacro MUI_PAGE_DIRECTORY
 !endif
-Page instfiles
-UninstPage uninstConfirm
-UninstPage instfiles
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 Var Restart
+
+!ifdef PREVIEW_ID
+Function OpenPreviewFolder
+  ExecShell "open" "$INSTDIR"
+FunctionEnd
+!endif
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -92,6 +113,11 @@ Function .onInit
         Abort
       ${EndIf}
     !endif
+    ; A stale registry entry is not an installation.
+    IfFileExists "$2\${EXE}" existing
+      SetErrorLevel 2
+      Abort
+    existing:
     StrCpy $INSTDIR $2
   ${EndIf}
   ClearErrors
@@ -103,30 +129,32 @@ FunctionEnd
 
 ; The updater initiates a graceful quit. Wait for the image to be released
 ; instead of killing a process that may still have unsaved documents.
-!macro WaitForExit
-  IfFileExists "$INSTDIR\${EXE}" 0 ready
-  StrCpy $3 ${WAIT_TICKS}
-  retry:
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${EXE}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r4'
+!macro WaitForFile FILE ID MESSAGE
+  IfFileExists "$INSTDIR\${FILE}" 0 ready_${ID}
+  wait_${ID}:
+    StrCpy $3 ${WAIT_TICKS}
+  retry_${ID}:
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${FILE}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r4'
     ${If} $4 != -1
       System::Call 'kernel32::CloseHandle(p r4)'
-      Goto ready
+      Goto ready_${ID}
     ${EndIf}
     Sleep 250
     IntOp $3 $3 - 1
-    IntCmp $3 0 busy retry retry
-  busy:
-    IfSilent cancel
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Quit Veil from the system tray to continue." /SD IDCANCEL IDRETRY retry
-  cancel:
+    IntCmp $3 0 busy_${ID} retry_${ID} retry_${ID}
+  busy_${ID}:
+    IfSilent cancel_${ID}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${MESSAGE}" /SD IDCANCEL IDRETRY wait_${ID}
+  cancel_${ID}:
     SetErrorLevel 32
     Abort
-  ready:
+  ready_${ID}:
 !macroend
 
 Section "Veil"
   SetOutPath "$INSTDIR"
-  !insertmacro WaitForExit
+  !insertmacro WaitForFile "${EXE}" app "Quit Veil from the system tray, then choose Retry."
+  !insertmacro WaitForFile "uninstall.exe" uninstaller "Close the other Veil setup or uninstall window, then choose Retry."
   ; Extract on the destination volume. Never truncate the working copy
   ; if the download is damaged or there is not enough space to unpack it.
   ClearErrors
@@ -205,7 +233,7 @@ FunctionEnd
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext current
-  !insertmacro WaitForExit
+  !insertmacro WaitForFile "${EXE}" app "Quit Veil from the system tray, then choose Retry."
   ClearErrors
   Delete "$INSTDIR\${EXE}"
   ${If} ${Errors}

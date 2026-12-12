@@ -32,7 +32,31 @@ fn launch_args(raw: Vec<std::ffi::OsString>) -> (Vec<String>, bool) {
         .collect();
     (args, background)
 }
+// The preview installer puts both the default and custom install folders
+// under VeilPackagingPreview-<id>. Use the same profile after a folder change.
+#[cfg(all(windows, debug_assertions))]
+fn preview_profile(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let root = exe.parent()?.parent()?;
+    let id = root
+        .file_name()?
+        .to_str()?
+        .strip_prefix("VeilPackagingPreview-")?;
+    if id.is_empty() || exe.file_name()? != "veil-desktop.exe" {
+        return None;
+    }
+    Some(root.join("Profile"))
+}
+
 fn main() {
+    // Set before instance acquisition, settings reads or starting any threads.
+    #[cfg(all(windows, debug_assertions))]
+    if let Some(profile) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| preview_profile(&exe))
+    {
+        std::env::set_var("VEIL_TEST_SETTINGS_DIR", profile);
+        std::env::set_var("VEIL_TEST_SINGLE_INSTANCE", "1");
+    }
     let raw: Vec<_> = std::env::args_os().skip(1).collect();
     let (args, background) = launch_args(raw);
     let mut launches = match instance::acquire(&args) {
@@ -78,6 +102,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(windows, debug_assertions))]
+    #[test]
+    fn preview_profile_is_per_installer() {
+        use std::path::Path;
+        let root = Path::new(r"C:\Temp\VeilPackagingPreview-example");
+        for folder in ["Veil", "Custom Veil"] {
+            assert_eq!(
+                preview_profile(&root.join(folder).join("veil-desktop.exe")),
+                Some(root.join("Profile"))
+            );
+        }
+        assert_eq!(
+            preview_profile(Path::new(r"C:\Apps\Veil\veil-desktop.exe")),
+            None
+        );
+        assert_eq!(preview_profile(&root.join("debug").join("veil.exe")), None);
+    }
+
     #[test]
     fn autostart_does_not_focus() {
         let (args, background) = launch_args(vec!["--autostart".into()]);

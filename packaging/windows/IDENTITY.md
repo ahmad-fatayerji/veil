@@ -54,5 +54,15 @@ It tests replacement using a synthetic prior payload. It leaves the actual
 Run entry, Markdown default, Start Menu and installed copy alone.
 
 `node scripts/build-gpui-installer.mjs` builds only the preview by default.
+The interactive preview offers to open the installation folder when setup
+finishes. Launch Veil from the shortcut there. Each preview uses a sibling
+`Profile` folder for settings and recovery data, its own instance identifier and
+separate Windows Credential Manager entries. Windows startup changes are
+disabled. Global shortcuts are still shared across the desktop. Quit other
+copies of Veil and select **Retry** in Settings ? Overlay if needed.
+
+Uninstall leaves the profile and credentials in place. To discard a test
+credential, forget it in Sharing settings before running `uninstall.exe`.
+
 The separate unsigned `--release` build rejects the placeholder version
 `0.0.0`. Production workflows continue to use the 1.x builder until cutover.
