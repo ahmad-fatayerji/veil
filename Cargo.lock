@@ -11262,6 +11262,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "veil-setup"
+version = "0.0.0"
+dependencies = [
+ "dirs 7.0.0",
+ "embed-resource",
+ "semver",
+ "windows 0.62.2",
+ "windows-registry 0.6.1",
+]
+
+[[package]]
 name = "veil-theme"
 version = "0.1.0"
 dependencies = [

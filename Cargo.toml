@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/veil-doc", "crates/veil-theme", "crates/veil-protocol", "crates/veil-net", "crates/veil-editor", "crates/veil-platform", "apps/veil", "packages/host", "apps/desktop/src-tauri", "packages/release-verifier"]
+members = ["crates/veil-doc", "crates/veil-theme", "crates/veil-protocol", "crates/veil-net", "crates/veil-editor", "crates/veil-platform", "apps/veil", "apps/veil-setup", "packages/host", "apps/desktop/src-tauri", "packages/release-verifier"]
 default-members = ["packages/host"]
 # Vendored dependencies build as patches, not workspace members.
 exclude = ["vendor"]
