@@ -27,18 +27,13 @@ fn tab_frame(active: bool, theme: &Theme) -> gpui::Div {
         .border_t_1()
         .border_l_1()
         .border_r_1()
-        .border_color(theme.accent.opacity(0.85))
-        .bg(theme.bg)
-        .text_color(theme.fg)
-        .when(active, |d| {
-            d.bg(theme.accent)
-                .border_color(theme.accent)
-                .text_color(theme.on_accent)
-        })
+        .border_color(theme.accent.opacity(if active { 0.85 } else { 0. }))
+        .when(active, |d| d.bg(theme.bg))
         .when(!active, |d| {
             d.hover(|s| {
-                s.bg(theme.bg.blend(theme.accent.opacity(0.1)))
-                    .border_color(theme.accent)
+                s.bg(theme.hover)
+                    .text_color(theme.fg)
+                    .border_color(theme.accent.opacity(0.28))
             })
         })
 }
@@ -63,19 +58,13 @@ pub(crate) enum Tone {
 }
 
 fn tab_icon(workspace: &Workspace, tab: &Tab, theme: &Theme) -> Option<gpui::AnyElement> {
-    let active = tab.id == workspace.selected;
-    let ink = if active {
-        theme.on_accent
-    } else {
-        theme.fg_muted
-    };
     if tab.kind != TabKind::Document {
-        return Some(icon(IconName::Link2, 14., ink).into_any_element());
+        return Some(icon(IconName::Link2, 14., theme.fg_muted).into_any_element());
     }
     let (_, tone) = connection(workspace, tab)?;
     if tone == Tone::Neutral {
         // `TabIcon`: a link while sharing.
-        return Some(icon(IconName::Link2, 14., ink).into_any_element());
+        return Some(icon(IconName::Link2, 14., theme.fg_muted).into_any_element());
     }
     let color = match tone {
         Tone::Neutral => theme.fg_muted,
@@ -88,7 +77,6 @@ fn tab_icon(workspace: &Workspace, tab: &Tab, theme: &Theme) -> Option<gpui::Any
             .flex_shrink_0()
             .size(px(7.))
             .rounded_full()
-            .when(active, |d| d.border_1().border_color(theme.on_accent))
             .bg(color)
             .into_any_element(),
     )
@@ -105,11 +93,6 @@ pub(super) fn render(
     let tabs = workspace.tabs[1..].iter().enumerate().map(|(index, tab)| {
         let id = tab.id;
         let active = id == workspace.selected;
-        let ink = if active {
-            theme.on_accent
-        } else {
-            theme.fg_muted
-        };
         let dirty = tab.display_dirty();
         let label: SharedString = tab.label().into();
         let mut details: Vec<SharedString> = Vec::new();
@@ -136,11 +119,11 @@ pub(super) fn render(
                 .rounded_full()
                 .cursor_pointer()
                 .hover({
-                    let fill = ink.opacity(0.14);
+                    let fill = theme.hover_fill(1.).blend(theme.fg.opacity(0.04));
                     move |s| s.bg(fill)
                 })
                 .active({
-                    let fill = ink.opacity(0.23);
+                    let fill = theme.hover_fill(1.).blend(theme.fg.opacity(0.1));
                     move |s| s.bg(fill)
                 })
                 .child(
@@ -152,7 +135,7 @@ pub(super) fn render(
                         .items_center()
                         .justify_center()
                         .when(dirty, |d| {
-                            d.child(div().size(px(7.)).rounded_full().bg(ink))
+                            d.child(div().size(px(7.)).rounded_full().bg(theme.fg_muted))
                         })
                         .group_hover(group.clone(), |s| s.opacity(0.)),
                 )
@@ -165,7 +148,7 @@ pub(super) fn render(
                         .justify_center()
                         .opacity(if active && !dirty { 1. } else { 0. })
                         .group_hover(group.clone(), |s| s.opacity(1.))
-                        .child(icon(IconName::X, 12., ink)),
+                        .child(icon(IconName::X, 12., theme.fg_muted)),
                 )
                 .on_click(cx.listener(move |w, _, window, cx| {
                     cx.stop_propagation();
@@ -183,6 +166,7 @@ pub(super) fn render(
             .w(px(200.))
             .flex_shrink(1.)
             .min_w(px(96.))
+            .text_color(if active { theme.fg } else { theme.fg_muted })
             .when(active, |d| d.flex_shrink_0())
             .child(
                 div()
@@ -246,7 +230,6 @@ pub(super) fn render(
         .flex_shrink(1.)
         .child(
             tab_frame(active_home, theme)
-                .rounded_tl(px(0.))
                 .id("home-tab")
                 .debug_selector(|| "home-tab".into())
                 .flex_none()
@@ -260,9 +243,9 @@ pub(super) fn render(
                     IconName::House,
                     16.,
                     if active_home {
-                        theme.on_accent
-                    } else {
                         theme.accent
+                    } else {
+                        theme.fg_muted
                     },
                 ))
                 .managed_tooltip(|window, cx| Tooltip::new("Home").build(window, cx))

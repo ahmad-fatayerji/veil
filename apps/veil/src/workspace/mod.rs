@@ -1771,6 +1771,7 @@ impl Render for Workspace {
                     .h(px(40.))
                     .flex()
                     .flex_shrink_0()
+                    .pl(px(8.))
                     .bg(theme.surface_sunken)
                     .child(tab_bar::render(self, &theme, cx))
                     .child(
