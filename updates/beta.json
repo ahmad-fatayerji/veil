@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0-beta.2",
-  "notes": "# Veil 2.1.0-beta.2\n\n## Fixes\n\n- fix: restore settings scrolling, text carets, editor scrollbar and Home and editor scroll fixes\n- fix: keep protected overlays composed across visibility toggles (#114)\n\n## Other changes\n\n- build(release): ship the GPUI setup in place of Tauri's NSIS bundle\n- chore: advance beta feed to 2.0.0\n\n## Features\n\n- feat(setup): replace the GPUI NSIS installer with a themed GPUI setup\n",
-  "pub_date": "2026-12-13T14:19:42.764Z",
+  "version": "2.1.1",
+  "notes": "# Veil 2.1.1\n\n## Fixes\n\n- Mouse wheel scrolling in the main document editor now feels as smooth as in Settings.\n",
+  "pub_date": "2026-12-13T19:11:26.670Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDJ4L2FlcUhwRnNja1VmK01Ga0JXZEJmQjgybjdPREVFNXJXV043WDZuTnIwNXBBbUcwTyt4VVVnbklaZFYzQS9WengySEdjL1I3Si9nczVTczhBSndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTcxNTgxCWZpbGU6VmVpbF8yLjEuMC1iZXRhLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMS4wLWJldGEuMgpGNnFjQU13SEJybzBqNUFteGkxSVF3d05mSUZLSWJEQ2hSNS9aTVY5MVVtSmVjQnlMUEd2OHNkQk0ybFZuMzYvdEcyRFJ4NWRxUTVMUDk3emEwUHFCUT09Cg==",
-      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.0-beta.2/Veil_2.1.0-beta.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDY5YTNXKzAvS2VxWlhSdGt0cHl0aFZobDJuWDBQZmJ2SXEwRVVIOFZiNnBxVmNaSnBpNEJ6ZkpvbU43VGNxeHpOczJTK0NVYTFtdTlHQkh1NDNIRkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTg5MDg1CWZpbGU6VmVpbF8yLjEuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjEKaVRLM2U0c1FVdzJ4Y001S050RDlCV2RNZys4Z1J5OWFLcThPRVdQZWkvdkJjSFphSnk2QlhxcVBiamluQmlUZ044N1JtdUhnQmZIbGIyYVlzem9jREE9PQo=",
+      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.1/Veil_2.1.1_x64-setup.exe"
     }
   }
 }
