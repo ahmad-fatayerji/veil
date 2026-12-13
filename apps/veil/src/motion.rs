@@ -6,12 +6,11 @@
 //! [`sync_reduce_motion`]). Animations are enter-only: gpui has no unmount
 //! hook, so closing stays instant.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     point, px, Animation, AnimationElement, AnimationExt as _, App, ElementId, Entity, IntoElement,
-    Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, SpringAnimation,
-    SpringConfig, Styled, Window,
+    Point, ScrollEvent, ScrollHandle, SpringAnimation, SpringConfig, Styled, Window,
 };
 
 /// `--dur-fast`.
@@ -156,10 +155,6 @@ pub fn toward(on: bool) -> SpringAnimation<f32> {
     SpringAnimation::new(CONTROL).to(if on { 1. } else { 0. })
 }
 
-/// How quickly a wheel scroll catches up: the gap to the target shrinks by
-/// e each `SCROLL_TAU`, so a notch is all but done in about 150 ms.
-const SCROLL_TAU: f32 = 0.05;
-
 /// A vertical scroller that glides to where mouse-wheel notches send it
 /// instead of jumping a notch at a time. Anything finer passes straight
 /// through to gpui: pixel deltas from precision touchpads and touchscreens,
@@ -172,14 +167,7 @@ const SCROLL_TAU: f32 = 0.05;
 #[derive(Default)]
 pub struct SmoothScroll {
     handle: ScrollHandle,
-    glide: Option<ScrollGlide>,
-}
-
-struct ScrollGlide {
-    target: Pixels,
-    /// The offset the glide last set, to notice the scroller moving under it.
-    drawn: Pixels,
-    last: Instant,
+    glide: veil_editor::WheelGlide,
 }
 
 impl SmoothScroll {
@@ -189,67 +177,26 @@ impl SmoothScroll {
 
     /// Back to the top, at once.
     pub fn reset(&mut self) {
-        self.glide = None;
+        self.glide.cancel();
         self.handle.set_offset(Point::default());
     }
 
     /// Takes a wheel notch: returns true when it is handled here, so the
     /// caller stops it reaching the scroller.
     pub fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &App) -> bool {
-        let notch = match event.delta {
-            ScrollDelta::Lines(lines) => lines.y.abs() >= 1.,
-            ScrollDelta::Pixels(_) => false,
-        };
-        if cx.reduce_motion() || !notch || event.source == ScrollSource::Touch {
-            self.glide = None;
-            return false;
-        }
-        let delta = event.delta.pixel_delta(window.line_height()).y;
-        let current = self.handle.offset().y;
-        // Notches in quick succession add up; anything else that moved the
-        // scroller since (a drag, a key) starts afresh from where it is.
-        let from = match &self.glide {
-            Some(glide) if glide.drawn == current => glide.target,
-            _ => current,
-        };
-        let target = (from + delta).clamp(-self.handle.max_offset().y, px(0.));
-        if target == current {
-            self.glide = None;
-            return false;
-        }
-        self.glide = Some(ScrollGlide {
-            target,
-            drawn: current,
-            last: Instant::now(),
-        });
-        true
+        self.glide.wheel(
+            event,
+            window.line_height(),
+            -self.handle.offset().y,
+            self.handle.max_offset().y,
+            cx,
+        )
     }
 
-    /// Moves one frame toward the target and asks for another until there.
     pub fn step(&mut self, window: &Window) {
-        let Some(glide) = &mut self.glide else {
-            return;
-        };
         let offset = self.handle.offset();
-        if offset.y != glide.drawn {
-            self.glide = None;
-            return;
-        }
-        let now = Instant::now();
-        let elapsed = now.saturating_duration_since(glide.last).as_secs_f32();
-        glide.last = now;
-        let gap = glide.target - offset.y;
-        let next = if gap.abs() < px(0.5) {
-            glide.target
-        } else {
-            offset.y + gap * (1. - (-elapsed / SCROLL_TAU).exp())
-        };
-        self.handle.set_offset(point(offset.x, next));
-        glide.drawn = next;
-        if next == glide.target {
-            self.glide = None;
-        } else {
-            window.request_animation_frame();
+        if let Some(top) = self.glide.step(-offset.y, window) {
+            self.handle.set_offset(point(offset.x, -top));
         }
     }
 }

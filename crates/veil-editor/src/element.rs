@@ -126,7 +126,16 @@ impl Element for EditorElement {
         let mut animating = false;
         let (layout, scroll_top, style, selection, marked, caret) =
             self.editor.update(cx, |editor, _| {
-                if let Some(top) = editor.scroll.take_request() {
+                let requested = editor.scroll.take_request();
+                let top = editor.layout_state.scroll_top();
+                let wheel = editor.wheel.as_mut().and_then(|wheel| {
+                    if requested.is_some() || editor.autoscroll || editor.pending_reveal.is_some() {
+                        wheel.cancel();
+                        return None;
+                    }
+                    wheel.step(top, window)
+                });
+                if let Some(top) = requested.or(wheel) {
                     editor.layout_state.scroll_to(top, viewport);
                 }
                 let lay_out = |editor: &mut Editor| {
@@ -369,8 +378,15 @@ impl Element for EditorElement {
             if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                 let dy = event.delta.pixel_delta(line_height).y;
                 editor.update(cx, |editor, cx| {
-                    let top = editor.layout_state.scroll_top() - dy;
-                    editor.layout_state.scroll_to(top, viewport);
+                    let top = editor.layout_state.scroll_top();
+                    let max_top = editor.layout_state.content_height() - viewport;
+                    let handled = editor
+                        .wheel
+                        .as_mut()
+                        .is_some_and(|wheel| wheel.wheel(event, line_height, top, max_top, cx));
+                    if !handled {
+                        editor.layout_state.scroll_to(top - dy, viewport);
+                    }
                     cx.notify();
                 });
             }

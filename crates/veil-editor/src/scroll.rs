@@ -5,9 +5,9 @@
 //! publishes where the viewport is here; a scrollbar reads it and asks for a
 //! new top, which the next prepaint applies.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
-use gpui::{Bounds, Pixels};
+use gpui::{px, App, Bounds, Pixels, ScrollDelta, ScrollEvent, ScrollSource, Window};
 
 #[derive(Default)]
 struct State {
@@ -65,5 +65,90 @@ impl EditorScroll {
         self.0.bounds.set(bounds);
         self.0.top.set(top);
         self.0.content.set(content);
+    }
+}
+
+/// How quickly a wheel scroll catches up: the gap to the target shrinks by
+/// e each `SCROLL_TAU`, so a notch is all but done in about 150 ms.
+const SCROLL_TAU: f32 = 0.05;
+
+/// Mouse-wheel easing shared by settings and the virtualized document.
+/// Positions are measured down from the top of the content.
+#[derive(Default)]
+pub struct WheelGlide {
+    glide: Option<ScrollGlide>,
+}
+
+struct ScrollGlide {
+    target: Pixels,
+    /// The offset the glide last set, to notice the scroller moving under it.
+    drawn: Pixels,
+    last: Instant,
+}
+
+impl WheelGlide {
+    pub fn cancel(&mut self) {
+        self.glide = None;
+    }
+
+    /// Returns false for direct input, which the caller handles immediately.
+    pub fn wheel(
+        &mut self,
+        event: &ScrollEvent,
+        line_height: Pixels,
+        current: Pixels,
+        max_top: Pixels,
+        cx: &App,
+    ) -> bool {
+        let notch = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y.abs() >= 1.,
+            ScrollDelta::Pixels(_) => false,
+        };
+        if cx.reduce_motion() || !notch || event.source == ScrollSource::Touch {
+            self.glide = None;
+            return false;
+        }
+        let delta = event.delta.pixel_delta(line_height).y;
+        // Notches in quick succession add up; anything else that moved the
+        // scroller since (a drag, a key) starts afresh from where it is.
+        let (from, last) = match &self.glide {
+            Some(glide) if glide.drawn == current => (glide.target, glide.last),
+            _ => (current, Instant::now()),
+        };
+        let target = (from - delta).clamp(px(0.), max_top.max(px(0.)));
+        if target == current {
+            return self.glide.take().is_some();
+        }
+        self.glide = Some(ScrollGlide {
+            target,
+            drawn: current,
+            last,
+        });
+        true
+    }
+
+    /// Advance before layout. A jump from another input ends the animation.
+    pub fn step(&mut self, current: Pixels, window: &Window) -> Option<Pixels> {
+        let glide = self.glide.as_mut()?;
+        if current != glide.drawn {
+            self.cancel();
+            return None;
+        }
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(glide.last).as_secs_f32();
+        glide.last = now;
+        let gap = glide.target - current;
+        let next = if gap.abs() < px(0.5) {
+            glide.target
+        } else {
+            current + gap * (1. - (-elapsed / SCROLL_TAU).exp())
+        };
+        glide.drawn = next;
+        if next == glide.target {
+            self.glide = None;
+        } else {
+            window.request_animation_frame();
+        }
+        Some(next)
     }
 }

@@ -1,6 +1,6 @@
 {
-  "targetVersion": "2.1.0",
-  "baseRef": "refs/tags/v2.0.0",
-  "baseVersion": "2.0.0",
-  "branch": "release/2.1.0"
+  "targetVersion": "2.1.1",
+  "baseRef": "refs/tags/v2.1.0",
+  "baseVersion": "2.1.0",
+  "branch": "hotfix/smooth-document"
 }
