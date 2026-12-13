@@ -1,6 +1,6 @@
 {
-  "targetVersion": "2.0.0",
-  "baseRef": "refs/tags/v1.0.2",
-  "baseVersion": "1.0.2",
-  "branch": "release/2.0.0"
+  "targetVersion": "2.1.0",
+  "baseRef": "refs/tags/v2.0.0",
+  "baseVersion": "2.0.0",
+  "branch": "release/2.1.0"
 }

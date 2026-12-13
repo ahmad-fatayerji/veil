@@ -189,9 +189,15 @@ pub(super) fn render(
                 let label = tooltip_label.clone();
                 let details = details.clone();
                 Tooltip::element(move |_, _| {
-                    div()
+                    // The managed tooltip slides and resizes between tabs. Keep the
+                    // text at its intrinsic width inside the moving clip, so lines
+                    // break only at the final 360 px cap, never at an intermediate
+                    // width inherited from the previous tab.
+                    let text = div()
                         .flex()
                         .flex_col()
+                        .flex_shrink_0()
+                        .whitespace_normal()
                         .gap(px(2.))
                         .max_w(px(360.))
                         .child(
@@ -203,7 +209,8 @@ pub(super) fn render(
                             details
                                 .iter()
                                 .map(|d| div().text_color(theme.fg_muted).child(d.clone())),
-                        )
+                        );
+                    div().flex().overflow_hidden().child(text)
                 })
                 .build(window, cx)
             })
