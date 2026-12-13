@@ -11109,12 +11109,13 @@ dependencies = [
  "veil-net",
  "veil-platform",
  "veil-protocol",
+ "veil-theme",
  "windows-registry 0.6.1",
 ]
 
 [[package]]
 name = "veil-desktop"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "discord-rich-presence",
@@ -11258,6 +11259,35 @@ dependencies = [
  "base64 0.22.1",
  "minisign-verify",
  "serde_json",
+]
+
+[[package]]
+name = "veil-setup"
+version = "0.0.0"
+dependencies = [
+ "dirs 7.0.0",
+ "embed-resource",
+ "futures",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "semver",
+ "tempfile",
+ "veil-net",
+ "veil-theme",
+ "windows 0.62.2",
+ "windows-registry 0.6.1",
+ "zstd",
+]
+
+[[package]]
+name = "veil-theme"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "windows-registry 0.6.1",
 ]
 
 [[package]]
@@ -13218,6 +13248,34 @@ dependencies = [
  "rustix",
  "socket2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.0+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+dependencies = [
+ "cc",
+ "pkg-config",
 ]
 
 [[package]]

@@ -67,23 +67,39 @@ jobs:
           RELEASE_BRANCH: ${{ inputs.branch }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publish-release.mjs preflight
-      - name: Bundle and sign the validated executable without recompiling
+      - name: Sign the validated setup without recompiling
+        shell: pwsh
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm --filter @veil/desktop exec -- tauri bundle --bundles nsis --no-binary-patching --config src-tauri/tauri.gpui.conf.json
-      - name: Check that packaging preserved the validated executable
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = (Resolve-Path "target/release/bundle/setup/Veil_${version}_x64-setup.exe").Path
+          # The Tauri bundler took the key or a path to it; the signer takes
+          # a path only as TAURI_SIGNING_PRIVATE_KEY_PATH.
+          $isFile = $false
+          try { $isFile = Test-Path -LiteralPath $env:TAURI_SIGNING_PRIVATE_KEY -PathType Leaf } catch {}
+          if ($isFile) {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $env:TAURI_SIGNING_PRIVATE_KEY
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY
+          }
+          # The same minisign signature, bound to the version, that the
+          # updater verifies; the Tauri bundler made it this way before.
+          pnpm --filter @veil/desktop exec -- tauri signer sign --app-version $version $installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check that signing preserved the validated setup
         shell: pwsh
         run: |
-          $expected = (Get-FileHash target/native-build/veil-desktop.exe).Hash
-          if ((Get-FileHash target/release/veil-desktop.exe).Hash -cne $expected) {
-            throw 'Packaging changed the validated GPUI executable.'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $name = "Veil_${version}_x64-setup.exe"
+          $expected = (Get-FileHash "target/native-build/$name").Hash
+          if ((Get-FileHash "target/release/bundle/setup/$name").Hash -cne $expected) {
+            throw 'Signing changed the validated setup.'
           }
       - name: Generate verified release assets
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          $installers = @(Get-ChildItem target/release/bundle/setup/*-setup.exe)
           if ($installers.Count -ne 1) { throw 'Expected exactly one Windows installer.' }
           node scripts/release-manifest.mjs $installers[0].FullName
           if ($LASTEXITCODE -ne 0) { throw 'Release manifest generation failed.' }

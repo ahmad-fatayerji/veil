@@ -13,14 +13,16 @@ mod layout;
 pub mod markdown_format;
 mod motion;
 mod presence;
+mod scroll;
 mod selection;
 pub mod shortcut_key;
 mod source;
 mod style;
 
 pub use actions::{init, KEY_CONTEXT};
-pub use caret::SmoothCaret;
+pub use caret::{document_caret, paint_document_caret, FieldCaret, SmoothCaret};
 pub use commands::{command_for, ActiveFormat, Command};
 pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor, ScrollAnchor};
+pub use scroll::EditorScroll;
 pub use selection::Selection;
 pub use style::EditorStyle;

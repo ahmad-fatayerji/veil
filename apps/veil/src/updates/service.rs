@@ -3,6 +3,7 @@ use crate::{
     app::{AppDirs, MainWindow},
     workspace::{TabKind, Workspace},
 };
+use anyhow::Context as _;
 use gpui::{App, AppContext, Context, Entity, Global};
 use std::fs::File;
 
@@ -44,8 +45,12 @@ pub struct UpdateService {
     pub channel: Channel,
     pub stage: Stage,
     pub candidate: Option<UpdateInfo>,
+    // Never pass an unconfirmed downgrade to the usual download actions.
+    pub(crate) stable_offer: Option<UpdateInfo>,
+    pub(crate) returning: bool,
     pub completion: Option<receipt::Completion>,
     pub message: String,
+    pub install_error: String,
     pub progress: Option<f32>,
     /// Bytes downloaded and the installer's size, when known.
     pub bytes: (u64, Option<u64>),
@@ -114,12 +119,15 @@ impl UpdateService {
             } else {
                 Stage::Failed
             },
+            install_error: String::new(),
             progress: None,
             bytes: (0, None),
             checked_at: None,
             message: channel.as_ref().err().cloned().unwrap_or_default(),
             channel: channel.unwrap_or_default(),
             candidate: None,
+            stable_offer: None,
+            returning: false,
             completion,
             cancel: None,
             ready: None,
@@ -161,33 +169,104 @@ impl UpdateService {
         if self.busy() {
             return;
         }
+        if channel == Channel::Stable && Self::prerelease() {
+            self.check_channel(true, cx);
+        } else if self.select(channel, cx) {
+            self.refresh(cx);
+        }
+    }
+
+    pub fn prerelease() -> bool {
+        Version::parse(env!("VEIL_APP_VERSION")).is_ok_and(|v| !v.pre.is_empty())
+    }
+
+    fn select(&mut self, channel: Channel, cx: &mut Context<Self>) -> bool {
         if let Err(e) = save_channel(&self.dir.join("update-channel.json"), channel) {
-            self.message = e;
-            self.changed(cx);
-            return;
+            self.fail(e, cx);
+            return false;
         }
         self.channel = channel;
         self.ready = None;
         self.candidate = None;
-        self.refresh(cx);
+        self.returning = false;
+        self.stable_offer = None;
+        self.checked_at = None;
+        self.stage = Stage::Idle;
+        self.message.clear();
+        true
     }
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.ready.is_some() {
+
+    pub fn wait_for_stable(&mut self, cx: &mut Context<Self>) {
+        if !self.busy() && self.stable_offer.is_some() && self.select(Channel::Stable, cx) {
+            self.changed(cx);
+        }
+    }
+
+    pub fn switch_now(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
             return;
         }
-        let channel = self.channel;
+        let Some(info) = self.stable_offer.clone() else {
+            return;
+        };
+        if self.select(Channel::Stable, cx) {
+            self.returning = true;
+            self.candidate = Some(info);
+            self.download(cx);
+        }
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.busy() || self.ready.is_some() || self.stable_offer.is_some() || self.returning {
+            return;
+        }
+        self.check_channel(false, cx);
+    }
+
+    fn check_channel(&mut self, switching: bool, cx: &mut Context<Self>) {
+        let channel = if switching {
+            Channel::Stable
+        } else {
+            self.channel
+        };
+        if switching {
+            self.ready = None;
+            self.candidate = None;
+            self.stable_offer = None;
+            self.returning = false;
+            self.checked_at = None;
+        }
         self.stage = Stage::Checking;
         self.message = "Checking for updates...".into();
         self.changed(cx);
         let work = crate::runtime().spawn(async move {
             let current = Version::parse(env!("VEIL_APP_VERSION"))?;
-            check(channel, &current).await
+            if switching {
+                let bytes = feed_bytes(Channel::Stable)
+                    .await?
+                    .context("No stable release is available.")?;
+                let info = parse_feed(&bytes, &current, true)?
+                    .context("No stable release is available.")?;
+                let older = info.version.cmp_precedence(&current).is_lt();
+                Ok::<_, anyhow::Error>((Some(info), older))
+            } else {
+                Ok((check(channel, &current).await?, false))
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = work.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update(cx, |s, cx| match result {
                 Err(e) => s.fail(e, cx),
-                Ok(candidate) => {
+                Ok((offer, true)) => {
+                    s.stable_offer = offer;
+                    s.stage = Stage::Idle;
+                    s.message = "Stable release available".into();
+                    s.changed(cx);
+                }
+                Ok((candidate, false)) => {
+                    if switching && !s.select(Channel::Stable, cx) {
+                        return;
+                    }
                     s.candidate = candidate;
                     s.checked_at = Some(std::time::SystemTime::now());
                     (s.stage, s.message) = if s.candidate.is_some() {
@@ -212,10 +291,17 @@ impl UpdateService {
         if self.busy() {
             return;
         }
+        if self.stable_offer.take().is_some() {
+            self.stage = Stage::Idle;
+            self.message.clear();
+            self.changed(cx);
+            return;
+        }
         if let Err(e) = receipt::remove(&self.dir.join("update-receipt.json")) {
             self.message = e;
         } else {
             self.completion = None;
+            self.returning = false;
             self.candidate = None;
             self.ready = None;
             self.stage = Stage::Idle;
@@ -284,6 +370,7 @@ impl UpdateService {
                 } else {
                     match result {
                         Ok(file) => {
+                            s.install_error.clear();
                             s.ready = Some(file);
                             s.stage = Stage::ReadyToInstall;
                             s.message = "Update verified and ready to install.".into();
@@ -315,16 +402,23 @@ impl UpdateService {
         let (Some(info), Some(file)) = (&self.candidate, &self.ready) else {
             return;
         };
+        if self.returning {
+            if let Err(error) = backup::snapshot(cx.global::<AppDirs>()) {
+                self.install_error = format!("Could not back up Veil data. {error}");
+                self.changed(cx);
+                return;
+            }
+        }
         let path = self.dir.join("update-receipt.json");
         let receipt = receipt::Receipt {
             from_version: env!("VEIL_APP_VERSION").into(),
             to_version: info.version.to_string(),
         };
         if let Err(e) = save_json(&path, &receipt) {
-            self.message = e;
+            self.install_error = e;
         } else if let Err(e) = run_installer(&file.path) {
             let _ = receipt::remove(&path);
-            self.message = format!("Could not launch the installer. {e}");
+            self.install_error = format!("Could not launch the installer. {e}");
         } else {
             self.stage = Stage::Launching;
             self.message = "Starting installer...".into();
@@ -411,6 +505,31 @@ mod tests {
             assert!(super::super::attention(cx));
             updates.update(cx, UpdateService::dismiss);
             assert!(!super::super::attention(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn stable_offer_requires_a_choice_and_wait_survives_restart(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("update-channel.json");
+        save_channel(&path, Channel::Beta).unwrap();
+        let service = cx.new(|_| UpdateService::new(dir.path().into()));
+        let current = Version::parse("1.1.0-beta.2").unwrap();
+        let offer = parse_feed(include_bytes!("latest-1.0.1.json"), &current, true).unwrap();
+        service.update(cx, |s, cx| {
+            s.stable_offer = offer.clone();
+            s.refresh(cx);
+            assert!(s.stage == Stage::Idle && s.candidate.is_none());
+            s.dismiss(cx);
+            assert!(s.stable_offer.is_none());
+            assert_eq!(load_channel(&path).unwrap(), Channel::Beta);
+            s.stable_offer = offer;
+            s.wait_for_stable(cx);
+            assert!(s.stable_offer.is_none() && s.candidate.is_none() && !s.returning);
+            assert_eq!(
+                UpdateService::new(dir.path().into()).channel,
+                Channel::Stable
+            );
         });
     }
 

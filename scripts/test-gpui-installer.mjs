@@ -1,4 +1,4 @@
-// Run the actual NSIS sections with compile-time redirects for registry and shortcut writes.
+// Run the real GPUI setup with compile-time redirects for registry and shortcut writes.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildInstaller } from './build-gpui-installer.mjs';

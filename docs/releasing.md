@@ -59,17 +59,20 @@ it for Windows resources, sharing metadata, Settings and the signed updater.
 Unversioned developer builds keep update installation disabled.
 
 The build job compiles `veil.exe` with Cargo and checks its Windows product
-version and original filename. It hands that binary to the existing signed
-NSIS process under the installed name `veil-desktop.exe`. The bundler uses
-`tauri.gpui.conf.json` to skip WebView2 and `--no-binary-patching` to preserve
-the verified executable. The separate preview installer remains isolated.
+version and original filename. It then builds the GPUI setup
+(`apps/veil-setup`, `node scripts/build-gpui-installer.mjs --release`), which
+embeds that executable as `veil-desktop.exe` and is checked the same way. Both
+go to publication in the same-run artifact. Publication signs the setup with
+`tauri signer sign --app-version <version>`, the minisign signature the Tauri
+bundler used to produce, bound to the version the updater checks. The
+separate preview setup remains isolated.
 
 Server API 2 supports both generations. Native clients require peer generation 2.
 Veil 1.x clients use generation 1 and must update before joining a Veil 2 session.
 
 ## Build performance and release gates
 
-Beta and stable releases select one exact source SHA, then run candidate validation and unsigned production compilation concurrently. Publication requires both to succeed. The unsigned build receives no release/signing secrets and uploads only `veil-desktop.exe` and `native-build.json`, with source SHA, version, platform, SHA-256 checksum, run ID and attempt. Publication downloads that named artifact from its own workflow run, checks provenance against the checkout, performs release preflight, and runs `tauri bundle --bundles nsis` to package/sign the existing executable. No frontend or desktop compilation runs in publication. Earlier successful build attempts from the same run may be reused when failed publication jobs are retried; artifacts from another run, another SHA/version, or a future attempt are rejected.
+Beta and stable releases select one exact source SHA, then run candidate validation and unsigned production compilation concurrently. Publication requires both to succeed. The unsigned build receives no release/signing secrets and uploads only `veil-desktop.exe`, the setup `Veil_<version>_x64-setup.exe` and `native-build.json`, with source SHA, version, platform, SHA-256 checksums of both, run ID and attempt. Publication downloads that named artifact from its own workflow run, checks provenance against the checkout, performs release preflight, signs the existing setup and checks that signing left it unchanged. No compilation runs in publication. Earlier successful build attempts from the same run may be reused when failed publication jobs are retried; artifacts from another run, another SHA/version, or a future attempt are rejected.
 
 Installer signature/version/tamper verification lives in the lightweight `veil-release-verifier` workspace crate. Publication runs `cargo test -p veil-release-verifier --test signature --locked --timings -- --ignored` with `VEIL_TEST_INSTALLER` pointing to the packaged installer. It uses an isolated `target/verifier` compiler directory, avoiding the desktop dependency tree. Feed advancement, draft upload verification, published-version protection and serialized publication remain mandatory.
 
@@ -170,7 +173,11 @@ The migration baseline is source `0f008872ed112fbb339ae37dd5f950891affb154` at `
 
 **App updates → Update channel** selects stable or beta, persisted locally in `update-channel.json`. Stable is the default and retains the existing `/releases/latest/download/latest.json` endpoint for installed clients. Beta uses the public repository's `updates/beta.json` through HTTPS. Switching clears the previous candidate and checks the selected channel. Veil also checks quietly at startup and every six hours while running, including in the tray. Manual **Check for updates** remains available. Operations never overlap; automatic checks respect cooldowns and do not download or install anything. A failed refresh retains a previously discovered update. The settings gear and Updates navigation show an attention dot until an available update or incomplete-installation notice is resolved. Background check failures appear inside Updates.
 
-Both channels require the embedded public key and a newer version. Switching from a newer beta to stable waits for a newer stable release; it does not downgrade. Update installation is explicit and blocked while a document or embedded host is active. The overlay cannot administer updates. Preferences are retained. Save unsaved documents and close all tabs before installing; updates remain blocked while any document or connection is open. Channel settings do not enter the shared document.
+Both channels verify installers with the embedded public key. Scheduled and manual update checks only offer newer versions. When running a beta, select Stable to review an older stable release. **Cancel** leaves the channel unchanged. **Wait for next stable release** selects Stable and keeps the installed beta. **Review stable release** reopens the choice. **Switch to Stable** selects Stable and downloads the signed installer. Installation still requires **Install stable and restart**.
+
+Before installing an older stable release, Veil copies preferences, recent files and workspace recovery data into a new folder under `%LOCALAPPDATA%\veil\rollback-backups`. These local snapshots can contain drafts. Keep them private and remove them when no longer needed. Backups exclude credentials and user documents. A backup failure blocks installation. Veil leaves existing settings in place for the stable client.
+
+Update installation is explicit and blocked while a document or embedded host is active. The overlay cannot administer updates. Preferences are retained. Save unsaved documents and close all tabs before installing; updates remain blocked while any document or connection is open. Channel settings do not enter the shared document.
 
 Downloads show transferred bytes and a percentage when the response includes `Content-Length`; unknown sizes use an indeterminate progress bar. These are full installers, not delta patches. Size reporting needs no GitHub REST API request. Downloads have a 30-second connection timeout and a 120-second idle timeout, with no total duration limit while bytes keep arriving. Interrupted transfers and HTTP 5xx failures retry at most three times, restarting at byte zero after two and four seconds. Cancel remains available through download/retry/verification, ending before preferences are saved and the installer starts. Returned failures release the native session gate. Packages are limited to 512 MiB in memory and must pass minisign verification and exact signed-semver matching before installer handoff; failed verification clears the candidate and requires another check.
 
@@ -185,7 +192,7 @@ The unified repository uses its scoped `GITHUB_TOKEN` for repository and release
 
 Source branch/PR operations use the built-in `GITHUB_TOKEN`; Actions must be allowed to create PRs. No token is embedded in the app. Back up `%USERPROFILE%/.veil/release-signing` privately. Never log, share or commit the private key/password. Keep the application identifier and embedded public key stable. Updater signatures are distinct from Windows Authenticode; unknown-publisher/SmartScreen warnings may still appear.
 
-For local packaging, `pnpm package:windows` builds the per-user x64 NSIS installer and signature. `node scripts/release-manifest.mjs <installer>` prepares the release assets. WebView2 downloads only if missing. Testers need no development toolchain.
+For local packaging, `pnpm package:windows` builds the per-user x64 GPUI setup and its signature with the key in `%USERPROFILE%/.veil/release-signing`. `node scripts/release-manifest.mjs <installer>` prepares the release assets. Testers need no development toolchain.
 
 ## Verification boundaries
 
