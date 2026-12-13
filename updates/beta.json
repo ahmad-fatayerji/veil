@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0-beta.2",
-  "notes": "# Veil 2.1.0-beta.2\n\n## Fixes\n\n- fix: restore settings scrolling, text carets, editor scrollbar and Home and editor scroll fixes\n- fix: keep protected overlays composed across visibility toggles (#114)\n\n## Other changes\n\n- build(release): ship the GPUI setup in place of Tauri's NSIS bundle\n- chore: advance beta feed to 2.0.0\n\n## Features\n\n- feat(setup): replace the GPUI NSIS installer with a themed GPUI setup\n",
-  "pub_date": "2026-12-13T14:19:42.764Z",
+  "version": "2.1.0",
+  "notes": "# Veil 2.1.0\n\n## Features\n\n- Install Veil with the new Windows setup experience.\n- Switch from a beta to the latest stable version or wait for a newer stable release. Veil backs up settings and recovery data before installing an older version.\n- Navigate longer documents using the editor scrollbar.\n\n## Fixes\n\n- Keep text from wrapping and unwrapping as tooltips slide between tabs.\n- Match the title cursor to the document cursor and smooth cursor movement in text fields.\n- Scroll release notes with the rest of Settings and smooth mouse-wheel scrolling.\n- Restore mouse-wheel scrolling immediately after typing and prevent unnecessary scrolling on Home.\n- Keep the protected overlay composed when hiding and showing it to address the black box on restore.\n",
+  "pub_date": "2026-12-13T15:46:12.703Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDJ4L2FlcUhwRnNja1VmK01Ga0JXZEJmQjgybjdPREVFNXJXV043WDZuTnIwNXBBbUcwTyt4VVVnbklaZFYzQS9WengySEdjL1I3Si9nczVTczhBSndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTcxNTgxCWZpbGU6VmVpbF8yLjEuMC1iZXRhLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMS4wLWJldGEuMgpGNnFjQU13SEJybzBqNUFteGkxSVF3d05mSUZLSWJEQ2hSNS9aTVY5MVVtSmVjQnlMUEd2OHNkQk0ybFZuMzYvdEcyRFJ4NWRxUTVMUDk3emEwUHFCUT09Cg==",
-      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.0-beta.2/Veil_2.1.0-beta.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDJsY2VndFpXZ2dlaFVJRlZsQVBPd1lET2V1REEvL01LelBDVklVb3BkdnRLQXd1QmJpQXZMdmF2aUtrL1B3WFpuVlpEejYxOUxMcEdMK0N3MldXc1FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTc2NzcxCWZpbGU6VmVpbF8yLjEuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjAKTTVuN2tKN1dGN0MyUGlVUTZRTmMxUVF0VkpWYWhpU3BRN2R1RHNhTUx6SjFWRTkyK2dBSkd4Q0VqMnBLOHJROW92NlZBMUcwNDA5UFRtd21zWUh6QlE9PQo=",
+      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.0/Veil_2.1.0_x64-setup.exe"
     }
   }
 }
