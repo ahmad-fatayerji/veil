@@ -1,10 +1,14 @@
+// Modified for Veil (see vendor/README.md): `CaretPainter` lets the app draw
+// single-line inputs' carets itself.
+
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, DefiniteLength, Edges, ElementId, Entity, Global, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Rems, RenderOnce, Role,
-    SharedString, StyleRefinement, Styled, TextAlign, TouchPhase, Window, div, px, relative,
+    AnyElement, App, Bounds, DefiniteLength, Edges, ElementId, Entity, EntityId, Global, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Rems,
+    RenderOnce, Role, SharedString, StyleRefinement, Styled, TextAlign, TouchPhase, Window,
+    canvas, div, px, relative, transparent_black,
 };
 
 use crate::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -26,6 +30,24 @@ use rust_i18n::t;
 use super::state::{TextInputState, sync_focused_input_registry};
 use super::{GutterStyle, InputContentType, InputState, sync_native_content_type};
 use crate::ThemeStyled as _;
+
+/// Modified for Veil: draws the caret of every single-line [`Input`] in place
+/// of the built-in one, which is then transparent. Unset, or while motion is
+/// reduced, inputs draw their own caret.
+#[derive(Clone)]
+pub struct CaretPainter(pub Rc<dyn Fn(&CaretPaint, &mut Window, &mut App)>);
+impl Global for CaretPainter {}
+
+/// Modified for Veil: what [`CaretPainter`] is asked to draw, once a frame
+/// after the input's text.
+pub struct CaretPaint {
+    /// The input's state, to keep motion apart per input.
+    pub input: EntityId,
+    /// The caret and the text field's bounds, in window coordinates, or
+    /// `None` when no caret shows (unfocused, disabled, inactive window).
+    pub caret: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    pub color: Hsla,
+}
 
 /// Set when the platform draws the touch selection UI of a focused input.
 #[derive(Default)]
@@ -702,6 +724,10 @@ impl RenderOnce for Input {
         sync_focused_input_registry(&state, window, cx);
 
         state.ensure_highlighter_factory(crate::highlighter::input_highlighter_factory(), cx);
+        let caret_painter = cx
+            .try_global::<CaretPainter>()
+            .filter(|_| !cx.reduce_motion() && !state.presentation(cx).is_multi_line())
+            .cloned();
         state.set_editor_style(
             gpui_base::input::InputEditorStyle {
                 foreground: cx.theme().foreground,
@@ -709,7 +735,11 @@ impl RenderOnce for Input {
                 background: cx.theme().editor_background(),
                 border: cx.theme().border,
                 selection: cx.theme().selection,
-                caret: cx.theme().caret,
+                caret: if caret_painter.is_some() {
+                    transparent_black()
+                } else {
+                    cx.theme().caret
+                },
                 diagnostics: gpui_base::input::DiagnosticColors {
                     error: cx.theme().highlight_theme.style.status.error(cx),
                     warning: cx.theme().highlight_theme.style.status.warning(cx),
@@ -997,6 +1027,30 @@ impl RenderOnce for Input {
                 )
             })
             .relative()
+            .when_some(caret_painter, |this, painter| {
+                let state = state.clone();
+                let color = cx.theme().caret;
+                this.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, cx| {
+                            let presentation = state.presentation(cx);
+                            let shown = presentation.focus_handle().is_focused(window)
+                                && !presentation.is_disabled()
+                                && window.is_window_active();
+                            let caret = shown.then(|| state.caret_geometry(cx)).flatten();
+                            let paint = CaretPaint {
+                                input: state.entity_id(),
+                                caret,
+                                color,
+                            };
+                            (painter.0)(&paint, window, cx);
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .children(overlays.floating)
             .when_some(list_popup, |this, popup| popup.attach(this, cx))
             .when_some(paste_handler, |this, handler| {

@@ -126,6 +126,9 @@ impl Element for EditorElement {
         let mut animating = false;
         let (layout, scroll_top, style, selection, marked, caret) =
             self.editor.update(cx, |editor, _| {
+                if let Some(top) = editor.scroll.take_request() {
+                    editor.layout_state.scroll_to(top, viewport);
+                }
                 let lay_out = |editor: &mut Editor| {
                     Arc::new(editor.layout_state.layout(
                         &editor.doc,
@@ -173,6 +176,11 @@ impl Element for EditorElement {
                 }
                 editor.last_layout = layout.clone();
                 editor.last_bounds = Some(bounds);
+                editor.scroll.publish(
+                    bounds,
+                    editor.layout_state.scroll_top(),
+                    editor.layout_state.content_height(),
+                );
                 let selection = layout.selection_rects(current.range());
                 let marked = editor
                     .marked_range()
@@ -356,7 +364,9 @@ impl Element for EditorElement {
         let line_height = prepaint.style.line_height_for(prepaint.style.font_size);
         let viewport = bounds.size.height;
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+            // Not `is_hovered`: that is false after typing, which left the
+            // wheel dead until the mouse moved.
+            if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                 let dy = event.delta.pixel_delta(line_height).y;
                 editor.update(cx, |editor, cx| {
                     let top = editor.layout_state.scroll_top() - dy;

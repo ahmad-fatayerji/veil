@@ -1,3 +1,5 @@
+// Modified for Veil (see vendor/README.md): `TextInputState::caret_geometry`.
+
 use crate::root::WindowState;
 use gpui::{App, Bounds, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Window};
 use gpui_base::OtpState;
@@ -87,6 +89,15 @@ impl TextInputState {
             let state = state.downgrade();
             Rc::new(move |cx: &App| state.upgrade()?.read(cx).context_menu_misspelling(cx))
         })
+    }
+
+    /// Modified for Veil: the active caret and the text field's bounds from
+    /// this frame's prepaint, for [`super::CaretPainter`].
+    pub(crate) fn caret_geometry(&self, cx: &App) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+        dispatch!(self, |state| state
+            .read(cx)
+            .prepaint_caret_geometry()
+            .map(|geometry| (geometry.cursor_bounds(), geometry.input_bounds())))
     }
 
     pub(crate) fn entity_id(&self) -> gpui::EntityId {
