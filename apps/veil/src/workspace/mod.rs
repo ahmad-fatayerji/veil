@@ -302,7 +302,7 @@ impl Workspace {
         self.next_id += 1;
         let doc = Arc::new(VeilDoc::new());
         let style = editor_style(cx.global::<Theme>());
-        let editor = cx.new(|cx| Editor::new(doc.clone(), style, window, cx));
+        let editor = cx.new(|cx| Editor::new(doc.clone(), style, window, cx).with_smooth_scroll());
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
         let start = screens::start::StartState::new(kind == TabKind::Join, window, cx);
         let watch_join_name = self.watch_name_input(
