@@ -25,7 +25,7 @@ fn painter() -> CaretPainter {
     // Only a focused field shows a caret, so one slot is enough: another
     // field taking focus starts afresh where its own caret is.
     let slot: RefCell<Option<(EntityId, FieldCaret)>> = RefCell::new(None);
-    CaretPainter(Rc::new(move |paint: &CaretPaint, window, _| {
+    CaretPainter(Rc::new(move |paint: &CaretPaint, window, cx| {
         let mut slot = slot.borrow_mut();
         let Some((caret, field)) = paint.caret else {
             // The next focus starts where the caret is, not where it was.
@@ -43,20 +43,43 @@ fn painter() -> CaretPainter {
             point(caret.left() - field.left(), caret.top() - field.top()),
             caret.size,
         );
+        let title = cx
+            .try_global::<crate::app::MainWindow>()
+            .and_then(|main| main.workspace.upgrade())
+            .is_some_and(|workspace| {
+                workspace
+                    .read(cx)
+                    .selected()
+                    .is_some_and(|tab| tab.title_input.entity_id() == paint.input)
+            });
+        let target = if title {
+            veil_editor::document_caret(target, px(crate::screens::document::TITLE_FONT_SIZE))
+        } else {
+            target
+        };
         let motion = match &mut *slot {
             Some((input, motion)) if *input == paint.input => motion,
             other => &mut other.insert((paint.input, FieldCaret::at(target, now))).1,
         };
         let (bar, alpha, _) = motion.step(target, now);
-        let bar = snap(
-            Bounds::new(
-                point(field.left() + bar.left(), field.top() + bar.top()),
-                bar.size,
-            ),
-            window.scale_factor(),
+        let bar = Bounds::new(
+            point(field.left() + bar.left(), field.top() + bar.top()),
+            bar.size,
         );
         window.with_content_mask(Some(ContentMask { bounds: field }), |window| {
-            window.paint_quad(fill(bar, paint.color.opacity(alpha)));
+            if title {
+                veil_editor::paint_document_caret(
+                    window,
+                    bar,
+                    cx.global::<crate::theme::Theme>().fg,
+                    alpha,
+                );
+            } else {
+                window.paint_quad(fill(
+                    snap(bar, window.scale_factor()),
+                    paint.color.opacity(alpha),
+                ));
+            }
         });
         // Moving or pulsing, the caret changes every frame while it shows.
         window.request_animation_frame();

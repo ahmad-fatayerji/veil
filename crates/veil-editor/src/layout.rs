@@ -233,9 +233,7 @@ impl DocumentLayout {
         let Some(block) = self.block_for_offset(offset) else {
             return line;
         };
-        let height = (block.font_size * 1.2).min(line.size.height);
-        let top = line.top() + (line.size.height - height) / 2.;
-        Bounds::new(point(line.left(), top), size(line.size.width, height))
+        crate::document_caret(line, block.font_size)
     }
 
     /// Highlight rectangles for `range`, including a sliver for each selected
