@@ -20,7 +20,7 @@ mod source;
 mod style;
 
 pub use actions::{init, KEY_CONTEXT};
-pub use caret::{FieldCaret, SmoothCaret};
+pub use caret::{document_caret, paint_document_caret, FieldCaret, SmoothCaret};
 pub use commands::{command_for, ActiveFormat, Command};
 pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor, ScrollAnchor};
 pub use scroll::EditorScroll;

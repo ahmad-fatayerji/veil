@@ -186,6 +186,7 @@ pub struct Workspace {
     recent: Vec<PathBuf>,
     selected: TabId,
     window_title: String,
+    caption_delay: Option<(TabId, Task<()>)>,
     tab_scroll: gpui::ScrollHandle,
     next_id: u64,
     focus: FocusHandle,
@@ -234,6 +235,7 @@ impl Workspace {
             recent: files::recent_files(&cx.global::<AppDirs>().data),
             selected: TabId(0),
             window_title: String::new(),
+            caption_delay: None,
             tab_scroll: gpui::ScrollHandle::new(),
             next_id: 1,
             focus: cx.focus_handle(),
@@ -405,6 +407,20 @@ impl Workspace {
                     .take(TITLE_MAX_LENGTH)
                     .collect();
                 tab.doc.set_title(&next);
+                // SetWindowTextW is synchronous. Coalesce only the OS caption,
+                // leaving the document, tab label and remote edits immediate.
+                self.caption_delay = Some((
+                    id,
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(180))
+                            .await;
+                        let _ = this.update(cx, |workspace, cx| {
+                            workspace.caption_delay = None;
+                            cx.notify();
+                        });
+                    }),
+                ));
                 if next != value.as_ref() {
                     input.update(cx, |input, cx| input.set_value(next, window, cx));
                 }
@@ -1727,13 +1743,19 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Windows uses the native title for taskbar previews and Alt+Tab,
         // independently of the tabs drawn in our custom title bar.
-        let title = match self.selected() {
-            Some(tab) => format!("{} — Veil", tab.label()),
-            None => "Veil".to_owned(),
-        };
-        if title != self.window_title {
-            window.set_window_title(&title);
-            self.window_title = title;
+        if self
+            .caption_delay
+            .as_ref()
+            .is_none_or(|(id, _)| *id != self.selected)
+        {
+            let title = match self.selected() {
+                Some(tab) => format!("{} — Veil", tab.label()),
+                None => "Veil".to_owned(),
+            };
+            if title != self.window_title {
+                window.set_window_title(&title);
+                self.window_title = title;
+            }
         }
         let theme = cx.global::<Theme>().clone();
         let connection = self
