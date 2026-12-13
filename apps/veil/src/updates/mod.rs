@@ -1,4 +1,5 @@
 //! Native update feeds and the 1.x signed installer policy.
+mod backup;
 mod download;
 mod key;
 pub mod notes;
@@ -160,12 +161,26 @@ fn asset_url(url: &str) -> anyhow::Result<Url> {
 }
 
 fn parse(bytes: &[u8], current: &Version) -> anyhow::Result<Option<UpdateInfo>> {
+    parse_feed(bytes, current, false)
+}
+
+// Only the explicit Stable selection can request an older release.
+fn parse_feed(
+    bytes: &[u8],
+    current: &Version,
+    stable_switch: bool,
+) -> anyhow::Result<Option<UpdateInfo>> {
     let mut feed: Feed = serde_json::from_slice(bytes).context("Invalid update feed.")?;
     let version = Version::parse(feed.version.strip_prefix('v').unwrap_or(&feed.version))?;
     if let Some(date) = feed.pub_date.as_ref() {
         time::OffsetDateTime::parse(date, &time::format_description::well_known::Rfc3339)?;
     }
-    if version.cmp_precedence(current).is_le() {
+    if stable_switch {
+        ensure!(version.pre.is_empty(), "Expected a stable release.");
+    }
+    let rollback =
+        stable_switch && !current.pre.is_empty() && version.cmp_precedence(current).is_lt();
+    if !rollback && version.cmp_precedence(current).is_le() {
         return Ok(None);
     }
     let asset = feed
@@ -191,6 +206,13 @@ fn parse(bytes: &[u8], current: &Version) -> anyhow::Result<Option<UpdateInfo>> 
 }
 
 pub async fn check(channel: Channel, current: &Version) -> Result<Option<UpdateInfo>, UpdateError> {
+    match feed_bytes(channel).await? {
+        Some(bytes) => parse(&bytes, current),
+        None => Ok(None),
+    }
+}
+
+async fn feed_bytes(channel: Channel) -> anyhow::Result<Option<Vec<u8>>> {
     let url = endpoint(channel).map_err(anyhow::Error::msg)?;
     let mut response = configure_client(Client::builder())
         .timeout(Duration::from_secs(30))
@@ -211,7 +233,7 @@ pub async fn check(channel: Channel, current: &Version) -> Result<Option<UpdateI
         );
         bytes.extend_from_slice(&chunk);
     }
-    parse(&bytes, current)
+    Ok(Some(bytes))
 }
 
 pub async fn download(
@@ -279,6 +301,23 @@ mod tests {
         assert!(info.url.ends_with("Veil_1.0.1_x64-setup.exe"));
         assert!(info.notes.contains("Veil 1.0.1"));
         assert!(info.pub_date.is_some());
+    }
+    #[test]
+    fn only_explicit_switch_from_prerelease_offers_an_older_stable() {
+        let beta = Version::parse("1.1.0-beta.2").unwrap();
+        assert!(parse(FEED, &beta).unwrap().is_none());
+        assert_eq!(
+            parse_feed(FEED, &beta, true).unwrap().unwrap().version,
+            Version::new(1, 0, 1)
+        );
+        assert!(parse_feed(FEED, &Version::new(1, 0, 2), true)
+            .unwrap()
+            .is_none());
+        let mut feed: serde_json::Value = serde_json::from_slice(FEED).unwrap();
+        feed["version"] = "1.0.1-beta.1".into();
+        assert!(parse_feed(&serde_json::to_vec(&feed).unwrap(), &beta, true).is_err());
+        feed["version"] = "1.0.0".into();
+        assert!(parse_feed(&serde_json::to_vec(&feed).unwrap(), &beta, true).is_err());
     }
     #[test]
     fn lower_version_is_not_an_update() {
