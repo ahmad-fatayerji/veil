@@ -1748,6 +1748,8 @@ impl Render for Workspace {
             .as_ref()
             .is_none_or(|(id, _)| *id != self.selected)
         {
+            // Switching away ends the typing burst, even on a quick return.
+            self.caption_delay = None;
             let title = match self.selected() {
                 Some(tab) => format!("{} — Veil", tab.label()),
                 None => "Veil".to_owned(),
