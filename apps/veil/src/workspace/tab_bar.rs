@@ -205,6 +205,7 @@ pub(super) fn render(
                                 .map(|d| div().text_color(theme.fg_muted).child(d.clone())),
                         )
                 })
+                .stationary()
                 .build(window, cx)
             })
             .on_click(cx.listener(move |w, _, window, cx| {
@@ -248,7 +249,7 @@ pub(super) fn render(
                         theme.fg_muted
                     },
                 ))
-                .managed_tooltip(|window, cx| Tooltip::new("Home").build(window, cx))
+                .managed_tooltip(|window, cx| Tooltip::new("Home").stationary().build(window, cx))
                 .on_click(cx.listener(move |w, _, window, cx| {
                     w.select(home, cx);
                     w.focus_selected(window, cx);
