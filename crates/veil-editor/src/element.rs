@@ -495,18 +495,12 @@ impl Element for EditorElement {
                 window.paint_quad(fill(underline, style.text));
             }
             if let Some((frame, alpha)) = &prepaint.caret {
-                // document.css:171 `caret-color: var(--fg)`.
-                if *alpha > 0. {
-                    // Rounded ends, like Monkeytype's caret.
-                    let radius = frame.bar.size.width / 2.;
-                    window.paint_quad(
-                        fill(
-                            Bounds::new(at(frame.bar.origin), frame.bar.size),
-                            style.text.opacity(*alpha),
-                        )
-                        .corner_radii(radius),
-                    );
-                }
+                crate::paint_document_caret(
+                    window,
+                    Bounds::new(at(frame.bar.origin), frame.bar.size),
+                    style.text,
+                    *alpha,
+                );
             }
         });
     }
