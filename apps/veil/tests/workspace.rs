@@ -144,12 +144,23 @@ fn native_title_follows_the_selected_tab(cx: &mut TestAppContext) {
     title.update_in(cx, |input, window, cx| input.focus(window, cx));
     cx.simulate_input("Meeting notes");
     cx.run_until_parked();
+    // The tab label changes immediately, the OS caption after typing pauses.
+    workspace.read_with(cx, |w, _| {
+        assert_eq!(w.selected().unwrap().label(), "Meeting notes")
+    });
+    assert_eq!(cx.window_title().as_deref(), Some("Untitled — Veil"));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(180));
+    cx.run_until_parked();
     assert_eq!(cx.window_title().as_deref(), Some("Meeting notes — Veil"));
+    // Switch away and back before a second caption delay expires.
+    cx.simulate_input("!");
+    cx.run_until_parked();
     new_documents(&workspace, 1, cx);
     assert_eq!(cx.window_title().as_deref(), Some("Untitled — Veil"));
     cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
-    assert_eq!(cx.window_title().as_deref(), Some("Meeting notes — Veil"));
+    assert_eq!(cx.window_title().as_deref(), Some("Meeting notes! — Veil"));
 }
 
 #[gpui::test]
