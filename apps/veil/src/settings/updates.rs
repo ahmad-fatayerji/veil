@@ -155,6 +155,9 @@ impl SettingsView {
         let busy = state.busy();
         let ready = stage == Stage::ReadyToInstall;
         let channel = state.channel;
+        let offer = state.stable_offer.clone();
+        let returning = state.returning;
+        let waiting = channel == Channel::Stable && UpdateService::prerelease() && !returning;
         let candidate = state.candidate.clone();
         let completion = state.completion.clone();
         let message = state.message.clone();
@@ -208,6 +211,11 @@ impl SettingsView {
                 format!("Downloading Veil {}…", version.clone().unwrap_or_default()),
                 Tone::Accent,
             ),
+            Stage::ReadyToInstall if !state.install_error.is_empty() => (
+                icon(IconName::CircleAlert, 14., theme.danger).into_any_element(),
+                state.install_error.clone(),
+                Tone::Danger,
+            ),
             Stage::ReadyToInstall => (
                 icon(IconName::CircleCheck, 14., theme.success).into_any_element(),
                 format!(
@@ -220,6 +228,11 @@ impl SettingsView {
                 icon(IconName::CircleArrowUp, 14., theme.accent).into_any_element(),
                 format!("Veil {} is available", version.clone().unwrap_or_default()),
                 Tone::Accent,
+            ),
+            Stage::Idle if waiting && offer.is_none() => (
+                icon(IconName::Info, 14., theme.fg_muted).into_any_element(),
+                "Waiting for a newer stable release".into(),
+                Tone::Neutral,
             ),
             Stage::Idle => match checked_at {
                 Some(at) => (
@@ -260,7 +273,7 @@ impl SettingsView {
             } else {
                 "Check for updates"
             })
-            .off(busy || ready, theme)
+            .off(busy || ready || returning || offer.is_some(), theme)
             .on_click({
                 let service = service.clone();
                 move |_, _, cx| service.update(cx, UpdateService::refresh)
@@ -283,7 +296,7 @@ impl SettingsView {
         let channel_hint = if channel == Channel::Beta {
             "Beta updates are experimental builds for testing."
         } else {
-            "Switching to stable does not downgrade a newer beta."
+            "Stable releases are recommended for everyday use."
         };
         let summary = card(theme)
             .child(
@@ -332,6 +345,60 @@ impl SettingsView {
             ));
 
         let mut column = div().flex().flex_col().gap(px(12.)).child(summary);
+
+        if let Some(info) = offer {
+            let warning = format!(
+                "You're running Veil {}. Stable {} is older and may lack beta features. Veil will back up settings and recovery data before installation.",
+                env!("VEIL_APP_VERSION"), info.version
+            );
+            let switch = action(
+                "switch-stable",
+                "Switch to Stable",
+                busy,
+                UpdateService::switch_now,
+            );
+            let wait = action(
+                "wait-stable",
+                "Wait for next stable release",
+                busy,
+                UpdateService::wait_for_stable,
+            );
+            let cancel = action("cancel-switch", "Cancel", busy, UpdateService::dismiss);
+            let prompt = card(theme)
+                .p(px(16.))
+                .gap(px(10.))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Switch to Stable?"),
+                )
+                .child(muted(warning, theme))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(switch.primary())
+                        .child(wait)
+                        .child(cancel.ghost()),
+                );
+            return column.child(prompt).into_any_element();
+        }
+        if waiting && candidate.is_none() && !busy {
+            column = column.child(
+                div().flex().child(
+                    Button::new("return-stable")
+                        .sized()
+                        .label("Review stable release")
+                        .on_click({
+                            let service = service.clone();
+                            move |_, _, cx| {
+                                service.update(cx, |s, cx| s.choose(Channel::Stable, cx))
+                            }
+                        }),
+                ),
+            );
+        }
 
         if let Some(result) = completion.as_ref().filter(|_| candidate.is_none()) {
             let tone = if result.success {
@@ -431,7 +498,11 @@ impl SettingsView {
                         div().flex().child(
                             action(
                                 "install-update",
-                                "Install and restart",
+                                if returning {
+                                    "Install stable and restart"
+                                } else {
+                                    "Install and restart"
+                                },
                                 blocked.is_some(),
                                 UpdateService::install,
                             )
