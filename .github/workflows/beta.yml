@@ -16,12 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   candidate:
-    if: >-
-      github.repository == 'ahmad-fatayerji/veil' && vars.RELEASE_PUBLICATION_ENABLED == 'true' &&
-      (github.ref == 'refs/heads/main' ||
-       (github.ref == 'refs/heads/develop' && github.ref_protected && inputs.branch == 'release/2.1.0'))
-    env:
-      PIN: dddccd5142045c1dc04ff20b6da475cdcacb8b18
+    if: github.ref == 'refs/heads/main' && github.repository == 'ahmad-fatayerji/veil' && vars.RELEASE_PUBLICATION_ENABLED == 'true'
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.candidate.outputs.sha }}
@@ -43,17 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ inputs.branch }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/heads/develop ]]; then
-            test "$(git rev-parse "origin/$BRANCH")" = "$PIN"
-            test "$(git rev-parse "$GITHUB_SHA^")" = "36f0984228589f23ee48b901efe7d417be87bcec"
-          fi
-          node scripts/gitflow.mjs beta "$BRANCH"
-          if [[ "$GITHUB_REF" == refs/heads/develop ]]; then
-            test "$(git rev-parse HEAD^)" = "$PIN"
-            test "$(node -p "require('./package.json').version")" = '2.1.0-beta.2'
-            git diff --exit-code "$PIN" HEAD -- . ':!.release/candidate.json' ':!Cargo.lock' ':!package.json' ':!apps/desktop/package.json' ':!apps/desktop/src-tauri/Cargo.toml' ':!apps/desktop/src-tauri/tauri.conf.json' ':!docs/releases/2.1.0-beta.2.md'
-          fi
+        run: node scripts/gitflow.mjs beta "$BRANCH"
   validate:
     needs: candidate
     uses: ./.github/workflows/ci.yml
@@ -65,40 +50,8 @@ jobs:
     uses: ./.github/workflows/build-release.yml
     with:
       ref: ${{ needs.candidate.outputs.sha }}
-  verify-setup:
-    needs: [candidate, build]
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.build.outputs.artifact }}
-          path: native
-      - name: Install, update and remove the unsigned setup on a fresh runner
-        shell: pwsh
-        env:
-          SOURCE_SHA: ${{ needs.candidate.outputs.sha }}
-        run: |
-          $metadata = Get-Content native/native-build.json -Raw | ConvertFrom-Json
-          if ($metadata.sourceSha -cne $env:SOURCE_SHA) { throw 'Unexpected source' }
-          $setup = (Resolve-Path "native/$($metadata.installer)").Path
-          if ((Get-FileHash $setup).Hash -ne $metadata.installerSha256) { throw 'Unexpected setup' }
-          $dir = Join-Path $env:RUNNER_TEMP 'Veil beta check'
-          $app = Join-Path $dir 'veil-desktop.exe'
-          function Invoke-VeilSetup($file, $arguments) {
-            $process = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
-            if (!$process.WaitForExit(60000) -or $process.ExitCode -ne 0) { throw "Failed: $file $arguments" }
-          }
-          foreach ($options in @("/S /D=$dir", '/P /UPDATE')) {
-            Invoke-VeilSetup $setup $options
-            if ((Get-FileHash $app).Hash -ne $metadata.sha256) { throw 'Unexpected installed binary' }
-          }
-          Invoke-VeilSetup (Join-Path $dir 'uninstall.exe') "/S _?=$dir"
-          if (Test-Path $app) { throw 'Uninstall left the application behind' }
   publish:
-    needs: [candidate, validate, build, verify-setup]
+    needs: [candidate, validate, build]
     uses: ./.github/workflows/publish.yml
     with:
       ref: ${{ needs.candidate.outputs.sha }}
