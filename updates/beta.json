@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0",
-  "notes": "# Veil 2.1.0\n\n## Features\n\n- Install Veil with the new Windows setup experience.\n- Switch from a beta to the latest stable version or wait for a newer stable release. Veil backs up settings and recovery data before installing an older version.\n- Navigate longer documents using the editor scrollbar.\n\n## Fixes\n\n- Keep text from wrapping and unwrapping as tooltips slide between tabs.\n- Match the title cursor to the document cursor and smooth cursor movement in text fields.\n- Scroll release notes with the rest of Settings and smooth mouse-wheel scrolling.\n- Restore mouse-wheel scrolling immediately after typing and prevent unnecessary scrolling on Home.\n- Keep the protected overlay composed when hiding and showing it to address the black box on restore.\n",
-  "pub_date": "2026-12-13T15:46:12.703Z",
+  "version": "2.1.1",
+  "notes": "# Veil 2.1.1\n\n## Fixes\n\n- Mouse wheel scrolling in the main document editor now feels as smooth as in Settings.\n",
+  "pub_date": "2026-12-13T19:11:26.670Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDJsY2VndFpXZ2dlaFVJRlZsQVBPd1lET2V1REEvL01LelBDVklVb3BkdnRLQXd1QmJpQXZMdmF2aUtrL1B3WFpuVlpEejYxOUxMcEdMK0N3MldXc1FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTc2NzcxCWZpbGU6VmVpbF8yLjEuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjAKTTVuN2tKN1dGN0MyUGlVUTZRTmMxUVF0VkpWYWhpU3BRN2R1RHNhTUx6SjFWRTkyK2dBSkd4Q0VqMnBLOHJROW92NlZBMUcwNDA5UFRtd21zWUh6QlE9PQo=",
-      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.0/Veil_2.1.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDY5YTNXKzAvS2VxWlhSdGt0cHl0aFZobDJuWDBQZmJ2SXEwRVVIOFZiNnBxVmNaSnBpNEJ6ZkpvbU43VGNxeHpOczJTK0NVYTFtdTlHQkh1NDNIRkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTg5MDg1CWZpbGU6VmVpbF8yLjEuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjEKaVRLM2U0c1FVdzJ4Y001S050RDlCV2RNZys4Z1J5OWFLcThPRVdQZWkvdkJjSFphSnk2QlhxcVBiamluQmlUZ044N1JtdUhnQmZIbGIyYVlzem9jREE9PQo=",
+      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.1/Veil_2.1.1_x64-setup.exe"
     }
   }
 }
