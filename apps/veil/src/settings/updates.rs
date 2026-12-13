@@ -763,14 +763,8 @@ impl SettingsView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("What’s new"),
                 )
-                .child(
-                    div()
-                        .id("update-notes")
-                        .max_h(px(240.))
-                        .overflow_y_scroll()
-                        .pr(px(4.))
-                        .child(body),
-                )
+                // Settings owns scrolling, including over expanded release notes.
+                .child(body)
                 .into_any_element(),
         )
     }
