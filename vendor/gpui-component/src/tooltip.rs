@@ -1,5 +1,4 @@
 // Modified for Veil (see vendor/README.md): `ManagedTooltipExt` is public.
-// Tab tooltips can opt out of moving and resizing their text.
 use crate::root::WindowState;
 use std::{
     cell::RefCell,
@@ -40,7 +39,6 @@ enum TooltipContext {
 /// A Tooltip element that can display text or custom content,
 /// with optional key binding information.
 pub struct Tooltip {
-    stationary: bool,
     style: StyleRefinement,
     content: TooltipContext,
     key_binding: Option<Kbd>,
@@ -51,7 +49,6 @@ impl Tooltip {
     /// Create a Tooltip with a text content.
     pub fn new(text: impl Into<Text>) -> Self {
         Self {
-            stationary: false,
             style: StyleRefinement::default(),
             content: TooltipContext::Text(text.into()),
             key_binding: None,
@@ -66,7 +63,6 @@ impl Tooltip {
         F: Fn(&mut Window, &mut App) -> E + 'static,
     {
         Self {
-            stationary: false,
             style: StyleRefinement::default(),
             key_binding: None,
             action: None,
@@ -74,12 +70,6 @@ impl Tooltip {
                 builder(window, cx).into_any_element()
             })),
         }
-    }
-
-    /// Keep multiline content at its final position and natural size.
-    pub fn stationary(mut self) -> Self {
-        self.stationary = true;
-        self
     }
 
     /// Set Action to display key binding information for the tooltip if it exists.
@@ -213,17 +203,6 @@ fn render_tooltip(
             motion.borrow_mut().drawn_size = Some(bounds.size);
         }
     };
-
-    // Never lay out a new tab's text at the previous tab's width. Reset
-    // the slide origin too, so the next toolbar hint does not inherit it.
-    if content_view
-        .clone()
-        .downcast::<Tooltip>()
-        .is_ok_and(|view| view.read(cx).stationary)
-    {
-        *motion.borrow_mut() = TooltipMotion::default();
-        return div().child(content_view).into_any_element();
-    }
 
     match transition {
         BaseTooltipTransition::Switch {
