@@ -23,6 +23,6 @@ pub use actions::{init, KEY_CONTEXT};
 pub use caret::{document_caret, paint_document_caret, FieldCaret, SmoothCaret};
 pub use commands::{command_for, ActiveFormat, Command};
 pub use editor::{Editor, EditorEvent, EditorMode, RemoteCursor, ScrollAnchor};
-pub use scroll::EditorScroll;
+pub use scroll::{EditorScroll, WheelGlide};
 pub use selection::Selection;
 pub use style::EditorStyle;

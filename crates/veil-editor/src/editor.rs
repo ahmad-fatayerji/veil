@@ -80,6 +80,7 @@ pub struct Editor {
     pub(crate) last_bounds: Option<Bounds<Pixels>>,
     /// The scroll position, shared with a scrollbar.
     pub(crate) scroll: crate::EditorScroll,
+    pub(crate) wheel: Option<crate::WheelGlide>,
     /// Local selection as veil-doc cursors, so remote edits never move it.
     selection: StoredSelection,
     /// Column kept across vertical motion.
@@ -230,6 +231,7 @@ impl Editor {
             last_layout: Arc::default(),
             last_bounds: None,
             scroll: crate::EditorScroll::default(),
+            wheel: None,
             rich: doc.clone(),
             source: None,
             doc,
@@ -356,6 +358,12 @@ impl Editor {
         self.pending_reveal = None;
         self.layout_state.set_anchor(line, anchor.offset);
         cx.notify();
+    }
+
+    /// Ease wheel notches in the main document view.
+    pub fn with_smooth_scroll(mut self) -> Self {
+        self.wheel = Some(crate::WheelGlide::default());
+        self
     }
 
     /// A handle on the scroll position, for a scrollbar.
