@@ -17,6 +17,8 @@ use crate::{
     workspace::{Tab, Workspace},
 };
 
+pub(crate) const TITLE_FONT_SIZE: f32 = 28.;
+
 /// The editor's scroll position as gpui-component's scrollbar reads it: the
 /// editor lays out only what is on screen, so it has no gpui scroll handle.
 #[derive(Clone)]
@@ -98,7 +100,7 @@ pub fn render(
                             .h(px(35.))
                             .line_height(px(35.))
                             .font_family(theme::FONT_DISPLAY)
-                            .text_size(px(28.))
+                            .text_size(px(TITLE_FONT_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.fg),
                     ),
