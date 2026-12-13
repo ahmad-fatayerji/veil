@@ -233,9 +233,7 @@ impl DocumentLayout {
         let Some(block) = self.block_for_offset(offset) else {
             return line;
         };
-        let height = (block.font_size * 1.2).min(line.size.height);
-        let top = line.top() + (line.size.height - height) / 2.;
-        Bounds::new(point(line.left(), top), size(line.size.width, height))
+        crate::document_caret(line, block.font_size)
     }
 
     /// Highlight rectangles for `range`, including a sliver for each selected
@@ -690,10 +688,15 @@ impl LayoutState {
         px(self.heights.y_of(self.anchor.0) + self.anchor.1)
     }
 
+    /// The document's height with its padding, unshaped lines estimated.
+    pub fn content_height(&self) -> Pixels {
+        let padding = &self.style.padding;
+        padding.top + padding.bottom + px(self.heights.total())
+    }
+
     /// Scrolls so the viewport's top is `y` (document space), clamped.
     pub fn scroll_to(&mut self, y: Pixels, viewport: Pixels) {
-        let padding = &self.style.padding;
-        let content = f32::from(padding.top + padding.bottom) + self.heights.total();
+        let content = f32::from(self.content_height());
         let y = f32::from(y).clamp(0., (content - f32::from(viewport)).max(0.));
         let line = self.heights.line_at(y);
         self.anchor = (line, y - self.heights.y_of(line));

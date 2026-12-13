@@ -463,10 +463,12 @@ pub fn render(
             );
         motion::rise_in("join-form", form, 8., Duration::ZERO).into_any_element()
     };
-    div()
-        .relative()
-        .size_full()
+    // The watermark sits beside the scroller, not in it: gpui counts an
+    // absolute child in a scroller's content size, so an `inset_0` child plus
+    // the padding made the page scroll by the padding when nothing overflowed.
+    let scroller = div()
         .id("start-scroll")
+        .size_full()
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|w, _, window, cx| w.release_field(window, cx)),
@@ -478,7 +480,6 @@ pub fn render(
         .px(px(20.))
         .pt(px(24.))
         .pb(px(16.))
-        .child(watermark(theme))
         .child(
             div()
                 .w_full()
@@ -501,5 +502,10 @@ pub fn render(
                 .when(!tab.start.join_open && !recent.is_empty(), |d| {
                     d.child(recent_files(recent, theme, cx))
                 }),
-        )
+        );
+    div()
+        .relative()
+        .size_full()
+        .child(watermark(theme))
+        .child(scroller)
 }

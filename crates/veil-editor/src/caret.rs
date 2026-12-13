@@ -10,7 +10,22 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{point, size, Bounds, Global, Pixels};
+use gpui::{fill, point, px, size, Bounds, Global, Hsla, Pixels, Window};
+
+/// Keep the title and body caret centred on their respective lines. Only
+/// the painted bar changes, leaving hit testing and IME geometry untouched.
+pub fn document_caret(line: Bounds<Pixels>, font_size: Pixels) -> Bounds<Pixels> {
+    let height = (font_size * 1.2).min(line.size.height);
+    let top = line.top() + (line.size.height - height) / 2.;
+    Bounds::new(point(line.left(), top), size(px(2.), height))
+}
+
+/// Preserve fractional positions throughout a glide, including at high DPI.
+pub fn paint_document_caret(window: &mut Window, bar: Bounds<Pixels>, color: Hsla, alpha: f32) {
+    if alpha > 0. {
+        window.paint_quad(fill(bar, color.opacity(alpha)).corner_radii(bar.size.width / 2.));
+    }
+}
 
 /// Whether carets glide. The app sets it from its preferences; when it is
 /// absent carets glide.
@@ -111,6 +126,40 @@ impl Glide {
     }
 }
 
+/// The caret of a text field outside the editor (a title, a name, a link),
+/// moving and pulsing like the editor's own. Positions are relative to the
+/// field, so a field that moves (a scrolled list) carries its caret along.
+#[derive(Clone, Copy, Debug)]
+pub struct FieldCaret {
+    glide: Glide,
+    target: Bounds<Pixels>,
+    moved: Instant,
+}
+
+impl FieldCaret {
+    /// A caret resting at `target`, lit.
+    pub fn at(target: Bounds<Pixels>, now: Instant) -> Self {
+        Self {
+            glide: Glide::at(target),
+            target,
+            moved: now,
+        }
+    }
+
+    /// Heads for `target` and returns the bar to paint, its opacity, and
+    /// whether it is still moving. Once it rests it pulses, which also needs
+    /// every frame, so callers keep asking for frames while it shows.
+    pub fn step(&mut self, target: Bounds<Pixels>, now: Instant) -> (Bounds<Pixels>, f32, bool) {
+        if target != self.target {
+            self.target = target;
+            self.moved = now;
+        }
+        let frame = self.glide.step(target, now);
+        let alpha = pulse_alpha(now.saturating_duration_since(self.moved));
+        (frame.bar, alpha, frame.moving)
+    }
+}
+
 /// CSS `ease`, `cubic-bezier(0.25, 0.1, 0.25, 1)`.
 fn css_ease(x: f32) -> f32 {
     if x <= 0. || x >= 1. {
@@ -161,6 +210,31 @@ mod tests {
 
     fn caret(x: f32, top: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(top)), size(px(2.), px(20.)))
+    }
+
+    #[test]
+    fn title_matches_body_motion_through_rapid_edits() {
+        let start = Instant::now();
+        let target = |x| {
+            document_caret(
+                Bounds::new(point(px(x), px(0.)), size(px(1.), px(35.))),
+                px(28.),
+            )
+        };
+        let initial = target(0.);
+        assert_eq!(initial.size.width, px(2.));
+        assert_eq!(initial.center().y, px(17.5));
+        let mut title = FieldCaret::at(initial, start);
+        let mut body = Glide::at(initial);
+        for (ms, x) in [(0, 9.5), (30, 17.25), (55, 9.5), (155, 9.5)] {
+            let now = start + Duration::from_millis(ms);
+            let (bar, alpha, moving) = title.step(target(x), now);
+            let frame = body.step(target(x), now);
+            assert_eq!(bar, frame.bar);
+            assert_eq!(moving, frame.moving);
+            assert_eq!(alpha, 1.);
+        }
+        assert_eq!(title.step(target(9.5), start + MOVE * 2).0.left(), px(9.5));
     }
 
     #[test]

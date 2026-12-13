@@ -44,25 +44,34 @@ value of `shell\open\command`.
 
 ## Isolated acceptance
 
+The GPUI setup is `apps/veil-setup`, a GPUI program themed like Veil. It keeps
+the observable behavior of the former NSIS script: the files, registry values,
+ownership checks, command line (`/S`, `/P /UPDATE /R /ARGS`, `/D=`, and `_?=`
+for the uninstaller) and exit codes (0, 1, 2 and 32).
+
 Run `node scripts/test-gpui-installer.mjs` from the repository root on x64
-Windows with Cargo and NSIS 3. Set `MAKENSIS` to the compiler path if it is
-outside the local Tauri NSIS cache and PATH. The test builds the locked GPUI
-debug binary and a preview installer. It redirects registration under
-`HKCU\Software\VeilPackagingPreview\<guid>` and puts the shortcut inside the
-temporary installation. The preview suppresses restart and shell broadcasts.
-It tests replacement using a synthetic prior payload. It leaves the actual
-Run entry, Markdown default, Start Menu and installed copy alone.
+Windows with Cargo. The test builds the locked GPUI debug binary and a preview
+setup, `target/debug/bundle/setup/Veil-preview.exe`. It redirects registration
+under `HKCU\Software\VeilPackagingPreview\<guid>` and puts the shortcuts
+inside the temporary installation. The preview suppresses restart and shell
+broadcasts. It tests replacement using a synthetic prior payload. It leaves the
+actual Run entry, Markdown default, Start Menu and installed copy alone.
 
-`node scripts/build-gpui-installer.mjs` builds only the preview by default.
-The interactive preview offers to open the installation folder when setup
-finishes. Launch Veil from the shortcut there. Each preview uses a sibling
-`Profile` folder for settings and recovery data, its own instance identifier and
-separate Windows Credential Manager entries. Windows startup changes are
-disabled. Global shortcuts are still shared across the desktop. Quit other
-copies of Veil and select **Retry** in Settings ? Overlay if needed.
+`node scripts/build-gpui-installer.mjs` builds only the preview by default. It
+builds `veil`, then `veil-setup` without a payload (installed as
+`uninstall.exe`), then `veil-setup` carrying both. Open the preview to see the
+setup window. It follows the Windows light or dark setting and accent color.
+After installing, choose **Open Veil**, or launch Veil from the shortcut in the
+preview folder. Each preview uses a sibling `Profile` folder for settings and
+recovery data, its own instance identifier and separate Windows Credential
+Manager entries. Its startup option writes under the preview's own registry
+key, so Windows never runs it at sign-in. Global shortcuts are still shared
+across the desktop. Quit other copies of Veil and select **Retry** in
+Settings → Overlay if needed.
 
-Uninstall leaves the profile and credentials in place. To discard a test
-credential, forget it in Sharing settings before running `uninstall.exe`.
+Uninstall keeps the profile and credentials unless **Also remove my settings
+and sign-ins** is checked. Recovery data (`workspace.json`) always stays.
 
 The separate unsigned `--release` build rejects the placeholder version
-`0.0.0`. Production workflows continue to use the 1.x builder until cutover.
+`0.0.0`. It takes its version from `VEIL_RELEASE_VERSION` when set, as the app
+does. Release workflows ship this setup (see `docs/releasing.md`).
