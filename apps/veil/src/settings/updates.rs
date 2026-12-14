@@ -670,8 +670,24 @@ impl SettingsView {
                         .items_center()
                         .gap_x(px(6.))
                         .gap_y(px(2.))
-                        .child(item.text.clone())
-                        .children(item.scope.clone().map(|scope| chip(scope, theme)))
+                        // Bound the text itself so long subjects wrap before the metadata.
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w_full()
+                                .whitespace_normal()
+                                .child(item.text.clone()),
+                        )
+                        .children(item.scope.clone().map(|scope| {
+                            chip(scope, theme)
+                                .flex_col()
+                                .items_stretch()
+                                .max_w_full()
+                                .h_auto()
+                                .min_h(px(18.))
+                                .line_height(px(16.))
+                                .whitespace_normal()
+                        }))
                         .children(item.pr.map(|number| {
                             link(
                                 SharedString::from(format!("pr-{index}-{number}")),
@@ -737,9 +753,7 @@ impl SettingsView {
                         .gap(px(4.))
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
+                                .whitespace_normal()
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color)
