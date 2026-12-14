@@ -1,11 +1,11 @@
 {
-  "version": "2.1.1",
-  "notes": "# Veil 2.1.1\n\n## Fixes\n\n- Mouse wheel scrolling in the main document editor now feels as smooth as in Settings.\n",
-  "pub_date": "2026-12-13T19:11:26.670Z",
+  "version": "2.1.2",
+  "notes": "# Veil 2.1.2\n\n## Fixes\n\n- fix: wrap long release notes and scope labels inside the update card\n\n## Other changes\n\n- chore: advance beta feed to 2.1.1\n",
+  "pub_date": "2026-12-14T15:11:26.104Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDY5YTNXKzAvS2VxWlhSdGt0cHl0aFZobDJuWDBQZmJ2SXEwRVVIOFZiNnBxVmNaSnBpNEJ6ZkpvbU43VGNxeHpOczJTK0NVYTFtdTlHQkh1NDNIRkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTg5MDg1CWZpbGU6VmVpbF8yLjEuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjEKaVRLM2U0c1FVdzJ4Y001S050RDlCV2RNZys4Z1J5OWFLcThPRVdQZWkvdkJjSFphSnk2QlhxcVBiamluQmlUZ044N1JtdUhnQmZIbGIyYVlzem9jREE9PQo=",
-      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.1/Veil_2.1.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYWpjRlMweEs1TDZ4VGF4UGp2MjIwQnVubUJYUkRDYWF6OS9NTi92eEsyYUpibmdYQXFFVUZ5a3JmQ1VkZE56YTFKV0hDZCt3YnBPRmhtd3RvMmhsN2htWm12b3EvMXdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjYxMDg1CWZpbGU6VmVpbF8yLjEuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjIKOEd5SmpRNkdYOWkzQ2tQKzNSS20ybUFYVS9uTnlTNkFWRjIySHFlTHNUZGt0S0IxZ3g0NkxuNXVPZnJua0Y5UHdDd0R6amdSUHRXeEpOaWRQNXJjQlE9PQo=",
+      "url": "https://github.com/ahmad-fatayerji/veil/releases/download/v2.1.2/Veil_2.1.2_x64-setup.exe"
     }
   }
 }
